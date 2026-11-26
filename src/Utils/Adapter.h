@@ -296,15 +296,10 @@ namespace Util
 
 		TreeAnimParams GetTreeAnimParams(RE::BSShaderProperty* a_shaderProperty);
 
-		// Vanilla grass wind inputs, as BSGrassShader::SetupGeometry computes them (REL::ID 99996 / SE).
-		struct GrassWindParams
-		{
-			float strength;  // WindVector.z
-			float timer;     // WindTimer
-		};
-
-		// Per-frame inputs from global game state only; wavePeriod comes from GetGrassWavePeriod at group creation.
-		GrassWindParams GetGrassWindParams(float a_wavePeriod);
+		// Vanilla grass wind inputs, as BSGrassShader::SetupGeometry computes them (REL::ID 99996 / SE), from
+		// global game state only: a_strength = WindVector.z, a_timerScale = WindTimer / wavePeriod (a group's
+		// wavePeriod comes from GetGrassWavePeriod at creation).
+		void GetGrassWindParams(float& a_strength, float& a_timerScale);
 		float GetGrassWavePeriod(RE::BSShaderProperty* a_grassShaderProperty);
 #endif
 	}

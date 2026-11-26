@@ -830,7 +830,7 @@ namespace Util
 			return grassProperty ? grassProperty->wavePeriod : 0.0f;
 		}
 
-		GrassWindParams GetGrassWindParams(float a_wavePeriod)
+		void GetGrassWindParams(float& a_strength, float& a_timerScale)
 		{
 			const auto& iniSettings = Scene::GetSingleton()->m_INISettings;
 
@@ -840,14 +840,11 @@ namespace Util
 			const float magnitude = iniSettings.grassWindMagnitudeMin +
 				(iniSettings.grassWindMagnitudeMax - iniSettings.grassWindMagnitudeMin) * windSpeed;
 
-			GrassWindParams params{};
-			params.strength = std::min(magnitude, 60.0f) * iniSettings.windGrassMultiplier;
+			a_strength = std::min(magnitude, 60.0f) * iniSettings.windGrassMultiplier;
 
-			// Shader timer (State::timerValues[4]) scaled to radians by the grass type's wave period.
+			// Shader timer (State::timerValues[4]) in radians; each group scales it by its wave period.
 			const float shaderTimer = RE::BSShaderManager::State::GetSingleton().timerValues[4];
-			params.timer = shaderTimer * (1.0f / 600.0f) * 6.2831802f * a_wavePeriod;
-
-			return params;
+			a_timerScale = shaderTimer * (1.0f / 600.0f) * 6.2831802f;
 		}
 #endif
 	}

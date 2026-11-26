@@ -257,7 +257,21 @@ uint16_t MergedInstanceMesh::GetMeshDataFlags() const
 	return m_WindPositionBuffer ? static_cast<uint16_t>(MeshDataFlags::WindPositions) : 0;
 }
 
-void MergedInstanceMesh::UpdateWind()
+MergedInstanceMesh::WindFrame MergedInstanceMesh::GetWindFrame()
+{
+	WindFrame frame{};
+#if defined(SKYRIM)
+	Util::Adapter::GetGrassWindParams(frame.strength, frame.timerScale);
+	frame.cameraPosition = Util::Adapter::GetCameraEyePosition();
+
+	// Raster fades grass out past fGrassStartFadeDistance + fGrassFadeRange.
+	const auto& iniSettings = Scene::GetSingleton()->m_INISettings;
+	frame.maxDistance = iniSettings.grassStartFadeDistance + iniSettings.grassFadeRange;
+#endif
+	return frame;
+}
+
+void MergedInstanceMesh::UpdateWind([[maybe_unused]] const WindFrame& a_frame)
 {
 #if defined(SKYRIM)
 	if (!m_WindPositionBuffer)
@@ -267,21 +281,19 @@ void MergedInstanceMesh::UpdateWind()
 	if (!animationPass)
 		return;
 
-	const auto wind = Util::Adapter::GetGrassWindParams(m_WavePeriod);
+	const float windStrength = a_frame.strength;
+	const float windTimer = a_frame.timerScale * m_WavePeriod;
 
-	// Raster fades grass out past fGrassStartFadeDistance + fGrassFadeRange; skip the wind (and the refit) there.
-	const auto& iniSettings = Scene::GetSingleton()->m_INISettings;
-	const RE::NiPoint3 cameraPosition = Util::Adapter::GetCameraEyePosition();
-	const float boundDistance = cameraPosition.GetDistance(m_WorldBound.center) - m_WorldBound.radius;
-	const bool inRange = wind.strength > 0.0f &&
-		boundDistance < iniSettings.grassStartFadeDistance + iniSettings.grassFadeRange;
+	// Skip the wind (and the refit) beyond the grass fade distance.
+	const float boundDistance = a_frame.cameraPosition.GetDistance(m_WorldBound.center) - m_WorldBound.radius;
+	const bool inRange = windStrength > 0.0f && boundDistance < a_frame.maxDistance;
 
 	// Leaving range still needs one evaluation (zero wind) so the positions settle back to the rest pose.
 	if (!inRange && !m_WindActive && !m_NeedsWindInit)
 		return;
 
-	const float prevTimer = m_NeedsWindInit ? wind.timer : m_PrevWindTimer;
-	m_PrevWindTimer = wind.timer;
+	const float prevTimer = m_NeedsWindInit ? windTimer : m_PrevWindTimer;
+	m_PrevWindTimer = windTimer;
 	m_WindActive = inRange;
 	m_NeedsWindInit = false;
 
@@ -300,8 +312,8 @@ void MergedInstanceMesh::UpdateWind()
 	const uint64_t vertexDescRaw = GetVertexDescRaw();
 	std::memcpy(&data.VertexDesc, &vertexDescRaw, sizeof(uint64_t));
 
-	data.Wind = float4(m_WindDirection.x, m_WindDirection.y, m_WindDirection.z, inRange ? wind.strength : 0.0f);
-	data.Timers = float4(wind.timer, inRange ? prevTimer : wind.timer, 0.0f, 0.0f);
+	data.Wind = float4(m_WindDirection.x, m_WindDirection.y, m_WindDirection.z, inRange ? windStrength : 0.0f);
+	data.Timers = float4(windTimer, inRange ? prevTimer : windTimer, 0.0f, 0.0f);
 	data.InverseShapeLocal = m_InverseShapeLocal;
 
 	animationPass->QueueGrassUpdate(this, data);

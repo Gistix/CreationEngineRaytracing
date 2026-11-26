@@ -1324,8 +1324,9 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 	}
 
 	// Grass wind animates the live groups each frame (VertexAnimation + BLAS refit).
+	const auto windFrame = MergedInstanceMesh::GetWindFrame();
 	for (auto& [serial, groupMesh] : m_GrassGroupMeshes) {
-		static_cast<MergedInstanceMesh*>(groupMesh.get())->UpdateWind();
+		static_cast<MergedInstanceMesh*>(groupMesh.get())->UpdateWind(windFrame);
 		groupMesh->CommitDirtyFlags();
 	}
 }

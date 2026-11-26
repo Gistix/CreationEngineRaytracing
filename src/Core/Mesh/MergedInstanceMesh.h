@@ -32,7 +32,18 @@ public:
 
 	// Queues the per-frame grass wind evaluation; marks the mesh vertex-dirty when it ran.
 	// Only reads cached group data and global game state: the source shape may already be destroyed.
-	void UpdateWind();
+	struct WindFrame
+	{
+		float strength;
+		float timerScale;
+		RE::NiPoint3 cameraPosition;
+		float maxDistance;
+	};
+
+	// Per-frame inputs shared by every grass group, gathered once by the caller.
+	static WindFrame GetWindFrame();
+
+	void UpdateWind(const WindFrame& a_frame);
 
 	bool IsUpdatable() const override { return m_WindPositionBuffer != nullptr; }
 	uint32_t GetDynamicIndex() const override { return m_WindPositionBuffer ? m_DynamicDescriptor.Get() : 0u; }
