@@ -14,7 +14,10 @@ bool TreeAnimState::Update([[maybe_unused]] RE::BSShaderProperty* shaderProperty
 #endif
 
 	// The game stops the leaf timer while the node is culled, so frozen params mean no GPU work.
-	const bool changed = outParams.x != m_LastParams.x || outParams.y != m_LastParams.y || outParams.z != m_LastParams.z;
+	// A zero amplitude (distance-dampened) produces no shift, so a still-running timer changes nothing either.
+	const bool stillDampened = outParams.y == 0.0f && m_LastParams.y == 0.0f;
+	const bool changed = !stillDampened &&
+		(outParams.x != m_LastParams.x || outParams.y != m_LastParams.y || outParams.z != m_LastParams.z);
 	if (!changed && !m_NeedsSettle)
 		return false;
 
