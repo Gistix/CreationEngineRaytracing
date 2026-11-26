@@ -183,20 +183,20 @@ uint32_t BLASCluster::Update()
 					m_GeometryDescs.push_back(geometryEntry.desc);
 				m_GeometrySlots.push_back(entry.geometryIndex);
 
-				auto& geomTris = entry.desc.geometryData.triangles;
+				// Shading reads the native per-instance blade geometry; the BLAS geometry spans every instance.
+				const auto shading = mesh->GetShadingGeometry();
 				MeshData md(
 					mesh->GetIndexID(0),
 					vertexID,
 					vertexDesc,
-					static_cast<uint16_t>(geomTris.vertexCount),
-					static_cast<uint16_t>(geomTris.indexCount / 3),
+					static_cast<uint16_t>(shading.vertexCount),
+					static_cast<uint16_t>(shading.triangleCount),
 					meshType,
 					dynamicIndex,
 					meshIndex,
 					mesh->GetMeshDataFlags(),
-					static_cast<uint32_t>(geomTris.indexOffset),
-					// Shading reads attributes from the native buffer; the BLAS may read a separate position buffer.
-					mesh->GetShadingVertexOffset(),
+					shading.indexOffset,
+					shading.vertexOffset,
 					materialIndex,
 					mesh->GetInstanceTransformBase(),
 					mesh->GetInstanceCount(),
@@ -380,9 +380,13 @@ nvrhi::rt::AccelStructDesc BLASCluster::MakeDesc(BuildMode mode) const
 		.setIsTopLevel(false)
 		.setDebugName(m_Name.c_str());
 
-	// Updatable/dynamic clusters favour fast builds (frequent refits); static clusters favour fast traversal.
+	// Updatable/dynamic clusters favour fast builds (frequent refits) unless forced to fast trace;
+	// static clusters always favour fast traversal. Refits must reuse the original build flags, which holds
+	// since both are derived from the cluster flags here.
 	if (m_Flags.any(Flags::Updatable, Flags::Dynamic)) {
-		blasDesc.buildFlags = nvrhi::rt::AccelStructBuildFlags::PreferFastBuild;
+		blasDesc.buildFlags = Constants::BLAS_FORCE_FAST_TRACE
+			? nvrhi::rt::AccelStructBuildFlags::PreferFastTrace
+			: nvrhi::rt::AccelStructBuildFlags::PreferFastBuild;
 		blasDesc.buildFlags |= (mode == BuildMode::Update
 			? nvrhi::rt::AccelStructBuildFlags::PerformUpdate
 			: nvrhi::rt::AccelStructBuildFlags::AllowUpdate);

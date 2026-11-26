@@ -32,6 +32,8 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
     Instance instance;
     uint meshSlot;
     Mesh mesh = GetMesh(instanceIndex, geometryIndex, instance, meshSlot);
+    if (mesh.Type == MeshType::MergedInstance)
+        geometryIndex = ResolveMergedInstance(mesh, primitiveIndex);
 
     MaterialBaseData baseMaterial = Materials[0].Load<MaterialBaseData>(mesh.GetMaterialOffset());
     
@@ -207,6 +209,8 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
     Instance instance;
     uint meshSlot;
     Mesh mesh = GetMesh(instanceIndex, geometryIndex, instance, meshSlot);
+    if (mesh.Type == MeshType::MergedInstance)
+        geometryIndex = ResolveMergedInstance(mesh, primitiveIndex);
     Properties props = GetMeshProperties(meshSlot);
 
     MaterialBaseData baseMaterial = Materials[0].Load<MaterialBaseData>(mesh.GetMaterialOffset());

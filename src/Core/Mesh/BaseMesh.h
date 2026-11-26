@@ -119,10 +119,18 @@ public:
 	virtual uint32_t GetInstanceTransformBase() const { return 0; }
 	virtual uint32_t GetInstanceCount() const { return 0; }
 
-	// Merged-instance meshes only: MeshData::Flags and the native vertex byte offset shading reads attributes
-	// from (their BLAS geometry may read positions from a separate buffer).
+	// Merged-instance meshes only: MeshData::Flags and the native per-instance geometry shading reads
+	// (their single BLAS geometry spans every instance with its own index/position buffers).
+	struct ShadingGeometry
+	{
+		uint32_t vertexCount;
+		uint32_t triangleCount;
+		uint32_t indexOffset;
+		uint32_t vertexOffset;
+	};
+
 	virtual uint16_t GetMeshDataFlags() const { return 0; }
-	virtual uint32_t GetShadingVertexOffset() const { return 0; }
+	virtual ShadingGeometry GetShadingGeometry() const { return {}; }
 	uint32_t GetGrassTransformBase() const { return GetInstanceTransformBase(); }
 	uint32_t GetGrassInstanceCount() const { return GetInstanceCount(); }
 

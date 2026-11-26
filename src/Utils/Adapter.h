@@ -303,7 +303,9 @@ namespace Util
 			float timer;     // WindTimer
 		};
 
-		GrassWindParams GetGrassWindParams(RE::BSShaderProperty* a_grassShaderProperty);
+		// Per-frame inputs from global game state only; wavePeriod comes from GetGrassWavePeriod at group creation.
+		GrassWindParams GetGrassWindParams(float a_wavePeriod);
+		float GetGrassWavePeriod(RE::BSShaderProperty* a_grassShaderProperty);
 #endif
 	}
 }

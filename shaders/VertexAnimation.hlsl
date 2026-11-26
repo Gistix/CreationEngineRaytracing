@@ -222,7 +222,27 @@ void GrassMain(uint2 DTid : SV_DispatchThreadID)
 	const float current = weight * GrassWindScalar(instanceXY, data.Timers.x);
 	const float previous = weight * GrassWindScalar(instanceXY, data.Timers.y);
 
+	const float3 swayed = position + windBlade * current;
+
 	RWStructuredBuffer<float4> output = DynamicPositionsOut[NonUniformResourceIndex(data.DynamicIndex)];
-	output[DTid.x] = float4(position + windBlade * current, 1.0f);
+	output[DTid.x] = float4(swayed, 1.0f);
 	output[total + DTid.x] = float4(position + windBlade * previous, 1.0f);
+	// Group space for the group's single BLAS geometry (no per-instance geometry transforms).
+	output[2 * total + DTid.x] = float4(mul(xf, float4(swayed, 1.0f)), 1.0f);
+
+	// Once per group: replicate the native 16-bit blade indices per instance, offset by instance * V.
+	if (data.Flags & GrassWind::Flags::WriteIndices)
+	{
+		const uint indicesPerInstance = data.TriangleCount * 3;
+		ByteAddressBuffer nativeIndices = OriginalVertices[NonUniformResourceIndex(data.IndexSlot)];
+		RWByteAddressBuffer groupIndices = OutputVertices[NonUniformResourceIndex(data.Index)];
+
+		for (uint i = vertexIndex; i < indicesPerInstance; i += data.VertexCount)
+		{
+			const uint byteAddr = data.IndexByteOffset + i * 2u;
+			const uint word = nativeIndices.Load(byteAddr & ~3u);
+			const uint index = (byteAddr & 2u) ? (word >> 16) : (word & 0xFFFFu);
+			groupIndices.Store((instanceIndex * indicesPerInstance + i) * 4u, index + instanceIndex * data.VertexCount);
+		}
+	}
 }

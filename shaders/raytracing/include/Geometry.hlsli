@@ -87,6 +87,16 @@ uint GetMeshSlotFromRemap(in Instance instance, uint geometryIndex)
     return MeshSlotRemap.Load(GetSafeMeshIndex(instance, geometryIndex) * 4) & 0xFFFF;
 }
 
+// Merged-instance (grass) BLASes are a single geometry spanning every instance: split the hit primitive into the
+// instance (returned, the per-instance geometry index everything else expects) and its triangle in the blade mesh.
+uint ResolveMergedInstance(in Mesh mesh, inout uint primitiveIndex)
+{
+    const uint trianglesPerInstance = max((uint)mesh.NumTriangles, 1u);
+    const uint instanceIndex = primitiveIndex / trianglesPerInstance;
+    primitiveIndex -= instanceIndex * trianglesPerInstance;
+    return instanceIndex;
+}
+
 // Resolves both the mesh and the per-hit transform. Merged-instance meshes pull the transform from the
 // instance transform pool; everything else reads the composed transform buffer.
 Mesh GetMeshAndTransform(in Instance instance, uint geometryIndex, out Transform meshTransform)
@@ -110,10 +120,24 @@ Transform GetMeshTransform(in Mesh mesh, uint geometryIndex)
     return Transforms[NonUniformResourceIndex(mesh.MeshID)];
 }
 
-Mesh GetMeshAndTransform(in Payload payload, out Instance instance, out Transform meshTransform)
+// Also rewrites a merged-instance hit in place (geometry index = instance, primitive index = blade triangle).
+Mesh GetMeshAndTransform(inout Payload payload, out Instance instance, out Transform meshTransform)
 {
     instance = GetInstance(payload.GetInstanceIndex());
-    return GetMeshAndTransform(instance, payload.GetGeometryIndex(), meshTransform);
+    const Mesh mesh = Meshes[NonUniformResourceIndex(GetMeshSlotFromRemap(instance, payload.GetGeometryIndex()))];
+
+    if (mesh.Type == MeshType::MergedInstance)
+    {
+        const uint instanceIndex = ResolveMergedInstance(mesh, payload.primitiveIndex);
+        payload.PackInstanceGeometryIndex(payload.GetInstanceIndex(), instanceIndex);
+        meshTransform = InstanceTransforms[NonUniformResourceIndex(mesh.InstanceTransformBase + instanceIndex)];
+    }
+    else
+    {
+        meshTransform = Transforms[NonUniformResourceIndex(mesh.MeshID)];
+    }
+
+    return mesh;
 }
 
 Mesh GetMeshAndTransform(in uint instanceIndex, uint geometryIndex, out Instance instance, out Transform meshTransform)

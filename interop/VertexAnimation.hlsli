@@ -38,17 +38,33 @@ INTEROP_STRUCT(VertexAnimationData, 4)
 VALIDATE_ALIGNMENT(VertexAnimationData, 4);
 VALIDATE_SIZE(VertexAnimationData, 48);
 
-// One merged grass group (N instances x V blade vertices). Positions are written in blade (instance-local)
-// space so the per-instance transforms in the instance transform pool stay valid for shading.
+namespace GrassWind
+{
+    namespace Flags
+    {
+        // Expand the native blade indices into the group index buffer (once, at group creation).
+        static const uint32_t WriteIndices = (1 << 0);
+    }
+}
+
+// One merged grass group (N instances x V blade vertices). Swayed positions are written in blade (instance-local)
+// space for shading, so the per-instance transforms in the instance transform pool stay valid, and in group
+// space for the group's single BLAS geometry.
 INTEROP_STRUCT(GrassWindData, 4)
 {
-	// Original (native) blade vertices in the VertexCopy table.
+	// Original (native) blade vertices in the VertexCopy table; the same slot in the VertexWrite table holds
+	// the expanded group index buffer.
 	uint Index;
-	// Output float4 positions in the dynamic vertex table: [current N*V | previous N*V].
+	// Output float4 positions in the dynamic vertex table: [blade current N*V | blade previous N*V | group N*V].
 	uint DynamicIndex;
 	uint VertexCount;
 	uint InstanceCount;
 	uint InstanceTransformBase;
+	uint TriangleCount;
+	// Native 16-bit blade indices in the VertexCopy table (raw view of the whole buffer) and their byte offset.
+	uint IndexSlot;
+	uint IndexByteOffset;
+	uint Flags;
 	uint Pad0;
 	// Native packed blade vertex layout.
 	VertexDesc VertexDesc;
@@ -61,6 +77,6 @@ INTEROP_STRUCT(GrassWindData, 4)
 	INTEROP_ROW_MAJOR(float3x4) InverseShapeLocal;
 };
 VALIDATE_ALIGNMENT(GrassWindData, 4);
-VALIDATE_SIZE(GrassWindData, 112);
+VALIDATE_SIZE(GrassWindData, 128);
 
 #endif
