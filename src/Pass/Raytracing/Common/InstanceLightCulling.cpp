@@ -102,6 +102,10 @@ namespace Pass
 
 		const uint32_t currentSlot = GetRenderer()->GetCurrentSlot();
 
+		// Reset the atomic write cursor before instances reserve ranges.
+		// Cleared before setComputeState so its CopyDest->UAV barrier is placed before the dispatch.
+		commandList->clearBufferUInt(sceneGraph->GetInstanceLightCounter(), 0);
+
 		nvrhi::ComputeState state;
 		state.pipeline = m_ComputePipeline;
 		state.bindings = { m_BindingSets[currentSlot] };
@@ -114,9 +118,6 @@ namespace Pass
 			0
 		};
 		commandList->setPushConstants(&pc, sizeof(pc));
-
-		// Reset the atomic write cursor before instances reserve ranges.
-		commandList->clearBufferUInt(sceneGraph->GetInstanceLightCounter(), 0);
 
 		const uint32_t threadGroups = Util::Math::DivideRoundUp(numInstances, kThreadGroupSize);
 		commandList->dispatch(threadGroups, 1, 1);

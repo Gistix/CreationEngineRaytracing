@@ -293,6 +293,12 @@ void MaterialManager::Flush(nvrhi::ICommandList* commandList)
 
 		commandList->writeBuffer(m_Buffer, static_cast<const uint8_t*>(m_Slots.GetMirror()) + offset, size, offset);
 	}
+
+	// Shaders read this through the bindless material table, which NVRHI's automatic barriers skip.
+	if (!dirtyRanges.empty()) {
+		commandList->setBufferState(m_Buffer, nvrhi::ResourceStates::ShaderResource);
+		commandList->commitBarriers();
+	}
 }
 
 #if defined(SKYRIM)
