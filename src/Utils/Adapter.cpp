@@ -21,6 +21,35 @@ namespace Util
 			return *reinterpret_cast<const T*>(static_cast<const std::uint8_t*>(a_object) + a_offset);
 		}
 
+#if defined(SKYRIM)
+		// RendererShadowState only holds the camera that was set last (a shadow cascade while shadow maps render).
+		// Main::Draw builds the world camera's jittered cache entry before shadow maps, so read that one directly.
+		const RE::BSGraphics::CameraStateData* GetMainCameraStateData()
+		{
+#	if defined(ENABLE_SKYRIM_VR)
+			return nullptr;
+#	else
+			// CommonLib's GetCameraStateRuntimeData() (and FindCameraDataCache) relocate from 0x8, ignoring the
+			// alignas(16) padding before camViewData, so useJitter is read here directly.
+			static_assert(offsetof(RE::BSGraphics::CameraStateData, camViewData) == 0x10);
+			static_assert(offsetof(RE::BSGraphics::CameraStateData, previousPosAdjust) == 0x278);
+			static_assert(sizeof(RE::BSGraphics::CameraStateData) == 0x290);
+			constexpr std::size_t kUseJitterOffset = 0x284;
+
+			const auto* camera = RE::Main::WorldRootCamera();
+			if (!camera)
+				return nullptr;
+
+			for (const auto& entry : RE::BSGraphics::State::GetSingleton()->GetRuntimeData().cameraDataCacheA) {
+				if (entry.referenceCamera == camera && readAt<bool>(&entry, kUseJitterOffset))
+					return &entry;
+			}
+
+			return nullptr;
+#	endif
+		}
+#endif
+
 		GeometryRuntimeData GetGeometryRuntimeData(RE::BSGeometry* a_geometry)
 		{
 			GeometryRuntimeData runtimeData{};
@@ -236,6 +265,11 @@ namespace Util
 		RE::NiPoint3 GetCameraEyePosition()
 		{
 #if defined(SKYRIM)
+#	if !defined(ENABLE_SKYRIM_VR)
+			if (const auto* entry = GetMainCameraStateData())
+				return entry->posAdjust;
+#	endif
+
 			auto& runtimeData = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
 			return runtimeData.posAdjust.getEye();
 #elif defined(FALLOUT4)
@@ -585,6 +619,11 @@ namespace Util
 		const RE::BSGraphics::ViewData GetCameraEyeViewData()
 		{
 #if defined(SKYRIM)
+#	if !defined(ENABLE_SKYRIM_VR)
+			if (const auto* entry = GetMainCameraStateData())
+				return entry->camViewData;
+#	endif
+
 			return RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData().cameraData.getEye();
 #elif defined(FALLOUT4)
 			static REL::Relocation<RE::BSGraphics::State*> singleton{ RE::ID::BSGraphics::State::Singleton };
@@ -596,6 +635,20 @@ namespace Util
 		{
 			CameraRuntimeData data{};
 #if defined(SKYRIM)
+#	if !defined(ENABLE_SKYRIM_VR)
+			if (const auto* entry = GetMainCameraStateData()) {
+				const auto& cameraData = entry->camViewData;
+
+				data.viewMat = cameraData.viewMat;
+				data.projMat = cameraData.projMat;
+				data.viewProjMatrixUnjittered = cameraData.viewProjMatrixUnjittered;
+				data.previousViewProjMatrixUnjittered = cameraData.previousViewProjMatrixUnjittered;
+				data.posAdjust = Util::Math::Float3(entry->posAdjust);
+				data.previousPosAdjust = Util::Math::Float3(entry->previousPosAdjust);
+				return data;
+			}
+#	endif
+
 			auto& runtimeData = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
 			auto cameraData = runtimeData.cameraData.getEye();
 
