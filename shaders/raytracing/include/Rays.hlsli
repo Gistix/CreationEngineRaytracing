@@ -147,18 +147,11 @@ Payload TraceRayStandard(RaytracingAccelerationStructure scene, RayDesc ray, ino
     return payload;
 }
 
-float3 TraceRayShadowFinite(RaytracingAccelerationStructure scene, Surface surface, float3 direction, float tmax, inout uint randomSeed)
+// Shadow ray from an arbitrary point (no surface offset), e.g. a participating-media sample.
+// rayFlags are added at runtime (e.g. RAY_FLAG_FORCE_OPAQUE to skip alpha testing).
+float3 TraceRayShadowRay(RaytracingAccelerationStructure scene, RayDesc ray, uint rayFlags, inout uint randomSeed)
 {
-    RayDesc ray;
-    bool hasTransmission = any(surface.TransmissionColor > 0.0f) && dot(surface.FaceNormal, direction) < 0.0f;
-#if USE_SIA_INTERPOLATION
-    ray.Origin = OffsetRaySIA(surface.Position, surface.FaceNormal, surface.SIAOffset, hasTransmission);
-#else
-    ray.Origin = OffsetRay(surface.Position, surface.FaceNormal, surface.PositionError, hasTransmission);
-#endif
-    ray.Direction = direction;
-    ray.TMin = 0.0f;
-    ray.TMax = tmax;
+    const float3 direction = ray.Direction;
 
     ShadowPayload shadowPayload;
     shadowPayload.missed = 0.0f;
@@ -171,7 +164,7 @@ float3 TraceRayShadowFinite(RaytracingAccelerationStructure scene, Surface surfa
 #else
     RayQuery<RAY_FLAGS | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rayQuery;
 #endif
-    rayQuery.TraceRayInline(scene, RAY_FLAG_NONE, INSTANCE_MASK, ray);
+    rayQuery.TraceRayInline(scene, rayFlags, INSTANCE_MASK, ray);
 
     while (rayQuery.Proceed())
     {
@@ -197,12 +190,39 @@ float3 TraceRayShadowFinite(RaytracingAccelerationStructure scene, Surface surfa
         shadowPayload.missed = 1.0f;
     }
 #else // !USE_RAY_QUERY    
-    TraceRay(scene, RAY_FLAGS | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, INSTANCE_MASK, SHADOW_RAY_HITGROUP_IDX, 0, SHADOW_RAY_MISS_IDX, ray, shadowPayload);
+    TraceRay(scene, RAY_FLAGS | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | rayFlags, INSTANCE_MASK, SHADOW_RAY_HITGROUP_IDX, 0, SHADOW_RAY_MISS_IDX, ray, shadowPayload);
 #endif
-    
+
     randomSeed = shadowPayload.randomSeed;
-    
+
     return shadowPayload.transmission * shadowPayload.missed;
+}
+
+float3 TraceRayShadowFinite(RaytracingAccelerationStructure scene, Surface surface, float3 direction, float tmax, inout uint randomSeed)
+{
+    RayDesc ray;
+    bool hasTransmission = any(surface.TransmissionColor > 0.0f) && dot(surface.FaceNormal, direction) < 0.0f;
+#if USE_SIA_INTERPOLATION
+    ray.Origin = OffsetRaySIA(surface.Position, surface.FaceNormal, surface.SIAOffset, hasTransmission);
+#else
+    ray.Origin = OffsetRay(surface.Position, surface.FaceNormal, surface.PositionError, hasTransmission);
+#endif
+    ray.Direction = direction;
+    ray.TMin = 0.0f;
+    ray.TMax = tmax;
+
+    return TraceRayShadowRay(scene, ray, RAY_FLAG_NONE, randomSeed);
+}
+
+float3 TraceRayShadowFromPoint(RaytracingAccelerationStructure scene, float3 origin, float3 direction, float tmin, float tmax, uint rayFlags, inout uint randomSeed)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = tmin;
+    ray.TMax = tmax;
+
+    return TraceRayShadowRay(scene, ray, rayFlags, randomSeed);
 }
 
 float3 TraceRayShadow(RaytracingAccelerationStructure scene, Surface surface, float3 direction, inout uint randomSeed)

@@ -4,6 +4,7 @@
 #include "Types/PassTiming.h"
 #include "Types/SharedTexture.h"
 #include "Types/VRAMStats.h"
+#include "Types/VolumetricVisibility.h"
 
 extern "C" {
 	CERT_API bool InitializeRenderer(RendererSettings* rendererSettings, ID3D11Device5* d3d11Device, ID3D12Device5* d3d12Device, ID3D12CommandQueue* commandQueue, ID3D12CommandQueue* computeCommandQueue, ID3D12CommandQueue* copyCommandQueue);
@@ -29,4 +30,5 @@ extern "C" {
 	CERT_API uint64_t GetFakeDoubledVRAMUsage();
 	CERT_API void GetVRAMUsage(eastl::vector<eastl::pair<eastl::string, eastl::vector<eastl::pair<eastl::string, uint64_t>>>>&);
 	CERT_API void ReloadShaders();
+	CERT_API bool GetVolumetricVisibility(VolumetricVisibility& output);
 }

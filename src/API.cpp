@@ -2,6 +2,7 @@
 #include "Scene.h"
 #include "Renderer.h"
 #include "Pass/Raytracing/Common/Accumulation.h"
+#include "Pass/Raytracing/Volumetrics/VolumetricVisibility.h"
 #include "Utils/VRAMTracker.h"
 
 bool InitializeRenderer(RendererSettings* rendererSettings, ID3D11Device5* d3d11Device, ID3D12Device5* d3d12Device, ID3D12CommandQueue* commandQueue, ID3D12CommandQueue* computeCommandQueue, ID3D12CommandQueue* copyCommandQueue)
@@ -169,4 +170,9 @@ void GetVRAMUsage(eastl::vector<eastl::pair<eastl::string, eastl::vector<eastl::
 void ReloadShaders()
 {
 	Scene::GetSingleton()->ReloadShaders();
+}
+
+bool GetVolumetricVisibility(VolumetricVisibility& output)
+{
+	return Pass::Raytracing::VolumetricVisibility::GetOutput(output);
 }

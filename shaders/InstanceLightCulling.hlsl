@@ -1,6 +1,7 @@
 #include "interop/Light.hlsli"
 #include "interop/Instance.hlsli"
 #include "include/Vulkan.hlsli"
+#include "include/LightCulling.hlsli"
 
 // Builds the compacted per-instance light index list on the GPU.
 //
@@ -26,49 +27,6 @@ RWStructuredBuffer<Instance>  Instances        : register(u0);
 RWStructuredBuffer<uint>      InstanceLightList : register(u1);
 RWStructuredBuffer<uint>      LightCounter     : register(u2);
 
-// Mirrors BLASCluster::UpdateInstanceLightData's conservative tests.
-bool LightAffectsInstance(Light light, float4 bound)
-{
-    if ((light.Flags & LightFlags::Active) == 0)
-        return false;
-
-    if (light.Type == LightType::Directional)
-        return true;
-
-    const float3 center = bound.xyz;
-    const float boundRadius = bound.w;
-
-    const float3 toCenter = center - light.Position;
-    const float dist = length(toCenter);
-
-    // Sphere vs light radius
-    if (dist - boundRadius > light.Radius)
-        return false;
-
-    // Sphere vs spot cone (conservative): the bound must reach the cone frustum.
-    // CosOuterAngle is the half-angle cosine, matching the shader's smoothstep.
-    if (light.Type == LightType::Spot)
-    {
-        const float distAlong = dot(toCenter, light.Direction);
-
-        // Entirely behind the light's apex plane
-        if (distAlong < -boundRadius)
-            return false;
-
-        // cosOuter <= 0 means the cone is a hemisphere or wider - nothing to cull
-        const float cosOuter = clamp(light.CosOuterAngle, -1.0f, 1.0f);
-        if (cosOuter > 0.0f)
-        {
-            const float perpDist = length(toCenter - light.Direction * distAlong);
-            const float coneRadius = max(distAlong, 0.0f) * tan(acos(cosOuter));
-            if (perpDist - boundRadius > coneRadius)
-                return false;
-        }
-    }
-
-    return true;
-}
-
 [numthreads(64, 1, 1)]
 void Main(uint3 DTid : SV_DispatchThreadID)
 {
@@ -82,7 +40,7 @@ void Main(uint3 DTid : SV_DispatchThreadID)
     uint count = 0;
     for (uint lightIdx = 0; lightIdx < PC.NumLights; ++lightIdx)
     {
-        if (LightAffectsInstance(Lights[lightIdx], bound))
+        if (LightAffectsSphere(Lights[lightIdx], bound))
             count++;
     }
 
@@ -113,7 +71,7 @@ void Main(uint3 DTid : SV_DispatchThreadID)
     const uint cursorEnd = base + writable;
     for (uint lightIdx = 0; lightIdx < PC.NumLights && cursor < cursorEnd; ++lightIdx)
     {
-        if (LightAffectsInstance(Lights[lightIdx], bound))
+        if (LightAffectsSphere(Lights[lightIdx], bound))
         {
             InstanceLightList[cursor] = lightIdx;
             cursor++;

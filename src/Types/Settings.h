@@ -328,6 +328,19 @@ struct DebugSettings
 	TimingMode Timings = TimingMode::Disabled;
 };
 
+// Ray-traced visibility volume consumed by Community Shaders volumetrics (fog, god rays, particles).
+struct VolumetricSettings
+{
+	bool Enabled = true;
+	bool SunShadows = true;
+	bool LocalLightShadows = true;
+	bool HalfRate = true;          // Update half the froxels per frame (checkerboard)
+	bool DepthCulling = true;      // Skip froxels behind opaque geometry
+	float SunRayLength = 32768.0f; // Game units
+	float OpaqueDistance = 8192.0f; // Beyond this distance shadow rays treat alpha-tested geometry as opaque
+	float HistoryWeight = 0.9f;
+};
+
 struct Settings
 {
 	bool Enabled = true;
@@ -344,6 +357,7 @@ struct Settings
 	ExperimentalSettings ExperimentalSettings;
 	ReSTIRGISettings ReSTIRGI;
 	DebugSettings DebugSettings;
+	VolumetricSettings VolumetricSettings;
 };
 
 struct RendererSettings

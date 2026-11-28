@@ -38,6 +38,7 @@
 #include "Pass/Raytracing/Common/TransformComposition.h"
 #include "Pass/Raytracing/Common/InstanceLightCulling.h"
 #include "Pass/Raytracing/Common/PTComposite.h"
+#include "Pass/Raytracing/Volumetrics/VolumetricVisibility.h"
 
 #include "Utils/DXVKInterop.h"
 
@@ -106,6 +107,8 @@ void Scene::UpdateMode(Mode mode)
 
 		auto instanceLightCulling = eastl::make_unique<Pass::InstanceLightCulling>(renderer);
 
+		auto volumetricVisibility = eastl::make_unique<Pass::Raytracing::VolumetricVisibility>(renderer, tlasPtr);
+
 		auto waterNormals = eastl::make_unique<Pass::Raster::WaterNormals>(renderer, tlasPtr);
 
 		auto faceNormals = eastl::make_unique<Pass::Utility::FaceNormals>(renderer);
@@ -125,6 +128,7 @@ void Scene::UpdateMode(Mode mode)
 
 		renderGraph->AddNode({ true, "Scene TLAS", eastl::move(sceneTLAS) });
 		renderGraph->AddNode({ true, "Instance Light Culling", eastl::move(instanceLightCulling) });
+		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility) });
 		renderGraph->AddNode({ m_Settings.RaytracingSettings.WaterIndirectLighting, "Water Normals", eastl::move(waterNormals) });
 		renderGraph->AddNode({ true, "Face Normals", eastl::move(faceNormals) });
 		renderGraph->AddNode({ true, "SHaRC", eastl::move(sharc) });
@@ -143,6 +147,8 @@ void Scene::UpdateMode(Mode mode)
 		auto* tlasPtr = sceneTLAS.get();
 
 		auto instanceLightCulling = eastl::make_unique<Pass::InstanceLightCulling>(renderer);
+
+		auto volumetricVisibility = eastl::make_unique<Pass::Raytracing::VolumetricVisibility>(renderer, tlasPtr);
 
 		auto sharc = eastl::make_unique<Pass::SHaRC>(renderer, tlasPtr);
 		auto* sharcPtr = sharc.get();
@@ -163,6 +169,8 @@ void Scene::UpdateMode(Mode mode)
 		renderGraph->AddNode({ true, "Instance Light Culling", eastl::move(instanceLightCulling) });
 		renderGraph->AddNode({ true, "SHaRC", eastl::move(sharc) });
 		renderGraph->AddNode({ true, "PathTracing", eastl::move(ptPass) });
+		// After PathTracing: depth culling uses this frame's PT depth (the game depth is a frame old here)
+		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility) });
 		renderGraph->AddNode({ true, "ReSTIRGI", eastl::move(restirGI) });
 		renderGraph->AddNode({ true, "Post Process", eastl::move(postProcess) });
 		renderGraph->AddNode({ true, "NRD Reblur Radiance", eastl::move(nrdReblurPass) });
@@ -581,6 +589,9 @@ void Scene::UpdateSettings(Settings settings)
 		renderGraph->SetEnabled<Pass::Common::Accumulation>(accumulation);
 		renderGraph->SetEnabled<Pass::Common::PTComposite>(nrd);
 	}
+
+	if (currentMode == Mode::GlobalIllumination || currentMode == Mode::PathTracing)
+		renderGraph->SetEnabled<Pass::Raytracing::VolumetricVisibility>(settings.VolumetricSettings.Enabled);
 
 	Renderer::GetSingleton()->SettingsChanged(settings);
 }

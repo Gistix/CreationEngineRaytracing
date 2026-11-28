@@ -122,6 +122,21 @@ namespace Util
 			return defines;
 		}
 
+		eastl::vector<ShaderDefine> GetVolumetricDefines(const Settings& settings)
+		{
+			eastl::vector<ShaderDefine> defines = GetRaytracingDefines(settings, false, false);
+
+			defines.emplace_back(L"GLOBAL_ILLUMINATION", L"1");
+			defines.emplace_back(L"THREAD_GROUP_SIZE", Constants::GI_DISPATCH_THREADS);
+
+			// Water surfaces must not shadow the volume above or below them
+			auto instanceMask = InstanceMask::All & ~InstanceMask::Water;
+			defines.emplace_back(L"INSTANCE_MASK", instanceMask);
+
+			return defines;
+		}
+
+
 		eastl::vector<ShaderDefine> GetDebugDefines(const Settings& settings)
 		{
 			eastl::vector<ShaderDefine> defines = GetRaytracingDefines(settings, false, false);
