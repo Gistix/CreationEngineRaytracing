@@ -274,7 +274,7 @@ uint32_t BLASCluster::Update()
 			if (m_Owner) {
 				auto* object = m_Owner->Get3D(false);
 				if (object) {
-					rootWorldInv = object->world.Invert();
+					rootWorldInv = Util::Math::InvertNiTransform(object->world);
 					hasRootWorldInv = true;
 				}
 			}

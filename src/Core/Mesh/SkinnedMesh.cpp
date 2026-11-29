@@ -350,7 +350,7 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 		for (uint32_t i = 0; i < skinData.numBones; i++)
 			Util::Math::PackNiTransform(*skinData.boneWorldTransforms[i], m_BoneWorlds[i]);
 
-		Util::Math::PackNiTransform(m_BSTriShape->world.Invert(), m_GeomInv_Rot0_Scale, m_GeomInv_Rot1, m_GeomInv_Rot2, m_GeomInv_Translate);
+		Util::Math::PackNiTransform(Util::Math::InvertNiTransform(m_BSTriShape->world), m_GeomInv_Rot0_Scale, m_GeomInv_Rot1, m_GeomInv_Rot2, m_GeomInv_Translate);
 		return true;
 	};
 

@@ -221,7 +221,7 @@ bool MergedInstanceMesh::CreateGroupGeometry(RE::BSTriShape* a_sourceShape, uint
 	entry.geometryIndex = geometryIndex;
 	m_GeometryEntries.push_back(entry);
 
-	XMStoreFloat3x4(&m_InverseShapeLocal, Util::Math::GetXMFromNiTransform(a_sourceShape->local.Invert()));
+	XMStoreFloat3x4(&m_InverseShapeLocal, Util::Math::GetXMFromNiTransform(Util::Math::InvertNiTransform(a_sourceShape->local)));
 
 	// Wind inputs that depend on the source shape are fixed for the group's lifetime; cache them so the
 	// per-frame update never dereferences the shape (it can be destroyed before the group is retired).
