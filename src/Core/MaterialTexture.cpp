@@ -7,7 +7,11 @@ bool MaterialTexture::Update(const RE::NiPointer<RE::NiSourceTexture>& a_sourceT
 	if (sourceTexture == sourceTexturePtr)
 		return false;
 
+#if defined(SKYRIM)
 	texture = MaterialManager::GetTexture(a_sourceTexture, a_defaultDescriptor, a_type);
+#elif defined(FALLOUT4)
+	texture = MaterialManager::GetTexture(sourceTexturePtr, a_defaultDescriptor, a_type);
+#endif
 	sourceTexture = sourceTexturePtr;
 
 	return true;

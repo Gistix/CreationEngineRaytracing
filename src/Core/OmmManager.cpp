@@ -16,11 +16,24 @@ std::shared_ptr<OmmResource> OmmManager::GetOrCreate(RE::BSTriShape* triShape, n
 	}
 
 	auto* extraData = Util::Adapter::GetBinaryExtraData(triShape, Constants::ExtraData::OMMData);
-	if (!extraData || !extraData->data || extraData->size < sizeof(uint32_t) * 2) {
+	if (!extraData) {
 		return nullptr;
 	}
 
-	std::span<const uint8_t> payloadSpan(static_cast<const uint8_t*>(extraData->data), extraData->size);
+#if defined(SKYRIM)
+	const void*   payloadData = extraData->data;
+	std::uint32_t payloadSize = extraData->size;
+#elif defined(FALLOUT4)
+	void*         payloadData = nullptr;
+	std::uint32_t payloadSize = 0;
+	extraData->GetValue(&payloadData, &payloadSize);
+#endif
+
+	if (!payloadData || payloadSize < sizeof(uint32_t) * 2) {
+		return nullptr;
+	}
+
+	std::span<const uint8_t> payloadSpan(static_cast<const uint8_t*>(payloadData), payloadSize);
 
 	if (payloadSpan.size() < sizeof(OmmPayloadHeader)) {
 		return nullptr;

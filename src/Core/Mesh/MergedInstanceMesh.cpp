@@ -122,7 +122,7 @@ MergedInstanceMesh::MergedInstanceMesh(
 		(boundMin.y + boundMax.y) * 0.5f,
 		(boundMin.z + boundMax.z) * 0.5f);
 	const float3 extent = boundMax - boundMin;
-	m_WorldBound.radius = std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z) * 0.5f + bladeRadius;
+	Util::Adapter::SetNiBoundRadius(m_WorldBound, std::sqrt(extent.x * extent.x + extent.y * extent.y + extent.z * extent.z) * 0.5f + bladeRadius);
 
 	m_Transform = Constants::kIdentityTransform;
 	m_PrevTransform = Constants::kIdentityTransform;

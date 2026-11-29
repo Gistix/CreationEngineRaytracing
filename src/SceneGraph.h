@@ -181,7 +181,9 @@ class SceneGraph
 		eastl::vector<uint8_t>                            records;
 		uint32_t                                          count = 0;
 		uint16_t                                          recordSize = 0;
+#if defined(SKYRIM)
 		RE::BSMultiStreamInstanceTriShape::InstanceGroup* instanceGroup = nullptr;
+#endif
 		uint64_t                                          serial = 0;  // globally unique key for the baked mesh
 	};
 
@@ -293,12 +295,15 @@ public:
 	void ProcessPendingMeshDestroys(uint64_t completedFence);
 	void GetPendingMeshMemoryStats(uint32_t& outPendingCount, uint64_t& outPendingBytes) const;
 
+	InstancedData* GetOrCreateInstancedData(RE::BSTriShape* a_geometry);
+
+#if defined(SKYRIM)
 	void UpdateInstancedData(RE::BSMultiStreamInstanceTriShape* a_geometry, uint32_t a_count, const void* a_data, uint32_t a_strideBytes);
 	void ClearInstancedData(RE::BSMultiStreamInstanceTriShape* a_geometry);
-	InstancedData* GetOrCreateInstancedData(RE::BSTriShape* a_geometry);
 
 	void AddGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE::BSMultiStreamInstanceTriShape::InstanceGroup* a_instanceGroup);
 	void RemoveGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE::BSMultiStreamInstanceTriShape::InstanceGroup* a_instanceGroup);
+#endif
 	void UpdateGrassMeshes(nvrhi::ICommandList* commandList);
 private:
 	eastl::vector<PassTiming> m_UpdateTimings;

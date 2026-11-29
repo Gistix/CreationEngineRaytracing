@@ -235,9 +235,11 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 		material = eastl::make_shared<WaterMaterial>(shaderMaterial, offset);
 	}
 	else {
+#if defined(SKYRIM)
 		if (shaderProperty->GetRTTI() == Constants::rtti::BSDistantTreeShaderProperty.get()) {
 			material = eastl::make_shared<DistantTreeMaterial>(shaderMaterial, offset);
 		} else
+#endif
 			material = eastl::make_shared<MaterialBase>(shaderMaterial, offset);
 	}
 

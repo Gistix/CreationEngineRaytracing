@@ -1114,6 +1114,7 @@ InstancedData* SceneGraph::GetOrCreateInstancedData(RE::BSTriShape* a_geometry)
 	return entry.get();
 }
 
+#if defined(SKYRIM)
 void SceneGraph::UpdateInstancedData(RE::BSMultiStreamInstanceTriShape* a_geometry, uint32_t a_count, const void* a_data, uint32_t a_strideBytes)
 {
 	auto* data = GetOrCreateInstancedData(a_geometry);
@@ -1230,6 +1231,7 @@ void SceneGraph::RemoveGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry,
 		++it->second.version;
 	}
 }
+#endif
 
 BLASCluster* SceneGraph::GetOrCreateGrassCluster(uint64_t a_serial)
 {

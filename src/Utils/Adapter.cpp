@@ -184,7 +184,7 @@ namespace Util
 #endif
 		}
 
-		bool IsValidTriShape(RE::BSGeometry* a_geometry, bool allowInstancedTriShape)
+		bool IsValidTriShape(RE::BSGeometry* a_geometry, [[maybe_unused]] bool allowInstancedTriShape)
 		{
 #if defined(SKYRIM)
 			auto type = a_geometry->GetType();
@@ -339,6 +339,15 @@ namespace Util
 			return a_bound.radius;
 #elif defined(FALLOUT4)
 			return a_bound.fRadius;
+#endif
+		}
+
+		void SetNiBoundRadius(RE::NiBound& a_bound, float a_radius)
+		{
+#if defined(SKYRIM)
+			a_bound.radius = a_radius;
+#elif defined(FALLOUT4)
+			a_bound.fRadius = a_radius;
 #endif
 		}
 		

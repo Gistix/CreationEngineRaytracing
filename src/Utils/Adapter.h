@@ -201,6 +201,7 @@ namespace Util
 		RE::BSMultiBoundAABB* GetMultiBoundAABB(RE::BSMultiBound* a_multiBound);
 
 		float GetNiBoundRadius(const RE::NiBound& a_bound);
+		void SetNiBoundRadius(RE::NiBound& a_bound, float a_radius);
 
 		struct TrishapeRuntimeData
 		{
