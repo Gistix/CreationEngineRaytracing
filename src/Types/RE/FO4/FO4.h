@@ -6,6 +6,7 @@
 #include "Types/RE/FO4/BSGraphics.h"
 #include "BSWaterShaderProperty.h"
 #include "BGSTerrainBlock.h"
+#include "BSGeometrySegmentData.h"
 #include "BSSubIndexTriShape.h"
 #include "BSDynamicTriShape.h"
 #include "RE/B/BSMultiBoundAABB.h"
