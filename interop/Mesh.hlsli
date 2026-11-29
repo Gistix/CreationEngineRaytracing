@@ -23,6 +23,11 @@ namespace MeshDataFlags
     // Merged-instance grass with wind: per-instance swayed positions live in the dynamic position buffer
     // (DynamicID), current block [0, N*V) then previous block [N*V, 2*N*V), indexed by instance * V + vertex.
     static const uint32_t WindPositions = (1 << 0);
+
+    // Positions live in the float4 dynamic position buffer (DynamicID), current [0, V) then previous [V, 2V):
+    // position-less dynamic meshes, and half-precision skins whose skinned positions would lose precision
+    // if written back into the half vertex layout.
+    static const uint32_t FloatPositions = (1 << 1);
 }
 
 INTEROP_DATA_STRUCT(Mesh, 4)
@@ -68,6 +73,11 @@ INTEROP_DATA_STRUCT(Mesh, 4)
     bool HasWindPositions()
     {
         return (Flags & MeshDataFlags::WindPositions) != 0;
+    }
+
+    bool HasFloatPositions()
+    {
+        return (Flags & MeshDataFlags::FloatPositions) != 0;
     }
 #endif
 };

@@ -189,6 +189,8 @@ namespace Util
 			uint32_t numBones;
 			const RE::NiTransform** boneWorldTransforms;
 			uint32_t frameID;
+			// Fallout 4 per-bone scales (xyz, 16-byte stride), null when the skin has none.
+			const float* boneScales = nullptr;
 		};
 
 		SkinData GetSkinData(RE::BSGeometry* geometry);

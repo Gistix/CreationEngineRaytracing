@@ -34,6 +34,12 @@ public:
 	// Shared bindless slot for the dynamic float4 buffers (original SRV + live UAV).
 	uint32_t GetDynamicIndex() const override { return m_DynamicDescriptor.Get(); }
 
+	// Position-less layouts keep their positions in the live float4 buffer.
+	uint16_t GetMeshDataFlags() const override
+	{
+		return VertexDesc(GetVertexDescRaw()).HasFlag(VertexFlags::Vertex) ? 0 : static_cast<uint16_t>(MeshDataFlags::FloatPositions);
+	}
+
 	// Called by hook (Skyrim) or Update (Fallout 4)
 	void UpdateDynamicData(void* dynamicData, uint32_t dataSize);
 

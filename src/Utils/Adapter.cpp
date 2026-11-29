@@ -453,6 +453,7 @@ namespace Util
 				result.numBones = skinInstance->bones.size();
 				result.boneWorldTransforms = reinterpret_cast<const RE::NiTransform**>(reinterpret_cast<std::uintptr_t>(skinInstance->worldTransforms.data()));
 				result.frameID = skinInstance->frameID;
+				result.boneScales = reinterpret_cast<const float*>(skinInstance->boneScales);
 			}
 #endif
 			return result;

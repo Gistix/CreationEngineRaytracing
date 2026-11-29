@@ -121,6 +121,7 @@ void Main(uint2 DTid : SV_DispatchThreadID)
 	const uint dynSlot = NonUniformResourceIndex(updateData.dynamicIndex);
 
     const bool isDynamic = (updateData.meshFlags & Skinning::MeshFlags::Dynamic) != 0;
+    const bool writeFloatPositions = (updateData.meshFlags & Skinning::MeshFlags::FloatPositions) != 0;
     const bool isMSN = (updateData.meshFlags & Skinning::MeshFlags::ModelSpaceNormal) != 0;
     const bool isAnimated = (updateData.meshFlags & Skinning::MeshFlags::Animated) != 0;
     const bool doSkin = (updateData.updateFlags & Skinning::DirtyFlags::Skin) != 0;
@@ -270,7 +271,9 @@ void Main(uint2 DTid : SV_DispatchThreadID)
             output.Store2(posOffset, uint2(packedXy, packedZw));
         }
     }
-	else if(isDynamic)
+
+	// Position-less dynamic meshes, and half-precision skins that keep a full-precision copy for the BLAS.
+	if ((isDynamic && !hasPosition) || writeFloatPositions)
     {
         // Save last frame's skinned position into the previous-position region (stored after the
         // current set) before refreshing the current position for this frame.

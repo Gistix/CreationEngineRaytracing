@@ -138,8 +138,11 @@ namespace Pass
 			}
 
 			auto* dynamicMesh = mesh->AsDynamicMesh();
-			const uint32_t dynamicIndex = dynamicMesh ? dynamicMesh->GetDynamicIndex() : 0u;
+			const uint32_t dynamicIndex = dynamicMesh ? dynamicMesh->GetDynamicIndex() : mesh->GetDynamicIndex();
 			uint32_t meshFlags = dynamicMesh ? ::Skinning::MeshFlags::Dynamic : 0u;
+
+			if (!dynamicMesh && mesh->HasFloatPositions())
+				meshFlags |= ::Skinning::MeshFlags::FloatPositions;
 
 			if (mesh->GetModelSpaceNormal())
 				meshFlags |= ::Skinning::MeshFlags::ModelSpaceNormal;

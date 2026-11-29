@@ -381,7 +381,7 @@ void GetVertices(in Mesh mesh, in Properties meshProps, in Triangle geomTriangle
 
     // Position-less dynamic meshes (BSDynamicTriShape) keep positions in the live float4 buffer,
     // not in the byte-address vertex buffer. Reconstruct them so flat normals / object-space pos are valid.
-    if (mesh.Type == MeshType::Dynamic && !mesh.VertexDesc.HasFlag(VertexFlags::Vertex))
+    if (mesh.HasFloatPositions())
     {
         StructuredBuffer<float4> dynPos = DynamicPositions[NonUniformResourceIndex(mesh.DynamicID)];
         v0.Position = dynPos[geomTriangle.x].xyz;
@@ -409,7 +409,7 @@ void GetVertices(in Mesh mesh, in Properties meshProps, in uint primitiveIndex, 
     v1 = GetVertex(vertices, mesh.VertexDesc, mesh.VertexOffset, geomTriangle.y, isMSN, mesh.NumVertices);
     v2 = GetVertex(vertices, mesh.VertexDesc, mesh.VertexOffset, geomTriangle.z, isMSN, mesh.NumVertices);
 
-    if (mesh.Type == MeshType::Dynamic && !mesh.VertexDesc.HasFlag(VertexFlags::Vertex))
+    if (mesh.HasFloatPositions())
     {
         StructuredBuffer<float4> dynPos = DynamicPositions[NonUniformResourceIndex(mesh.DynamicID)];
         v0.Position = dynPos[geomTriangle.x].xyz;

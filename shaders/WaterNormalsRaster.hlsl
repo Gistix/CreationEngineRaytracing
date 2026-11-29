@@ -242,7 +242,7 @@ VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_Instanc
 
     // Position-less dynamic meshes (BSDynamicTriShape) keep positions in a live float4 buffer.
     StructuredBuffer<float4> dynPos = DynamicPositions[NonUniformResourceIndex(mesh.DynamicID)];
-    if (mesh.Type == MeshType::Dynamic && !mesh.VertexDesc.HasFlag(VertexFlags::Vertex))
+    if (mesh.HasFloatPositions())
     {
         vertex.Position = dynPos[NonUniformResourceIndex(triVertex)].xyz;
     }

@@ -89,7 +89,16 @@ SkinnedMesh::SkinnedMesh(RE::BSTriShape* bsTriShape, nvrhi::ICommandList* comman
 	if (!CreateSkinningBuffers(commandList, rendererData, vertexCount, vertexStride))
 		return;
 
-	if (!BuildSkinned(bsTriShape, m_LiveVertexBuffer, vertexStride, true))
+	// Half-precision skins: writing skinned positions back into the half layout quantizes every animated
+	// vertex, so the BLAS and shading read a full-precision float4 copy instead.
+	if (Util::Geometry::GetVertexPositionFormat(rendererData->vertexDesc) != nvrhi::Format::RGB32_FLOAT) {
+		if (!CreateFloatPositionBuffer(vertexCount))
+			return;
+
+		if (!BuildSkinned(bsTriShape, m_FloatPositionBuffer, static_cast<uint16_t>(sizeof(float4)), true, nvrhi::Format::RGB32_FLOAT))
+			return;
+	}
+	else if (!BuildSkinned(bsTriShape, m_LiveVertexBuffer, vertexStride, true))
 		return;
 #endif
 
@@ -336,6 +345,12 @@ bool SkinnedMesh::BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* verte
 
 void SkinnedMesh::SetSkinningBufferStates(nvrhi::ICommandList* commandList, bool writing)
 {
+	if (m_FloatPositionBuffer) {
+		commandList->setBufferState(m_FloatPositionBuffer, writing
+			? nvrhi::ResourceStates::UnorderedAccess
+			: nvrhi::ResourceStates::ShaderResource | nvrhi::ResourceStates::AccelStructBuildInput);
+	}
+
 	if (writing)
 		commandList->setBufferState(m_VertexBuffer.m_Buffer, nvrhi::ResourceStates::ShaderResource);
 
@@ -366,8 +381,23 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 			InitSkinToBones(m_BSTriShape);
 		}
 
-		for (uint32_t i = 0; i < skinData.numBones; i++)
+		for (uint32_t i = 0; i < skinData.numBones; i++) {
 			Util::Math::PackNiTransform(*skinData.boneWorldTransforms[i], m_BoneWorlds[i]);
+
+			// Per-bone scales (race and weight morphs) scale the bone in its own space, R * diag(S), as the
+			// engine's bone matrix pass does when the scale x is above 0.5.
+			if (skinData.boneScales) {
+				const float* scale = skinData.boneScales + 4ull * i;
+				if (scale[0] > 0.5f) {
+					auto& bone = m_BoneWorlds[i];
+					for (float4* row : { &bone.Rot0_Scale, &bone.Rot1, &bone.Rot2 }) {
+						row->x *= scale[0];
+						row->y *= scale[1];
+						row->z *= scale[2];
+					}
+				}
+			}
+		}
 
 		Util::Math::PackNiTransform(Util::Math::InvertNiTransform(m_BSTriShape->world), m_GeomInv_Rot0_Scale, m_GeomInv_Rot1, m_GeomInv_Rot2, m_GeomInv_Translate);
 		return true;
@@ -496,6 +526,36 @@ void SkinnedMesh::RebuildSegmentGeometry()
 		m_GeometryPartitionIndices.push_back(i);
 }
 #endif
+
+bool SkinnedMesh::CreateFloatPositionBuffer(uint32_t vertexCount)
+{
+	auto device = Renderer::GetSingleton()->GetDevice();
+	auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+
+	auto bufferDesc = nvrhi::BufferDesc()
+		.setByteSize(2ull * vertexCount * sizeof(float4))
+		.setStructStride(sizeof(float4))
+		.setCanHaveUAVs(true)
+		.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource)
+		.setIsAccelStructBuildInput(true)
+		.setDebugName(std::format("{} (Float Positions)", m_Name.c_str()).c_str());
+
+	m_FloatPositionBuffer = device->createBuffer(bufferDesc);
+	if (!m_FloatPositionBuffer)
+		return false;
+
+	// Dynamic slot: the skinning pass writes it (UAV), the BLAS and shading read it (SRV).
+	m_FloatPositionDescriptor = sceneGraph->GetDynamicVertexReadDescriptors()->m_DescriptorTable->CreateDescriptorHandle(
+		nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_FloatPositionBuffer));
+	if (!m_FloatPositionDescriptor.IsValid())
+		return false;
+
+	device->writeDescriptorTable(sceneGraph->GetDynamicVertexWriteDescriptors()->m_DescriptorTable,
+		nvrhi::BindingSetItem::StructuredBuffer_UAV(m_FloatPositionDescriptor.Get(), m_FloatPositionBuffer));
+	device->writeDescriptorTable(sceneGraph->GetDynamicVertexDescriptors()->m_DescriptorTable,
+		nvrhi::BindingSetItem::StructuredBuffer_SRV(m_FloatPositionDescriptor.Get(), m_FloatPositionBuffer));
+	return true;
+}
 
 bool SkinnedMesh::CreateAnimatedPositionBuffer()
 {

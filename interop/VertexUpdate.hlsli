@@ -12,6 +12,8 @@ namespace Skinning
         static const uint32_t Dynamic = (1 << 0);
         static const uint32_t ModelSpaceNormal = (1 << 1);
         static const uint32_t Animated = (1 << 2);
+        // Also write full-precision skinned positions to the float4 dynamic position buffer (dynamicIndex).
+        static const uint32_t FloatPositions = (1 << 3);
     }
 	
     namespace DirtyFlags

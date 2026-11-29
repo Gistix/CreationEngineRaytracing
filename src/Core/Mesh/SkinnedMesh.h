@@ -48,6 +48,11 @@ public:
 
 	uint32_t GetVertexCount() const { return m_VertexCount; }
 
+	// Half-precision skins keep full-precision skinned positions in a float4 buffer read by the BLAS and shading.
+	bool HasFloatPositions() const { return m_FloatPositionBuffer != nullptr; }
+	uint32_t GetDynamicIndex() const override { return m_FloatPositionBuffer ? m_FloatPositionDescriptor.Get() : 0u; }
+	uint16_t GetMeshDataFlags() const override { return m_FloatPositionBuffer ? static_cast<uint16_t>(MeshDataFlags::FloatPositions) : 0; }
+
 	bool GetModelSpaceNormal() const { return m_ModelSpaceNormal; }
 
 	// True when the skinning input comes from the animated position buffer (VertexAnimation output)
@@ -130,6 +135,12 @@ protected:
 
 	// Pre-skin model-space positions (float4) produced by VertexAnimation; null when not animated.
 	nvrhi::BufferHandle m_AnimatedPositionBuffer;
+
+	// Full-precision skinned positions (float4, [current | previous]) for half-precision layouts; null otherwise.
+	nvrhi::BufferHandle m_FloatPositionBuffer;
+	DescriptorHandle m_FloatPositionDescriptor;
+
+	bool CreateFloatPositionBuffer(uint32_t vertexCount);
 
 	// Vanilla TREE_ANIM sway applied before skinning (skinned tree leaves).
 	TreeAnimState m_TreeAnim;
