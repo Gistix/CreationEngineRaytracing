@@ -11,6 +11,8 @@ extern "C" {
 	CERT_API bool InitializeVulkanRenderer(RendererSettings* rendererSettings, void* instance, void* physicalDevice, void* device, void* graphicsQueue, int graphicsQueueIndex, void* transferQueue, int transferQueueIndex, void* computeQueue, int computeQueueIndex);
 	CERT_API void Initialize(Settings);
 	CERT_API void UpdateCamera();
+	CERT_API bool ExecuteEarly();
+	CERT_API bool ExecuteShadowMask();
 	CERT_API void Execute();
 	CERT_API void SetResolution(uint32_t width, uint32_t height);
 	CERT_API void GetResolution(uint32_t& width, uint32_t& height);

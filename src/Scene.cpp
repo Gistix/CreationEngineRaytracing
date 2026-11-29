@@ -39,6 +39,7 @@
 #include "Pass/Raytracing/Common/InstanceLightCulling.h"
 #include "Pass/Raytracing/Common/PTComposite.h"
 #include "Pass/Raytracing/Volumetrics/VolumetricVisibility.h"
+#include "Pass/Raytracing/Shadows/ShadowMask.h"
 
 #include "Utils/DXVKInterop.h"
 
@@ -91,10 +92,32 @@ void Scene::UpdateMode(Mode mode)
 	auto* renderGraph = Renderer::GetSingleton()->GetRenderGraph();
 	renderGraph->ClearNodes();
 
-	if (mode == Mode::None)
-		return;
-
 	auto* renderer = Renderer::GetSingleton();
+
+	if (mode == Mode::None) {
+		if (!m_Settings.Enabled || !m_Settings.GeneralSettings.RaytracedShadows)
+			return;
+
+		// Standalone ray-traced shadow mask: only what the Early phase needs
+		auto vertexAnimation = eastl::make_unique<Pass::VertexAnimation>(renderer);
+		auto skinning = eastl::make_unique<Pass::Skinning>(renderer);
+		auto landLod = eastl::make_unique<Pass::LandLODOccluder>(renderer);
+		auto transformComp = eastl::make_unique<Pass::TransformComposition>(renderer);
+		auto sceneTLAS = eastl::make_unique<Pass::SceneTLAS>(renderer);
+		auto* tlasPtr = sceneTLAS.get();
+		auto shadowMask = eastl::make_unique<Pass::Raytracing::ShadowMask>(renderer, tlasPtr);
+		auto volumetricVisibility = eastl::make_unique<Pass::Raytracing::VolumetricVisibility>(renderer, tlasPtr);
+
+		renderGraph->AddNode({ true, "Vertex Animation", eastl::move(vertexAnimation), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Skinning", eastl::move(skinning), RenderPhase::Early });
+		renderGraph->AddNode({ true, "LandLOD Occluder", eastl::move(landLod), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Transform Composition", eastl::move(transformComp), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Scene TLAS", eastl::move(sceneTLAS), RenderPhase::Early });
+		// Volumetrics get the ray-traced volume too: the sun's cascades are culled (Hooks.cpp)
+		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Shadow Mask", eastl::move(shadowMask), RenderPhase::ShadowMask });
+		return;
+	}
 
 	if (mode == Mode::GlobalIllumination) {
 		auto skinning = eastl::make_unique<Pass::Skinning>(renderer);
@@ -106,6 +129,8 @@ void Scene::UpdateMode(Mode mode)
 		auto* tlasPtr = sceneTLAS.get();
 
 		auto instanceLightCulling = eastl::make_unique<Pass::InstanceLightCulling>(renderer);
+
+		auto shadowMask = eastl::make_unique<Pass::Raytracing::ShadowMask>(renderer, tlasPtr);
 
 		auto volumetricVisibility = eastl::make_unique<Pass::Raytracing::VolumetricVisibility>(renderer, tlasPtr);
 
@@ -121,14 +146,19 @@ void Scene::UpdateMode(Mode mode)
 		auto nrdRelaxPass = eastl::make_unique<Pass::NRD::NRDIntegration>(renderer, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR, Mode::GlobalIllumination);
 		auto giComposite = eastl::make_unique<Pass::Common::GIComposite>(renderer, tlasPtr);
 
-		renderGraph->AddNode({ true, "Vertex Animation", eastl::move(vertexAnimation) });
-		renderGraph->AddNode({ true, "Skinning", eastl::move(skinning) });
-		renderGraph->AddNode({ true, "LandLOD Occluder", eastl::move(landLod) });
-		renderGraph->AddNode({ true, "Transform Composition", eastl::move(transformComp) });
+		// Early phase: after the game's shadow maps, so volumetric lighting sees this frame's volume
+		renderGraph->AddNode({ true, "Vertex Animation", eastl::move(vertexAnimation), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Skinning", eastl::move(skinning), RenderPhase::Early });
+		renderGraph->AddNode({ true, "LandLOD Occluder", eastl::move(landLod), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Transform Composition", eastl::move(transformComp), RenderPhase::Early });
 
-		renderGraph->AddNode({ true, "Scene TLAS", eastl::move(sceneTLAS) });
-		renderGraph->AddNode({ true, "Instance Light Culling", eastl::move(instanceLightCulling) });
-		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility) });
+		renderGraph->AddNode({ true, "Scene TLAS", eastl::move(sceneTLAS), RenderPhase::Early });
+		renderGraph->AddNode({ true, "Instance Light Culling", eastl::move(instanceLightCulling), RenderPhase::Early });
+		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility), RenderPhase::Early });
+
+		// ShadowMask phase: after the z-prepass, before opaque geometry samples the mask
+		renderGraph->AddNode({ m_Settings.GeneralSettings.RaytracedShadows, "Shadow Mask", eastl::move(shadowMask), RenderPhase::ShadowMask });
+
 		renderGraph->AddNode({ m_Settings.RaytracingSettings.WaterIndirectLighting, "Water Normals", eastl::move(waterNormals) });
 		renderGraph->AddNode({ true, "Face Normals", eastl::move(faceNormals) });
 		renderGraph->AddNode({ true, "SHaRC", eastl::move(sharc) });
@@ -293,16 +323,17 @@ void Scene::CreateSobolBuffer()
 	m_NeedsSobolUpload = true;
 }
 
-void Scene::Execute()
+nvrhi::ICommandList* Scene::BeginExecution()
 {
-	if (!m_Settings.Enabled || m_Settings.GeneralSettings.Mode == Mode::None)
-		return;
-
 	auto* sceneGraph = GetSceneGraph();
 
 	sceneGraph->UpdateCamera();
 
 	auto* renderer = Renderer::GetSingleton();
+
+	// The previous frame ran its Early phase but never its PostOpaque one: close it out first.
+	if (renderer->IsExecutionOpen())
+		FinishExecution(renderer->GetCommandList());
 
 	auto* commandList = renderer->StartExecution();
 	m_CameraData->RenderSize = renderer->GetDynamicResolution();
@@ -317,45 +348,169 @@ void Scene::Execute()
 	}
 
 	const auto currentSlot = renderer->GetCurrentSlot();
-	const auto& timings = m_Settings.DebugSettings.Timings;
 
-	if (timings != TimingMode::Disabled) {
-		auto cpuStart = std::chrono::high_resolution_clock::now();
+	m_FrameTimerActive = m_Settings.DebugSettings.Timings != TimingMode::Disabled;
+	m_FrameCpuTime = 0.0f;
+
+	if (m_FrameTimerActive) {
+		m_FrameCpuStart = std::chrono::high_resolution_clock::now();
 
 		if (!renderer->GetFrameTimerQuery(currentSlot))
 			renderer->GetFrameTimerQuery(currentSlot) = renderer->GetDevice()->createTimerQuery();
 
 		commandList->beginTimerQuery(renderer->GetFrameTimerQuery(currentSlot));
+	}
 
-		// Update all scene related data and their buffers
-		sceneGraph->Update(commandList);
+	// Update all scene related data and their buffers
+	sceneGraph->Update(commandList);
 
-		commandList->writeBuffer(m_CameraBuffer, m_CameraData.get(), sizeof(CameraData));
-		commandList->writeBuffer(m_FeatureBuffer, m_FeatureData.get(), sizeof(FeatureData));
+	commandList->writeBuffer(m_CameraBuffer, m_CameraData.get(), sizeof(CameraData));
+	commandList->writeBuffer(m_FeatureBuffer, m_FeatureData.get(), sizeof(FeatureData));
 
-		// Executes attached render nodes
-		renderer->GetRenderGraph()->Execute(commandList);
+	return commandList;
+}
 
-		renderer->RenderTargetManager().CopySharedTextures(commandList);
+void Scene::PauseFrameCpuTimer()
+{
+	if (m_FrameTimerActive)
+		m_FrameCpuTime += std::chrono::duration<float, std::milli>(std::chrono::high_resolution_clock::now() - m_FrameCpuStart).count();
+}
+
+void Scene::FinishExecution(nvrhi::ICommandList* commandList)
+{
+	auto* renderer = Renderer::GetSingleton();
+
+	renderer->RenderTargetManager().CopySharedTextures(commandList);
+
+	if (m_FrameTimerActive) {
+		const auto currentSlot = renderer->GetCurrentSlot();
 
 		commandList->endTimerQuery(renderer->GetFrameTimerQuery(currentSlot));
 
-		auto cpuEnd = std::chrono::high_resolution_clock::now();
-		renderer->SetFrameCpuTime(currentSlot, std::chrono::duration<float, std::milli>(cpuEnd - cpuStart).count());
-	} else {
-		// Update all scene related data and their buffers
-		sceneGraph->Update(commandList);
-
-		commandList->writeBuffer(m_CameraBuffer, m_CameraData.get(), sizeof(CameraData));
-		commandList->writeBuffer(m_FeatureBuffer, m_FeatureData.get(), sizeof(FeatureData));
-
-		// Executes attached render nodes
-		renderer->GetRenderGraph()->Execute(commandList);
-
-		renderer->RenderTargetManager().CopySharedTextures(commandList);
+		PauseFrameCpuTimer();
+		renderer->SetFrameCpuTime(currentSlot, m_FrameCpuTime);
+		m_FrameTimerActive = false;
 	}
 
 	renderer->EndExecution();
+}
+
+bool Scene::IsEarlyFrameOpen() const
+{
+	auto* renderer = Renderer::GetSingleton();
+	return renderer->IsExecutionOpen() && m_EarlyFrameIndex == renderer->GetFrameIndex();
+}
+
+nvrhi::ICommandList* Scene::ResumeFrame()
+{
+	auto* renderer = Renderer::GetSingleton();
+	auto* commandList = renderer->GetCommandList();
+
+	if (m_FrameTimerActive)
+		m_FrameCpuStart = std::chrono::high_resolution_clock::now();
+
+	// Volatile constant buffers only live within one command list
+	commandList->writeBuffer(m_CameraBuffer, m_CameraData.get(), sizeof(CameraData));
+	commandList->writeBuffer(m_FeatureBuffer, m_FeatureData.get(), sizeof(FeatureData));
+	renderer->GetRenderGraph()->ResumeExecution(commandList, renderer->GetCurrentSlot());
+
+	return commandList;
+}
+
+void Scene::EndPhase(nvrhi::ICommandList* commandList, bool laterWork)
+{
+	if (!laterWork) {
+		FinishExecution(commandList);
+		return;
+	}
+
+	// Submit now so the host can use the results; a later phase continues the frame.
+	PauseFrameCpuTimer();
+	Renderer::GetSingleton()->FlushExecution();
+}
+
+bool Scene::ExecuteEarly()
+{
+	if (!m_Settings.Enabled)
+		return false;
+
+	// Path tracing runs everything from its own early Execute
+	if (m_Settings.GeneralSettings.Mode != Mode::GlobalIllumination && !IsRaytracedShadowsActive())
+		return false;
+
+	auto* renderer = Renderer::GetSingleton();
+	auto* renderGraph = renderer->GetRenderGraph();
+
+	if (!renderGraph->HasActiveNodes(RenderPhase::Early))
+		return false;
+
+	auto* commandList = BeginExecution();
+
+	renderGraph->Execute(commandList, RenderPhase::Early);
+
+	m_EarlyFrameIndex = renderer->GetFrameIndex();
+
+	const bool laterWork = renderGraph->HasActiveNodes(RenderPhase::ShadowMask) ||
+		(m_Settings.GeneralSettings.Mode != Mode::None && renderGraph->HasActiveNodes(RenderPhase::PostOpaque));
+
+	EndPhase(commandList, laterWork);
+
+	return true;
+}
+
+bool Scene::ExecuteShadowMask()
+{
+	if (!IsRaytracedShadowsActive())
+		return false;
+
+	auto* renderer = Renderer::GetSingleton();
+	auto* renderGraph = renderer->GetRenderGraph();
+
+	if (!renderGraph->HasActiveNodes(RenderPhase::ShadowMask))
+		return false;
+
+	// The host skipped ExecuteEarly this frame: run it now
+	if (!IsEarlyFrameOpen() && !ExecuteEarly())
+		return false;
+
+	if (!IsEarlyFrameOpen())
+		return false;
+
+	auto* commandList = ResumeFrame();
+
+	renderGraph->Execute(commandList, RenderPhase::ShadowMask);
+
+	const bool laterWork = m_Settings.GeneralSettings.Mode != Mode::None && renderGraph->HasActiveNodes(RenderPhase::PostOpaque);
+
+	EndPhase(commandList, laterWork);
+
+	return Pass::Raytracing::ShadowMask::IsValid();
+}
+
+void Scene::Execute()
+{
+	if (!m_Settings.Enabled || m_Settings.GeneralSettings.Mode == Mode::None)
+		return;
+
+	auto* renderer = Renderer::GetSingleton();
+	auto* renderGraph = renderer->GetRenderGraph();
+
+	// Earlier phases already updated the scene and recorded their passes for this frame
+	if (IsEarlyFrameOpen()) {
+		auto* commandList = ResumeFrame();
+
+		renderGraph->Execute(commandList, RenderPhase::PostOpaque);
+
+		FinishExecution(commandList);
+		return;
+	}
+
+	auto* commandList = BeginExecution();
+
+	// Executes attached render nodes
+	renderGraph->Execute(commandList);
+
+	FinishExecution(commandList);
 }
 
 void Scene::UpdateCameraData() const
@@ -567,6 +722,8 @@ void Scene::SetWaterFlowMap(void* waterFlowMap)
 void Scene::UpdateSettings(Settings settings)
 {
 	auto previousMode = m_Settings.GeneralSettings.Mode;
+	const bool previousEnabled = m_Settings.Enabled;
+	const bool previousShadows = m_Settings.GeneralSettings.RaytracedShadows;
 
 	m_Settings = settings;
 
@@ -574,7 +731,11 @@ void Scene::UpdateSettings(Settings settings)
 
 	auto* renderGraph = Renderer::GetSingleton()->GetRenderGraph();
 
-	if (currentMode != previousMode || renderGraph->GetNodes().empty())
+	// The standalone shadow mask graph depends on these
+	const bool shadowGraphChanged = currentMode == Mode::None &&
+		(settings.GeneralSettings.RaytracedShadows != previousShadows || settings.Enabled != previousEnabled);
+
+	if (currentMode != previousMode || renderGraph->GetNodes().empty() || shadowGraphChanged)
 		UpdateMode(currentMode);
 
 	const bool nrd = (settings.GeneralSettings.Denoiser == Denoiser::NRD_Reblur ||
@@ -582,6 +743,7 @@ void Scene::UpdateSettings(Settings settings)
 
 	if (currentMode == Mode::GlobalIllumination) {
 		renderGraph->SetEnabled<Pass::Raster::WaterNormals>(settings.RaytracingSettings.WaterIndirectLighting);
+		renderGraph->SetEnabled<Pass::Raytracing::ShadowMask>(settings.GeneralSettings.RaytracedShadows);
 	}
 	else if (currentMode == Mode::PathTracing) {
 		// Accumulation only works in PathTracing mode (PT writes directly to MainTexture)
@@ -590,8 +752,8 @@ void Scene::UpdateSettings(Settings settings)
 		renderGraph->SetEnabled<Pass::Common::PTComposite>(nrd);
 	}
 
-	if (currentMode == Mode::GlobalIllumination || currentMode == Mode::PathTracing)
-		renderGraph->SetEnabled<Pass::Raytracing::VolumetricVisibility>(settings.VolumetricSettings.Enabled);
+	// Also the standalone shadow mask graph (Mode::None)
+	renderGraph->SetEnabled<Pass::Raytracing::VolumetricVisibility>(settings.VolumetricSettings.Enabled);
 
 	Renderer::GetSingleton()->SettingsChanged(settings);
 }

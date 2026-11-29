@@ -44,6 +44,8 @@ public:
     virtual void SceneTexturesChanged() {};
     virtual void ResolutionChanged([[maybe_unused]] uint2 resolution) {};
     virtual void Execute(nvrhi::ICommandList* commandList) = 0;
+    // Early phase passes only: the frame continues in a new command list, rewrite volatile buffers later passes read.
+    virtual void ResumeExecution([[maybe_unused]] nvrhi::ICommandList* commandList) {};
     virtual void ReloadShaders() {};
     virtual uint64_t GetAllocatedMemory() const { return 0; }
 };

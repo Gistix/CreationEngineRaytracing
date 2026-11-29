@@ -245,10 +245,14 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 	auto& mainSSNRuntimeData = shadowSceneNode->GetRuntimeData();
 	auto& activeLights = mainSSNRuntimeData.activeLights;
 	auto& activeShadowLights = mainSSNRuntimeData.activeShadowLights;
+	auto* sunShadowLight = reinterpret_cast<RE::BSShadowLight*>(mainSSNRuntimeData.sunShadowDirLight);
 #elif defined(FALLOUT4)
 	auto& activeLights = shadowSceneNode->activeLights;
 	auto& activeShadowLights = shadowSceneNode->activeShadowLights;
+	auto* sunShadowLight = shadowSceneNode->shadowSunLight.get();
 #endif
+
+	m_ShadowMaskChannels.fill(ShadowMaskChannel::Unused);
 
 	// Update Light Vector
 	{
@@ -318,8 +322,12 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 		{
 			auto* shadowLight = reinterpret_cast<RE::BSShadowLight*>(bsLight);
 
-			if (shadowLight->GetRuntimeData().maskIndex == 255)
+			const auto maskIndex = shadowLight->GetRuntimeData().maskIndex;
+
+			if (maskIndex == 255)
 				light.m_Active = false;
+			else if (maskIndex < ShadowMaskChannel::Count)
+				m_ShadowMaskChannels[maskIndex] = shadowLight == sunShadowLight ? ShadowMaskChannel::Directional : numLights;
 		}
 
 		auto runtimeData = Util::Adapter::GetLightRuntimeData(niLight);
@@ -396,6 +404,13 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 			logger::error("SceneGraph::UpdateLights - Number of lights {} exceeds the maximum of {}", numLights, Constants::LIGHTS_MAX);
 			break;
 		}
+	}
+
+	// The sun's shadow light may not be tracked as an active light; its mask channel is still the sun's.
+	if (sunShadowLight) {
+		const auto maskIndex = sunShadowLight->GetRuntimeData().maskIndex;
+		if (maskIndex < ShadowMaskChannel::Count)
+			m_ShadowMaskChannels[maskIndex] = ShadowMaskChannel::Directional;
 	}
 
 	commandList->writeBuffer(GetLightBuffer(), m_LightData.data(), numLights * sizeof(LightData));

@@ -83,6 +83,13 @@ public:
 
     void Execute(nvrhi::ICommandList* commandList);
 
+    void Execute(nvrhi::ICommandList* commandList, RenderPhase phase);
+
+    bool HasActiveNodes(RenderPhase phase) const;
+
+    // Called at the start of a new command list for a frame whose Early phase was already submitted.
+    void ResumeExecution(nvrhi::ICommandList* commandList, uint32_t slot);
+
     template <typename Func>
     void ForEach(Func&& func)
     {

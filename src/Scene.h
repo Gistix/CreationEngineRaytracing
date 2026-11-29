@@ -2,6 +2,8 @@
 
 #include "SceneGraph.h"
 
+#include <chrono>
+
 #include "Renderer/RenderNode.h"
 
 #include "interop/CameraData.hlsli"
@@ -43,6 +45,23 @@ struct Scene
 
 	nvrhi::BufferHandle m_SobolBuffer;
 	bool m_NeedsSobolUpload = false;
+
+	// Frame split between ExecuteEarly (scene geometry, TLAS, shadow mask) and Execute (lighting)
+	uint64_t m_EarlyFrameIndex = Constants::INVALID_FRAME_INDEX;
+	bool m_FrameTimerActive = false;
+	float m_FrameCpuTime = 0.0f;
+	std::chrono::high_resolution_clock::time_point m_FrameCpuStart;
+
+	nvrhi::ICommandList* BeginExecution();
+	void FinishExecution(nvrhi::ICommandList* commandList);
+	void PauseFrameCpuTimer();
+
+	// ExecuteEarly ran this frame and the frame is still open
+	bool IsEarlyFrameOpen() const;
+	// Continues an open frame in the reopened command list
+	nvrhi::ICommandList* ResumeFrame();
+	// Ends the submission after a phase: closes the frame when nothing later is left, otherwise flushes
+	void EndPhase(nvrhi::ICommandList* commandList, bool laterWork);
 	eastl::vector<uint32_t> m_SobolData;
 	void CreateSobolBuffer();
 
@@ -128,6 +147,13 @@ struct Scene
 
 	inline bool IsPathTracingActive() const { return m_Settings.Enabled && m_Settings.GeneralSettings.Mode == Mode::PathTracing; };
 
+	// Ray-traced engine shadow mask: Global Illumination mode, or standalone when no mode is selected
+	inline bool IsRaytracedShadowsActive() const
+	{
+		const auto mode = m_Settings.GeneralSettings.Mode;
+		return m_Settings.Enabled && m_Settings.GeneralSettings.RaytracedShadows && (mode == Mode::GlobalIllumination || mode == Mode::None);
+	}
+
 	inline bool ApplyPathTracingCull() 
 	{ 
 		return IsPathTracingActive() &&
@@ -151,6 +177,14 @@ struct Scene
 	void UpdateMode(Mode mode);
 
 	void Initialize();
+
+	// Runs the Early render phase right after the game's shadow maps (scene update, TLAS, volumetric
+	// visibility). Returns false when nothing ran, in which case Execute runs everything.
+	bool ExecuteEarly();
+
+	// Runs the ShadowMask render phase right after the game's z-prepass. Returns true when the
+	// ray-traced shadow mask was written; false means the host should render the engine shadow mask.
+	bool ExecuteShadowMask();
 
 	void Execute();
 

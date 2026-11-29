@@ -2,6 +2,8 @@
 #include "Renderer.h"
 #include "Util.h"
 
+#include "Pass/Raytracing/Shadows/ShadowMask.h"
+
 namespace Hooks
 {
 	struct ID3D11Device_CreateBuffer
@@ -416,11 +418,52 @@ namespace Hooks
 
 
 
+#if defined(SKYRIM)
+	// Set while the sun's shadow light accumulates or renders its cascades and the ray-traced
+	// shadow mask replaces them, so the culling and render pass hooks drop that geometry.
+	thread_local bool t_CullDirectionalShadows = false;
+
+	// The ray-traced shadow mask replaces the sun's cascades. Local shadow lights keep their maps
+	// (Light Limit Fix uses them).
+	bool ShouldCullDirectionalShadows()
+	{
+		return Scene::GetSingleton()->IsRaytracedShadowsActive() && Pass::Raytracing::ShadowMask::IsRunning();
+	}
+
+	// Accumulate and Render still run, so shadow map counters, slices and mask channels stay intact.
+	struct BSShadowDirectionalLight_Accumulate
+	{
+		static void thunk(RE::BSShadowLight* a_light, std::uint32_t& a_globalShadowLightCount, std::uint32_t a_shadowMaskChannel, RE::NiAVObject* a_cullingScene, std::uint8_t a_vrUpdateFlag)
+		{
+			t_CullDirectionalShadows = ShouldCullDirectionalShadows();
+			func(a_light, a_globalShadowLightCount, a_shadowMaskChannel, a_cullingScene, a_vrUpdateFlag);
+			t_CullDirectionalShadows = false;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	struct BSShadowDirectionalLight_Render
+	{
+		static void thunk(RE::BSShadowLight* a_light, std::uint32_t& a_index)
+		{
+			t_CullDirectionalShadows = ShouldCullDirectionalShadows();
+			func(a_light, a_index);
+			t_CullDirectionalShadows = false;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+#endif
+
 	template <std::derived_from<RE::NiCullingProcess> T>
 	struct NiCullingProcess_AppendVirtual
 	{
 		static void thunk(T* cullingProcess, RE::BSGeometry* geometry, uint32_t a_arg2)
 		{
+#if defined(SKYRIM)
+			if (t_CullDirectionalShadows)
+				return;
+#endif
+
 			if (geometry) {
 				if (Scene::GetSingleton()->ApplyPathTracingCull() && Util::Culling::ShouldCull(geometry))
 					return;
@@ -433,6 +476,12 @@ namespace Hooks
 
 	void BSBatchRenderer_RenderPassImmediately::thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags)
 	{
+#if defined(SKYRIM)
+		// Sun cascades replaced by the ray-traced shadow mask
+		if (t_CullDirectionalShadows)
+			return;
+#endif
+
 		if (!pass->shader) {
 			func(pass, technique, alphaTest, renderFlags);
 			return;
@@ -723,6 +772,9 @@ namespace Hooks
 		stl::write_vfunc<0x18, NiCullingProcess_AppendVirtual<RE::BSCullingProcess>>(RE::VTABLE_BSCullingProcess[0]);
 
 		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(REL::RelocationID(100854, 107644));
+
+		stl::write_vfunc<0x9, BSShadowDirectionalLight_Accumulate>(RE::VTABLE_BSShadowDirectionalLight[0]);
+		stl::write_vfunc<0xA, BSShadowDirectionalLight_Render>(RE::VTABLE_BSShadowDirectionalLight[0]);
 
 		stl::detour_thunk<DrawWorld_BuildSceneLists>(REL::RelocationID(35630, 36643));
 

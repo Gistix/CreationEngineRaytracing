@@ -370,6 +370,32 @@ nvrhi::ITexture* Renderer::GetMotionVectorTexture() {
 	return m_MotionVectorTexture;
 }
 
+nvrhi::ITexture* Renderer::GetShadowMaskTexture() {
+#if defined(SKYRIM)
+	if (!m_ShadowMaskTexture && !m_ShadowMaskChecked) {
+		m_ShadowMaskChecked = true;
+
+		auto& renderTargets = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().renderTargets;
+		auto* texture = reinterpret_cast<ID3D11Texture2D*>(renderTargets[RE::RENDER_TARGETS::kSHADOW_MASK].texture);
+		if (!texture)
+			return nullptr;
+
+		D3D11_TEXTURE2D_DESC desc;
+		texture->GetDesc(&desc);
+
+		// Vanilla creates it without UAV access; the host has to add it (CS hooks its creation)
+		if (!(desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) || desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) {
+			logger::error("Renderer::GetShadowMaskTexture - Shadow mask must be R8G8B8A8_UNORM with UAV access (format {}, bind flags 0x{:X})",
+				magic_enum::enum_name(desc.Format), desc.BindFlags);
+			return nullptr;
+		}
+
+		m_ShadowMaskTexture = ShareTexture(texture, "Shadow Mask");
+	}
+#endif
+	return m_ShadowMaskTexture;
+}
+
 nvrhi::ITexture* Renderer::GetWaterDisplacementTexture() {
 	if (!m_WaterDisplacementTexture) {
 #if defined(SKYRIM)
@@ -716,6 +742,10 @@ void Renderer::SettingsChanged(const Settings& settings)
 
 nvrhi::ICommandList* Renderer::StartExecution()
 {
+	// The previous frame ran its Early phase but never its PostOpaque one: close it out first.
+	if (m_ExecutionOpen)
+		EndExecution();
+
 	logger::trace("Renderer::StartExecution - Begin (Slot {})", m_NextSlot);
 
 	m_DynamicResolutionRatio = Util::Adapter::GetDynamicResolutionRatios();
@@ -747,6 +777,16 @@ nvrhi::ICommandList* Renderer::StartExecution()
 	slot.commandList->open();
 
 	m_CommandList = slot.commandList;
+	m_ExecutionOpen = true;
+
+	return m_CommandList;
+}
+
+nvrhi::ICommandList* Renderer::FlushExecution()
+{
+	m_CommandList->close();
+	m_FrameSlots[m_CurrentSlot].fenceValue = SubmitCommandList(m_CommandList);
+	m_CommandList->open();
 
 	return m_CommandList;
 }
@@ -764,6 +804,8 @@ uint64_t Renderer::SubmitCommandList(nvrhi::ICommandList* commandList)
 
 void Renderer::EndExecution()
 {
+	m_ExecutionOpen = false;
+
 	m_CommandList->close();
 
 	auto device = GetDevice();

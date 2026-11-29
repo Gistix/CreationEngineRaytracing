@@ -181,4 +181,9 @@ namespace Pass
 
 		m_TopLevelAS.Update(commandList, sceneGraph->GetAllClusters());
 	}
+
+	void SceneTLAS::ResumeExecution(nvrhi::ICommandList* commandList)
+	{
+		commandList->writeBuffer(m_RaytracingBuffer, m_RaytracingData.get(), sizeof(RaytracingData));
+	}
 }

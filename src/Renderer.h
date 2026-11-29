@@ -77,6 +77,12 @@ class Renderer
 
 	uint64_t m_LastSubmittedInstance = 0;
 
+	nvrhi::TextureHandle m_ShadowMaskTexture;
+	bool m_ShadowMaskChecked = false;
+
+	// A frame was started and not yet ended (Scene::ExecuteEarly ran, Scene::Execute has not)
+	bool m_ExecutionOpen = false;
+
 	uint64_t SubmitCommandList(nvrhi::ICommandList* commandList);
 
 	// Original engine render targets (shared)
@@ -360,6 +366,9 @@ public:
 
 	void SetRenderTargets(void* albedo, void* normalRoughness, void* gnmao);
 
+	// Engine shadow mask (kSHADOW_MASK); the host creates it with UAV access so the ray-traced shadow mask writes it directly.
+	nvrhi::ITexture* GetShadowMaskTexture();
+
 	static nvrhi::TextureHandle WrapNativeTexture(void* nativeTexture, const char* debugName,
 		nvrhi::ResourceStates initialState = nvrhi::ResourceStates::ShaderResource);
 
@@ -379,7 +388,13 @@ public:
 
 	nvrhi::ICommandList* StartExecution();
 
+	// Submits the work recorded so far and reopens the command list, keeping the frame (slot, fence, frame index) open.
+	nvrhi::ICommandList* FlushExecution();
+
 	void EndExecution();
+
+	bool IsExecutionOpen() const { return m_ExecutionOpen; }
+	nvrhi::ICommandList* GetCommandList() const { return m_CommandList; }
 
 	uint32_t PostExecution();
 
