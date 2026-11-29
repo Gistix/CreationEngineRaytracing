@@ -20,3 +20,5 @@
 #include "Types/RE/FO4/TESObjectLIGH.h"
 #include "NiAlphaProperty.h"
 #include "BSGeometry.h"
+#include "BSShader.h"
+#include "BSRenderPass.h"

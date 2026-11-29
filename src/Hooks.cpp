@@ -640,6 +640,53 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	// Sets up the pass technique, then renders it. Returning false also skips the
+	// passes chained to it, which share the same shader and technique.
+	struct BSBatchRenderer_RenderPassImmediately
+	{
+		static bool thunk(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest)
+		{
+			if (Util::Culling::ShouldCullTechnique(pass))
+				return false;
+
+			return func(pass, technique, alphaTest);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// Per pass draws (_Standard, _Skinned, _Custom), reached from both RenderPassImmediately and
+	// RenderPassImmediatelySameTechnique (the latter is also called directly by the command buffer batch paths).
+	// ID keeps a separate func per hooked function, since _Standard and _Skinned share a signature.
+	template <std::uint64_t ID, class... Args>
+	struct BSBatchRenderer_RenderPassImmediately_Draw
+	{
+		static void thunk(RE::BSRenderPass* pass, Args... args)
+		{
+			if (Util::Culling::ShouldCullPass(pass))
+				return;
+
+			func(pass, args...);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+
+		static void Install() { stl::detour_thunk<BSBatchRenderer_RenderPassImmediately_Draw>(REL::ID(ID)); }
+	};
+
+	// Fallout 4 culling jobs register geometry straight into the shader accumulator, NiCullingProcess::AppendVirtual
+	// isn't used for the main scene. Batches are also replayed from cached command buffers, so culling has to happen
+	// before passes are created rather than at draw time.
+	struct BSShaderAccumulator_RegisterObject
+	{
+		static bool thunk(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry)
+		{
+			if (Util::Culling::ShouldCullRegistration(accumulator, geometry))
+				return true;
+
+			return func(accumulator, geometry);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
 #endif
 
 	void InstallEarly()
@@ -745,6 +792,19 @@ namespace Hooks
 		stl::detour_thunk<BSD3DResourceCreator_PoolBucket_Dtor>(REL::ID(2277467));
 
 		stl::detour_thunk<BGSTerrainBlock_Load>(REL::ID(2213536));
+
+		// Path tracing culling
+		{
+			// BSShaderAccumulator::RegisterObject
+			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShaderAccumulator[0] };
+			BSShaderAccumulator_RegisterObject::func = vtbl.write_vfunc(0x2D, BSShaderAccumulator_RegisterObject::thunk);
+		}
+
+		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(REL::ID(2318699));
+		BSBatchRenderer_RenderPassImmediately_Draw<2318706, bool>::Install();  // _Standard
+		BSBatchRenderer_RenderPassImmediately_Draw<2318707, bool>::Install();  // _Skinned
+		BSBatchRenderer_RenderPassImmediately_Draw<2318708>::Install();        // _Custom
+
 #endif
 
 		logger::info("[Raytracing] Installed hooks");

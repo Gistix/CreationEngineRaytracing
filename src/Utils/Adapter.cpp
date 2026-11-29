@@ -1,6 +1,7 @@
 #include "Adapter.h"
 #include "Constants.h"
 #include "Scene.h"
+#include "Renderer.h"
 
 #if defined(FALLOUT4)
 #include "Types/RE/FO4/ShadowSceneNode.h"
@@ -729,7 +730,8 @@ namespace Util
 #if defined(SKYRIM)
 			return GetGraphicsState().GetFrameCount();
 #elif defined(FALLOUT4)
-			return GetGraphicsState().currentFrame;
+			// BSGraphics::State::currentFrame is a small ring index that stays at 0 in menus, so it can't key per-frame caches
+			return static_cast<uint32_t>(Renderer::GetSingleton()->GetFrameIndex());
 #endif
 		}
 
