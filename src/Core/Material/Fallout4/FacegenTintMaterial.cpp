@@ -18,6 +18,7 @@ void FacegenTintMaterial::UpdateData(RE::BSShaderMaterial* shaderMaterial)
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialSkinTint*>(shaderMaterial);
 	data->TintColor = { mat->tintColor.r, mat->tintColor.g, mat->tintColor.b };
+	data->TintWeight = mat->tintColor.a;
 }
 
 #endif

@@ -11,6 +11,7 @@
 #include "interop/Material/Fallout4/EnvmapMaterialData.hlsli"
 #include "interop/Material/Fallout4/EyeMaterialData.hlsli"
 #include "interop/Material/Fallout4/GlowmapMaterialData.hlsli"
+#include "interop/Material/Fallout4/FacegenTintMaterialData.hlsli"
 
 #include "include/Material/Fallout4/Common.hlsli"
 
@@ -28,6 +29,35 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
     float4 specMask = specMaskTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel);
 
     surface.Albedo = diffuse.xyz * vertexColor.xyz;
+
+    // Grayscale to palette (gradient remap, hair among others): the albedo's green channel is the palette
+    // column and LookupScale picks the row, as in the vanilla GRADIENT_REMAP permutation.
+    [branch]
+    if (props.ShaderFlags & ShaderFlags::kGrayscaleToPaletteColor)
+    {
+        const float gradientU = pow(saturate(diffuse.y), 1.0f / 2.2f);
+        float gradientV = material.LookupScale;
+        if (props.ShaderFlags & ShaderFlags::kVertexColors)
+            gradientV -= 1.0f - pow(saturate(vertexColor.x), 1.0f / 2.2f);
+
+        Texture2D lookupTexture = Textures[NonUniformResourceIndex(material.LookupTexture)];
+        surface.Albedo = lookupTexture.SampleLevel(ClampSampler, float2(gradientU, gradientV), 0).xyz;
+    }
+
+    // Skin tint: soft light in gamma space, weighted by the tint alpha, as in the vanilla SKIN_TINT permutation.
+    [branch]
+    if (material.Feature == Feature::kSkinTint)
+    {
+        const FacegenTintMaterialDataExtra tint = Materials[0].Load<FacegenTintMaterialDataExtra>(mesh.GetMaterialOffset() + kLightingSize);
+
+        const float3 base = pow(saturate(surface.Albedo), 1.0f / 2.2f);
+        const float3 tintColor = saturate(float3(tint.TintColor));
+        const float3 low = 2.0f * base * tintColor + base * base * (1.0f - 2.0f * tintColor);
+        const float3 high = sqrt(base) * (2.0f * tintColor - 1.0f) + 2.0f * base * (1.0f - tintColor);
+        const float3 tinted = pow(select(tintColor < 0.5f, low, high), 2.2f);
+
+        surface.Albedo = lerp(surface.Albedo, tinted, saturate(float(tint.TintWeight)));
+    }
     
     if (props.ShaderFlags & ShaderFlags::kModelSpaceNormals)
     {

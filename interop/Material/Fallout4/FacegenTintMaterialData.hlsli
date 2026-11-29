@@ -6,15 +6,15 @@
 
 INTEROP_STRUCT(FacegenTintMaterialDataExtra, 4)
 {
-    half3 TintColor;
-    half Pad;
+    half3 TintColor;   // gamma
+    half TintWeight;
 };
 VALIDATE_ALIGNMENT(FacegenTintMaterialDataExtra, 4);
 
 INTEROP_STRUCT(FacegenTintMaterialData : LightingMaterialData, 4)
 {
-    half3 TintColor;
-    half Pad;
+    half3 TintColor;   // gamma
+    half TintWeight;
 };
 VALIDATE_ALIGNMENT(FacegenTintMaterialData, 4);
 VALIDATE_SIZE(FacegenTintMaterialData, sizeof(LightingMaterialData) + sizeof(FacegenTintMaterialDataExtra));
