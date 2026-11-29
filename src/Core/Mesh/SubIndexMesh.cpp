@@ -44,44 +44,6 @@ SubIndexMesh::SubIndexMesh(RE::BSSubIndexTriShape* triShape)
 	m_IsReady = m_Material != nullptr;
 }
 
-#if defined(FALLOUT4)
-void SubIndexMesh::CollectSegmentRangesFO4(RE::BSSubIndexTriShape* a_shape, uint32_t a_triangleCount, bool a_bypassVisibility)
-{
-	const auto* data = a_shape->segmentData;
-
-	// No segment data: the engine draws the whole shape.
-	if (!data || !data->segments || data->totalNumSegments == 0) {
-		m_SegmentRanges.push_back({ 0u, a_triangleCount, true });
-		return;
-	}
-
-	// Mirrors BSGeometrySegmentData::UpdateDrawData and AddSegmentToDrawDataIfEnabled without touching the
-	// engine's draw data.
-	auto addSegment = [&](auto& self, uint32_t a_index) -> void {
-		if (a_index >= data->totalNumSegments)
-			return;
-
-		const auto& segment = data->segments[a_index];
-		if (!a_bypassVisibility && (segment.disabledCount != 0 || segment.numPrimitives == 0)) {
-			const uint32_t end = std::min(a_index + 1 + segment.childCount, data->totalNumSegments);
-			for (uint32_t child = a_index + 1; child < end; child++)
-				self(self, child);
-			return;
-		}
-
-		if (segment.numPrimitives != 0)
-			m_SegmentRanges.push_back({ segment.startIndex, segment.numPrimitives, true });
-	};
-
-	const auto* segmentStartIndex = data->sharedData ? data->sharedData->segmentStartIndex : nullptr;
-
-	for (uint32_t i = 0; i < data->numSegments; i++) {
-		const uint32_t topLevel = (i == data->segToZeroMap) ? 0u : i;
-		const uint32_t index = segmentStartIndex ? segmentStartIndex[topLevel] : topLevel;
-		addSegment(addSegment, index);
-	}
-}
-#endif
 
 void SubIndexMesh::SetHidden(bool hidden)
 {
@@ -127,7 +89,7 @@ void SubIndexMesh::Update(nvrhi::ICommandList* commandList)
 		m_SegmentRanges.push_back({ start, numTris, bypassVisibility || (flags != 0u) });
 	}
 #elif defined(FALLOUT4)
-	CollectSegmentRangesFO4(subIndexShape, triShapeData.triangleCount, bypassVisibility);
+	Util::Geometry::CollectSegmentRanges(subIndexShape->segmentData, triShapeData.triangleCount, bypassVisibility, m_SegmentRanges);
 #endif
 
 	m_VisitedKeys.clear();

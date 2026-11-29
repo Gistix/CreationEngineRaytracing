@@ -3,6 +3,10 @@
 #include "Geometry.h"
 #include "interop/VertexDesc.hlsli"
 
+#if defined(FALLOUT4)
+#	include "Types/RE/FO4/BSGeometrySegmentData.h"
+#endif
+
 namespace
 {
 	enum class BlocklistMatch
@@ -185,5 +189,41 @@ namespace Util
 
 			return false;
 		}
+
+#if defined(FALLOUT4)
+		void CollectSegmentRanges(const RE::BSGeometrySegmentData* a_data, uint32_t a_triangleCount, bool a_bypassVisibility, eastl::vector<SegmentRange>& a_out)
+		{
+			if (!a_data || !a_data->segments || a_data->totalNumSegments == 0) {
+				a_out.push_back({ 0u, a_triangleCount });
+				return;
+			}
+
+			// AddSegmentToDrawDataIfEnabled: a segment draws whole unless it is disabled or empty, in which
+			// case its enabled children draw instead.
+			auto addSegment = [&](auto& self, uint32_t a_index) -> void {
+				if (a_index >= a_data->totalNumSegments)
+					return;
+
+				const auto& segment = a_data->segments[a_index];
+				if (!a_bypassVisibility && (segment.disabledCount != 0 || segment.numPrimitives == 0)) {
+					const uint32_t end = std::min(a_index + 1 + segment.childCount, a_data->totalNumSegments);
+					for (uint32_t child = a_index + 1; child < end; child++)
+						self(self, child);
+					return;
+				}
+
+				if (segment.numPrimitives != 0)
+					a_out.push_back({ segment.startIndex, segment.numPrimitives });
+			};
+
+			const auto* segmentStartIndex = a_data->sharedData ? a_data->sharedData->segmentStartIndex : nullptr;
+
+			for (uint32_t i = 0; i < a_data->numSegments; i++) {
+				const uint32_t topLevel = (i == a_data->segToZeroMap) ? 0u : i;
+				const uint32_t index = segmentStartIndex ? segmentStartIndex[topLevel] : topLevel;
+				addSegment(addSegment, index);
+			}
+		}
+#endif
 	}
 }

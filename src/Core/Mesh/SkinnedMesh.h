@@ -55,6 +55,10 @@ public:
 	bool HasAnimatedPositions() const { return m_AnimatedPositionBuffer != nullptr; }
 
 	uint16_t GetIndexID(size_t geometryIndex) const override { 
+		// Segmented geometry entries are ranges of the one index buffer.
+		if (m_IsSegmented)
+			return m_IndexBuffers.empty() ? 0 : static_cast<uint16_t>(m_IndexBuffers[0].m_Descriptor.Get());
+
 		if (m_Flags.none(Flags::DismemberSkinInstance))
 			return static_cast<uint16_t>(m_IndexBuffers[geometryIndex].m_Descriptor.Get());
 
@@ -79,7 +83,9 @@ protected:
 	// Builds the per-partition index buffers + geometry descs using the supplied vertex buffer.
 	// requireSharedNativeVertexBuffer enforces that every partition references the same native vertex buffer (static skins);
 	// dynamic meshes supply their own buffer and pass false.
-	bool BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* vertexBuffer, uint16_t vertexStride, bool requireSharedNativeVertexBuffer);
+	// positionFormat overrides the format derived from the vertex desc (dynamic meshes supply float4 positions).
+	bool BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* vertexBuffer, uint16_t vertexStride, bool requireSharedNativeVertexBuffer,
+		nvrhi::Format positionFormat = nvrhi::Format::UNKNOWN);
 
 	// Populates m_SkinToBones from the static skin data, called once during construction.
 	void InitSkinToBones(RE::BSGeometry* geometry);
@@ -147,4 +153,18 @@ protected:
 	uint32_t m_SkinFrameID = Constants::INVALID_FRAME_ID;
 
 	bool m_ModelSpaceNormal = false;
+
+	// Segmented skins (Fallout 4 sub-index bodies and armor, dynamic shapes with dismemberment caps): one geometry
+	// entry per drawn segment range, all over the single index buffer, rebuilt when the drawn ranges change.
+	bool m_IsSegmented = false;
+#if defined(FALLOUT4)
+	eastl::vector<Util::Geometry::SegmentRange> m_SegmentRanges;
+	eastl::vector<Util::Geometry::SegmentRange> m_PendingSegmentRanges;
+	nvrhi::IBuffer* m_SegmentVertexBuffer = nullptr;
+	uint16_t m_SegmentVertexStride = 0;
+	nvrhi::Format m_SegmentVertexFormat = nvrhi::Format::UNKNOWN;
+
+	// Rebuilds m_GeometryEntries from m_SegmentRanges, reusing geometry slots of ranges that remain.
+	void RebuildSegmentGeometry();
+#endif
 };

@@ -37,6 +37,19 @@ eastl::unique_ptr<BaseMesh> BaseMesh::Create(RE::BSTriShape* bsTriShape, nvrhi::
 
 	const auto& geometryData = Util::Adapter::GetGeometryRuntimeData(bsTriShape);
 
+#if defined(FALLOUT4)
+	// Fallout 4 skinned shapes keep their renderer data (no skin partitions), so route them by skin instance
+	// before the renderer data branch below treats them as static meshes.
+	if (geometryData.skinInstance) {
+		// Facegen heads keep their morphed positions in the dynamic data; sub-index bodies and armor go through
+		// SkinnedMesh's segmented path.
+		if (auto* dynamicTriShape = Util::Adapter::AsDynamicTriShape(bsTriShape))
+			return validate(eastl::make_unique<DynamicMesh>(dynamicTriShape, commandList));
+
+		return validate(eastl::make_unique<SkinnedMesh>(bsTriShape, commandList));
+	}
+#endif
+
 	if (geometryData.rendererData) {
 		if (auto* extra = Util::Adapter::GetIntegersExtraData(bsTriShape, Constants::ExtraData::LandLOD)) {
 			if (extra->size > 0 && extra->value[0] == 4)

@@ -219,7 +219,8 @@ bool SkinnedMesh::CreateSkinningBuffers(nvrhi::ICommandList* commandList, RE::BS
 	return true;
 }
 
-bool SkinnedMesh::BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* vertexBuffer, uint16_t vertexStride, bool requireSharedNativeVertexBuffer)
+bool SkinnedMesh::BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* vertexBuffer, uint16_t vertexStride, bool requireSharedNativeVertexBuffer,
+	nvrhi::Format positionFormat)
 {
 	(void)requireSharedNativeVertexBuffer;
 #if defined(SKYRIM)
@@ -271,7 +272,7 @@ bool SkinnedMesh::BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* verte
 
 		const uint32_t indexCount = static_cast<uint32_t>(partition.triangles) * 3;
 
-		const nvrhi::Format vertexFormat = Util::Geometry::GetVertexPositionFormat(partitionBuffer->vertexDesc);
+		const nvrhi::Format vertexFormat = positionFormat != nvrhi::Format::UNKNOWN ? positionFormat : Util::Geometry::GetVertexPositionFormat(partitionBuffer->vertexDesc);
 		const auto geometryIndex = AllocateGeometryIndex();
 		if (geometryIndex == UINT16_MAX)
 			return false;
@@ -303,7 +304,25 @@ bool SkinnedMesh::BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* verte
 		return false;
 	}
 
-	const nvrhi::Format vertexFormat = Util::Geometry::GetVertexPositionFormat(rendererData->vertexDesc);
+	const nvrhi::Format vertexFormat = positionFormat != nvrhi::Format::UNKNOWN ? positionFormat : Util::Geometry::GetVertexPositionFormat(rendererData->vertexDesc);
+
+	// Segmented skins draw only the engine's enabled segment ranges: hidden body parts under armor, and the
+	// dismemberment caps (neck gore) that stay disabled until a limb is cut.
+	if (auto* segmentData = Util::Adapter::GetSegmentData(bsTriShape)) {
+		m_IndexBuffers.emplace_back(std::move(indexBuffer));
+
+		m_IsSegmented = true;
+		m_SegmentVertexBuffer = vertexBuffer;
+		m_SegmentVertexStride = vertexStride;
+		m_SegmentVertexFormat = vertexFormat;
+
+		Util::Geometry::CollectSegmentRanges(segmentData, triShapeData.triangleCount, false, m_SegmentRanges);
+		RebuildSegmentGeometry();
+
+		// A fully hidden skin is still valid; its ranges come back through Update.
+		return true;
+	}
+
 	const auto geometryIndex = AllocateGeometryIndex();
 	if (geometryIndex == UINT16_MAX)
 		return false;
@@ -354,6 +373,23 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 		return true;
 	};
 
+#if defined(FALLOUT4)
+	if (m_IsSegmented) {
+		auto* bypassSubIndexVisibility = Scene::GetSingleton()->g_BypassSubIndexVisibility;
+		const bool bypassVisibility = bypassSubIndexVisibility ? *bypassSubIndexVisibility : false;
+
+		m_PendingSegmentRanges.clear();
+		Util::Geometry::CollectSegmentRanges(Util::Adapter::GetSegmentData(m_BSTriShape), Util::Adapter::GetTrishapeRuntimeData(m_BSTriShape).triangleCount,
+			bypassVisibility, m_PendingSegmentRanges);
+
+		if (m_PendingSegmentRanges != m_SegmentRanges) {
+			m_SegmentRanges.swap(m_PendingSegmentRanges);
+			RebuildSegmentGeometry();
+			MarkDirty(DirtyFlags::Mesh);
+		}
+	}
+#endif
+
 	if (skinData.hasSkin) {
 		auto* scene = Scene::GetSingleton();
 		const bool isPathTracing = scene->IsPathTracingActive();
@@ -401,6 +437,65 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 			skinningPass->QueueUpdate(m_DirtyFlags.get(), this);
 	}
 }
+
+#if defined(FALLOUT4)
+void SkinnedMesh::RebuildSegmentGeometry()
+{
+	if (m_IndexBuffers.empty())
+		return;
+
+	const auto& indexBuffer = m_IndexBuffers[0];
+	const auto& triShapeData = Util::Adapter::GetTrishapeRuntimeData(m_BSTriShape);
+	const bool alpha = m_Flags.all(Flags::Alpha);
+
+	eastl::vector<GeometryEntry> entries;
+	entries.reserve(m_SegmentRanges.size());
+
+	eastl::vector<bool> reused(m_GeometryEntries.size(), false);
+
+	for (const auto& range : m_SegmentRanges) {
+		if (uint64_t(range.start) + uint64_t(range.numTris) * 3u > uint64_t(triShapeData.triangleCount) * 3u)
+			continue;
+
+		const uint64_t indexOffset = indexBuffer.m_Offset + static_cast<uint64_t>(range.start) * sizeof(uint16_t);
+		const uint32_t indexCount = range.numTris * 3u;
+
+		// Keep the geometry slot of a range that is still drawn.
+		uint16_t geometryIndex = UINT16_MAX;
+		for (size_t i = 0; i < m_GeometryEntries.size(); i++) {
+			const auto& triangles = m_GeometryEntries[i].desc.geometryData.triangles;
+			if (!reused[i] && triangles.indexOffset == indexOffset && triangles.indexCount == indexCount) {
+				geometryIndex = m_GeometryEntries[i].geometryIndex;
+				reused[i] = true;
+				break;
+			}
+		}
+
+		if (geometryIndex == UINT16_MAX)
+			geometryIndex = AllocateGeometryIndex();
+		if (geometryIndex == UINT16_MAX)
+			continue;
+
+		auto desc = MakeGeometryDesc(indexBuffer.m_Buffer, indexOffset, indexCount, m_SegmentVertexBuffer, 0, m_SegmentVertexStride,
+			m_VertexCount, GetMeshIndex(), m_SegmentVertexFormat);
+		desc.flags = alpha ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
+
+		entries.push_back({ desc, geometryIndex });
+	}
+
+	auto& meshManager = Scene::GetSingleton()->GetSceneGraph()->GetMeshManager();
+	for (size_t i = 0; i < m_GeometryEntries.size(); i++) {
+		if (!reused[i] && m_GeometryEntries[i].geometryIndex != UINT16_MAX)
+			meshManager->ReleaseGeometryIndex(m_GeometryEntries[i].geometryIndex);
+	}
+
+	m_GeometryEntries = eastl::move(entries);
+
+	m_GeometryPartitionIndices.clear();
+	for (size_t i = 0; i < m_GeometryEntries.size(); i++)
+		m_GeometryPartitionIndices.push_back(i);
+}
+#endif
 
 bool SkinnedMesh::CreateAnimatedPositionBuffer()
 {

@@ -5,6 +5,10 @@
 #include "SceneGraph.h"
 #include "Types/RE/RE.h"
 
+#if defined(FALLOUT4)
+#	include <DirectXPackedVector.h>
+#endif
+
 DynamicMesh::DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::ICommandList* commandList) :
 	SkinnedMesh()
 {
@@ -87,18 +91,32 @@ DynamicMesh::DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::IComma
 
 	if (!CreateSkinningBuffers(commandList, rendererData, vertexCount, vertexStride))
 		return;
+
+	// The engine keeps half-precision positions (BSDynamicTriShape::UpdateDynamicPositions), at the dynamic
+	// vertex size from the vertex desc; they are widened to the float4 layout below.
+	m_DynamicStride = (static_cast<uint32_t>(*reinterpret_cast<const uint64_t*>(&geometryData.vertexDesc)) >> 2) & 0x3C;
+	if (m_DynamicStride < 6) {
+		logger::warn("DynamicMesh::DynamicMesh - Unexpected dynamic vertex size {} for {}", m_DynamicStride, m_Name);
+		return;
+	}
+#endif
+
+#if defined(SKYRIM)
+	const uint32_t positionDataSize = dynamicDataSize;
+#elif defined(FALLOUT4)
+	const uint32_t positionDataSize = m_VertexCount * static_cast<uint32_t>(sizeof(float4));
 #endif
 
 	// Dynamic positions are float4 per vertex; the BLAS reads them as RGB32_FLOAT with a float4
 	// stride so the trailing w component is skipped.
-	m_DynamicData.resize(dynamicDataSize, 0u);
+	m_DynamicData.resize(positionDataSize, 0u);
 
 	Util::Adapter::UpdateDynamicData(this, bsDynamicTriShape);
 
 	// Live (skinning output) positions; BLAS source. Sized for two vertex sets:
 	// current positions in [0, vertexCount), previous-frame positions in [vertexCount, 2 * vertexCount).
 	auto liveBufferDesc = nvrhi::BufferDesc()
-		.setByteSize(2ull * dynamicDataSize)
+		.setByteSize(2ull * positionDataSize)
 		.setStructStride(sizeof(float4))
 		.setCanHaveUAVs(true)
 		.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource)
@@ -111,7 +129,7 @@ DynamicMesh::DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::IComma
 
 	// Original (rest/morph) positions copied from the game each frame; skinning input.
 	auto originalBufferDesc = nvrhi::BufferDesc()
-		.setByteSize(dynamicDataSize)
+		.setByteSize(positionDataSize)
 		.setStructStride(sizeof(float4))
 		.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource)
 		.setDebugName(std::format("{} - Dynamic (Original)", m_Name.c_str()));
@@ -138,7 +156,7 @@ DynamicMesh::DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::IComma
 		nvrhi::BindingSetItem::StructuredBuffer_SRV(m_DynamicDescriptor.Get(), m_DynamicBuffer));
 
 	// The BLAS reads the live dynamic positions (skinning output).
-	if (!BuildSkinned(bsDynamicTriShape, m_DynamicBuffer, static_cast<uint16_t>(sizeof(float4)), false))
+	if (!BuildSkinned(bsDynamicTriShape, m_DynamicBuffer, static_cast<uint16_t>(sizeof(float4)), false, nvrhi::Format::RGB32_FLOAT))
 		return;
 
 	// Morphs always go through VertexAnimation, which produces the skinning input.
@@ -161,13 +179,51 @@ DynamicMesh::DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::IComma
 
 void DynamicMesh::UpdateDynamicData(void* dynamicData, uint32_t dataSize)
 {
+#if defined(SKYRIM)
 	if (std::memcmp(m_DynamicData.data(), dynamicData, dataSize) == 0)
 		return;
 
 	std::memcpy(m_DynamicData.data(), dynamicData, dataSize);
 
 	m_NeedsUpload = true;
+#elif defined(FALLOUT4)
+	if (!dynamicData || m_DynamicStride == 0)
+		return;
+
+	// Widen half xyz(w) to the float4 layout; w carries tangent.x like the static half4 positions.
+	const uint32_t vertexCount = std::min(m_VertexCount, dataSize / m_DynamicStride);
+	const auto* source = static_cast<const uint8_t*>(dynamicData);
+	auto* destination = reinterpret_cast<float4*>(m_DynamicData.data());
+	const bool hasW = m_DynamicStride >= 8;
+
+	bool changed = false;
+	for (uint32_t i = 0; i < vertexCount; i++) {
+		const auto* halves = reinterpret_cast<const DirectX::PackedVector::HALF*>(source + static_cast<size_t>(i) * m_DynamicStride);
+		const float4 position(
+			DirectX::PackedVector::XMConvertHalfToFloat(halves[0]),
+			DirectX::PackedVector::XMConvertHalfToFloat(halves[1]),
+			DirectX::PackedVector::XMConvertHalfToFloat(halves[2]),
+			hasW ? DirectX::PackedVector::XMConvertHalfToFloat(halves[3]) : 0.0f);
+
+		if (std::memcmp(&destination[i], &position, sizeof(float4)) != 0) {
+			destination[i] = position;
+			changed = true;
+		}
+	}
+
+	if (changed)
+		m_NeedsUpload = true;
+#endif
 }
+
+#if defined(FALLOUT4)
+void DynamicMesh::Update(nvrhi::ICommandList* commandList)
+{
+	Util::Adapter::UpdateDynamicData(this, static_cast<RE::BSDynamicTriShape*>(m_BSTriShape));
+
+	SkinnedMesh::Update(commandList);
+}
+#endif
 
 void DynamicMesh::SetSkinningBufferStates(nvrhi::ICommandList* commandList, bool writing)
 {

@@ -39,18 +39,7 @@ class SubIndexMesh : public BaseMesh
 	// Reused across Update() calls to preserve bucket capacity; cleared at the top of each Update().
 	eastl::hash_set<uint64_t> m_VisitedKeys;
 
-	struct SegmentRange
-	{
-		uint32_t start;
-		uint32_t numTris;
-		bool visible;
-	};
-	eastl::vector<SegmentRange> m_SegmentRanges;
-
-#if defined(FALLOUT4)
-	// Fills m_SegmentRanges with the ranges the engine draws (see BSGeometrySegmentData::UpdateDrawData).
-	void CollectSegmentRangesFO4(RE::BSSubIndexTriShape* a_shape, uint32_t a_triangleCount, bool a_bypassVisibility);
-#endif
+	eastl::vector<Util::Geometry::SegmentRange> m_SegmentRanges;
 
 	void CreateSegment(uint32_t start, uint32_t numTris);
 

@@ -98,6 +98,18 @@ namespace Util
 #endif
 		}
 
+#if defined(FALLOUT4)
+		// Segment data of the shapes that carry it (BSSubIndexTriShape and BSDynamicTriShape::GetSegmentData).
+		inline RE::BSGeometrySegmentData* GetSegmentData(RE::BSTriShape* a_geometry)
+		{
+			if (auto* subIndexShape = a_geometry->IsSubIndexTriShape())
+				return subIndexShape->segmentData;
+			if (auto* dynamicShape = a_geometry->IsDynamicTriShape())
+				return dynamicShape->segmentData;
+			return nullptr;
+		}
+#endif
+
 		// This version mimics direct pointer retrieval rather than CommonLib's implementation, which iterates up the parent hierarchy to find a valid owner
 		inline RE::TESObjectREFR* GetOwner(RE::NiAVObject* a_object)
 		{
