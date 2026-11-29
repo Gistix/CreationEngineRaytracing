@@ -27,6 +27,19 @@
 #   include "interop/Material/Fallout4/GlowmapMaterialData.hlsli"
 #endif
 
+// Whether the vertex color alpha scales the surface alpha. Skyrim gates it on the vertex alpha flag; Fallout 4
+// applies the vertex color whenever the shape has one (the vanilla VC permutation), which hairline and beard
+// shapes use to fade out.
+bool UsesVertexColorAlpha(Properties props, Mesh mesh)
+{
+#if defined(FALLOUT4)
+    const bool vertexAlpha = (props.ShaderFlags & ShaderFlags::kVertexColors) != 0;
+#else
+    const bool vertexAlpha = (props.ShaderFlags & ShaderFlags::kVertexAlpha) != 0;
+#endif
+    return vertexAlpha && !(props.ShaderFlags & ShaderFlags::kTreeAnim) && mesh.VertexDesc.HasFlag(VertexFlags::Colors);
+}
+
 bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint primitiveIndex, float2 barycentrics, inout uint randomSeed)
 {
     Instance instance;
@@ -56,8 +69,7 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
         {
             // Slim fetch: only Texcoord0 (and rarely the vertex color alpha) is
             // needed here; loading full Vertex structs costs ~5x the traffic.
-            const bool wantColorAlpha = (props.ShaderFlags & ShaderFlags::kVertexAlpha) && !(props.ShaderFlags & ShaderFlags::kTreeAnim)
-                && mesh.VertexDesc.HasFlag(VertexFlags::Colors);
+            const bool wantColorAlpha = UsesVertexColorAlpha(props, mesh);
             GetTriangleTexcoords(mesh, primitiveIndex, wantColorAlpha, texcoord0, texcoord1, texcoord2, alpha0, alpha1, alpha2);
 
             if (wantColorAlpha)
@@ -215,8 +227,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
 
     MaterialBaseData baseMaterial = Materials[0].Load<MaterialBaseData>(mesh.GetMaterialOffset());
     const float3 uvw = GetBary(barycentrics);
-    const bool wantColorAlpha = (props.ShaderFlags & ShaderFlags::kVertexAlpha) && !(props.ShaderFlags & ShaderFlags::kTreeAnim)
-        && mesh.VertexDesc.HasFlag(VertexFlags::Colors);
+    const bool wantColorAlpha = UsesVertexColorAlpha(props, mesh);
 
     if (baseMaterial.Type == Type::Water)
     {
