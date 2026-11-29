@@ -112,6 +112,10 @@ class Renderer
 	eastl::unique_ptr<TextureReference> m_RMAOSTexture;
 #endif
 	eastl::unique_ptr<TextureReference> m_DetailTexture;
+#if defined(FALLOUT4)
+	// Stands in for the engine's white "no spec map" texture: spec and smoothness 1, metallic (blue) 0.
+	eastl::unique_ptr<TextureReference> m_SpecMaskTexture;
+#endif
 
 	inline static eastl::unordered_map<DXGI_FORMAT, nvrhi::Format> m_FormatMapping;
 	inline static eastl::unordered_map<VkFormat, nvrhi::Format> m_VkFormatMapping;
@@ -295,6 +299,9 @@ public:
 	inline auto& GetRMAOSTextureDescriptor() const { return m_RMAOSTexture->descriptorHandle; }
 #endif
 	inline auto& GetDetailTextureDescriptor() const { return m_DetailTexture->descriptorHandle; }
+#if defined(FALLOUT4)
+	inline auto& GetSpecMaskTextureDescriptor() const { return m_SpecMaskTexture->descriptorHandle; }
+#endif
 
 	inline auto GetPassTimings() const { return m_PassTimings; };
 

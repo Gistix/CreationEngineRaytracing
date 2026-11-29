@@ -297,6 +297,9 @@ void Renderer::InitDefaultTextures()
 	uint8_t black[] = { 0u, 0u, 0u, 0u };
 	uint8_t rmaos[] = { 128u, 0u, 255u, 255u };
 	uint8_t detail[] = { 63u, 64u, 63u, 255u };
+#if defined(FALLOUT4)
+	uint8_t specMask[] = { 255u, 255u, 0u, 255u };
+#endif
 
 	auto desc = nvrhi::TextureDesc()
 		.setWidth(1)
@@ -327,6 +330,11 @@ void Renderer::InitDefaultTextures()
 	desc.debugName = "Default Detail Texture";
 	m_DetailTexture = eastl::make_unique<TextureReference>(m_NVRHIDevice->createTexture(desc), textureDescriptorTable);
 
+#if defined(FALLOUT4)
+	desc.debugName = "Default Spec Mask Texture";
+	m_SpecMaskTexture = eastl::make_unique<TextureReference>(m_NVRHIDevice->createTexture(desc), textureDescriptorTable);
+#endif
+
 	auto* cubemapDescriptorTable = Scene::GetSingleton()->GetSceneGraph()->GetCubemapDescriptors()->m_DescriptorTable.get();
 	desc.setDimension(nvrhi::TextureDimension::TextureCube).setArraySize(6).setDebugName("Default Black Cubemap");
 	m_BlackCubemap = eastl::make_unique<TextureReference>(m_NVRHIDevice->createTexture(desc), cubemapDescriptorTable);
@@ -343,6 +351,9 @@ void Renderer::InitDefaultTextures()
 	commandList->writeTexture(m_RMAOSTexture->texture, 0, 0, rmaos, 4);
 #endif
 	commandList->writeTexture(m_DetailTexture->texture, 0, 0, detail, 4);
+#if defined(FALLOUT4)
+	commandList->writeTexture(m_SpecMaskTexture->texture, 0, 0, specMask, 4);
+#endif
 	for (uint32_t face = 0; face < 6; ++face)
 		commandList->writeTexture(m_BlackCubemap->texture, face, 0, black, 4);
 

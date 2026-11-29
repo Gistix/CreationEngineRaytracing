@@ -77,8 +77,16 @@ void LightingMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	if (m_RimSoftLightingTexture.Update(lighting->rimSoftLightingTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->RimSoftLightingTexture = m_RimSoftLightingTexture.texture.GetDescriptorIndex();
 
-	if (m_SmoothnessSpecMaskTexture.Update(lighting->smoothnessSpecMaskTexture.get(), renderer->GetBlackTextureDescriptor()))
-		data->SmoothnessSpecMaskTexture = m_SmoothnessSpecMaskTexture.texture.GetDescriptorIndex();
+	auto* specMask = lighting->smoothnessSpecMaskTexture.get();
+	if (m_SmoothnessSpecMaskTexture.Update(specMask, renderer->GetBlackTextureDescriptor())) {
+		// The engine binds its white default when a material has no spec map (land LOD, for one). Its blue
+		// channel would read as fully metallic (see the metallic-from-specMask.z path), turning the albedo into
+		// the specular color; use spec and smoothness 1 with metallic 0 instead.
+		const bool isEngineWhite = specMask && specMask == Util::Adapter::GetGraphicsState().defaultTextureWhite.get();
+		data->SmoothnessSpecMaskTexture = isEngineWhite ?
+			static_cast<uint16_t>(renderer->GetSpecMaskTextureDescriptor()->Get()) :
+			m_SmoothnessSpecMaskTexture.texture.GetDescriptorIndex();
+	}
 
 	if (m_LookupTexture.Update(lighting->lookupTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->LookupTexture = m_LookupTexture.texture.GetDescriptorIndex();
