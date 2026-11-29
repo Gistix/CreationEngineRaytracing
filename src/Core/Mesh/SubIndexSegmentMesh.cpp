@@ -79,6 +79,18 @@ void SubIndexSegmentMesh::SyncFrom(const SubIndexMesh* manager)
 
 	m_MeshIndex = manager->GetMeshIndex();
 
+	// BaseMesh::Update only syncs the opaque flag on the manager, which owns no geometry. Segment descs are
+	// built opaque, so without this alpha-tested segments never run any-hit.
+	const bool alpha = m_Properties.IsAlpha();
+	if (m_Flags.all(Flags::Alpha) != alpha) {
+		m_Flags.set(alpha, Flags::Alpha);
+
+		for (auto& entry : m_GeometryEntries)
+			entry.desc.flags = alpha ? nvrhi::rt::GeometryFlags::None : nvrhi::rt::GeometryFlags::Opaque;
+
+		MarkDirty(DirtyFlags::Alpha);
+	}
+
 	// Inherit flags set in the parent
 	MarkDirty(manager->GetDirtyFlags().get());
 
