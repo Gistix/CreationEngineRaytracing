@@ -109,13 +109,9 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 
 		material = it->second.lock();
 
-		if (material) {
-			// If the hash key is different the original material was released and we're looking at an reused pointer
-			if (material->GetHashKey() == shaderMaterial->hashKey)
-				return material;
-			else
-				logger::info("BSShaderMaterial - Pointer {} reused, Hash - old: {}, new: {}", fmt::ptr(shaderMaterial), material->GetHashKey(), shaderMaterial->hashKey);
-		}
+		// If the hash key is different the original material was released and we're looking at an reused pointer
+		if (material && material->GetHashKey() == shaderMaterial->hashKey)
+			return material;
 	}
 
 	// The block size depends on the material type, so the block is allocated once the material exists.
