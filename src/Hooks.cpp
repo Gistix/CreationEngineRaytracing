@@ -641,6 +641,38 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	// Drops meshes of destroyed shapes so a reused address doesn't match a stale mesh. I keeps one func per vtable.
+	template <std::size_t I>
+	struct BSTriShape_Dtor
+	{
+		static RE::BSTriShape* thunk(RE::BSTriShape* a_bsTriShape, uint8_t a_release)
+		{
+			Scene::GetSingleton()->GetSceneGraph()->OnDestroy(a_bsTriShape);
+
+			return func(a_bsTriShape, a_release);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+
+		static void Install(REL::ID a_vtable)
+		{
+			REL::Relocation<std::uintptr_t> vtbl{ a_vtable };
+			func = vtbl.write_vfunc(0x0, thunk);
+		}
+	};
+
+	// Releases destroyed textures from TextureManager so a reused D3D11 address doesn't match a stale descriptor.
+	struct NiTexture_Dtor
+	{
+		static RE::NiTexture* thunk(RE::NiTexture* a_texture, uint8_t a_release)
+		{
+			if (a_texture && a_texture->rendererTexture && Renderer::GetSingleton()->IsInitialized())
+				Scene::GetSingleton()->GetSceneGraph()->ReleaseTexture(a_texture->rendererTexture);
+
+			return func(a_texture, a_release);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	// Sets up the pass technique, then renders it. Returning false also skips the
 	// passes chained to it, which share the same shader and technique.
 	struct BSBatchRenderer_RenderPassImmediately
@@ -792,6 +824,19 @@ namespace Hooks
 		stl::detour_thunk<BSD3DResourceCreator_PoolBucket_Dtor>(REL::ID(2277467));
 
 		stl::detour_thunk<BGSTerrainBlock_Load>(REL::ID(2213536));
+
+		// Shape types accepted by Util::Adapter::IsValidTriShape (kTriShape, kDynamicTriShape, kSubIndexTriShape, kMeshLODTriShape)
+		BSTriShape_Dtor<0>::Install(RE::VTABLE::BSTriShape[0]);
+		BSTriShape_Dtor<1>::Install(RE::VTABLE::BSDynamicTriShape[0]);
+		BSTriShape_Dtor<2>::Install(RE::VTABLE::BSSubIndexTriShape[0]);
+		BSTriShape_Dtor<3>::Install(RE::VTABLE::BSMeshLODTriShape[0]);
+		BSTriShape_Dtor<4>::Install(RE::VTABLE::BSMergeInstancedTriShape[0]);
+		BSTriShape_Dtor<5>::Install(RE::VTABLE::BSSegmentedTriShape[0]);
+
+		{
+			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::NiTexture[0] };
+			NiTexture_Dtor::func = vtbl.write_vfunc(0x0, NiTexture_Dtor::thunk);
+		}
 
 		// Path tracing culling
 		{
