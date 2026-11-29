@@ -25,6 +25,7 @@ namespace Pass
 		TopLevelAS& GetTopLevelAS();
 
 		virtual void Execute(nvrhi::ICommandList* commandList) override;
+		virtual void ResumeExecution(nvrhi::ICommandList* commandList) override;
 
 #if defined(FALLOUT4)
 		// Menu screen render target (terminals, Pip-Boy) sampled by geometry flagged kMenuScreen

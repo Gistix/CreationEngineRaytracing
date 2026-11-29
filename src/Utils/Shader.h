@@ -14,6 +14,7 @@ namespace Util
 		eastl::vector<ShaderDefine> GetDebugDefines(const Settings& settings);
 		eastl::vector<ShaderDefine> GetVolumetricDefines(const Settings& settings);
 		eastl::vector<ShaderDefine> GetReSTIRDefines(const Settings& settings);
+		eastl::vector<ShaderDefine> GetShadowMaskDefines(const Settings& settings);
 
 		eastl::vector<DxcDefine> GetDXCDefines(const eastl::vector<ShaderDefine>& defines);
 	}

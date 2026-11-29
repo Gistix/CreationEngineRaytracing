@@ -34,6 +34,20 @@ void UpdateCamera()
 	Scene::GetSingleton()->UpdateCameraData();
 }
 
+// Call after the game's shadow maps, before volumetric lighting (Global Illumination, or ray-traced
+// shadows without a mode). Updates the scene and builds the volumetric visibility volume.
+bool ExecuteEarly()
+{
+	return Scene::GetSingleton()->ExecuteEarly();
+}
+
+// Call after the game's z-prepass, in place of the engine shadow mask render. Returns false when the
+// ray-traced shadow mask is inactive or failed, in which case the engine shadow mask should be rendered.
+bool ExecuteShadowMask()
+{
+	return Scene::GetSingleton()->ExecuteShadowMask();
+}
+
 void Execute()
 {
 	Scene::GetSingleton()->Execute();

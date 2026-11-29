@@ -12,6 +12,7 @@
 #include "Core/TextureManager.h"
 
 #include "Light.hlsli"
+#include "ShadowMaskData.hlsli"
 #include "Mesh.hlsli"
 #include "Instance.hlsli"
 #include "Transform.hlsli"
@@ -104,6 +105,9 @@ class SceneGraph
 	eastl::array<uint2, Constants::LIGHTS_MAX> m_LightRemapData;
 	RingBuffer m_LightRemapBuffer;
 	uint64_t m_LightUpdate = 0;
+
+	// Engine shadow mask channel (BSShadowLight::maskIndex) -> light buffer index, or a ShadowMaskChannel sentinel
+	eastl::array<uint32_t, ShadowMaskChannel::Count> m_ShadowMaskChannels;
 
 	// Mesh slot → InstanceID remap (ByteAddressBuffer, one packed uint32_t per entry: (instanceID << 16) | geometrySlot)
 	eastl::array<uint32_t, Constants::NUM_MESHES_MAX> m_MeshSlotRemapData;
@@ -293,6 +297,7 @@ public:
 
 	inline auto& GetLights() { return m_Lights; }
 	inline auto& GetLightData() { return m_LightData; }
+	inline const auto& GetShadowMaskChannels() const { return m_ShadowMaskChannels; }
 
 	inline auto& GetNumMeshesFrame() const { return m_NumMeshes; }
 	inline auto& GetNumInstancesFrame() const { return m_NumInstances; }
