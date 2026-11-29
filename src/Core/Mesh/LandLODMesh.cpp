@@ -107,11 +107,14 @@ void LandLODMesh::UpdateOcclusion()
 
 	const auto& firstDesc = m_GeometryEntries[0].desc;
 
+	const bool fullPrecision = Util::Geometry::GetVertexPositionFormat(m_VertexDesc) == nvrhi::Format::RGB32_FLOAT;
+
 	LandLODUpdate update(
 		GetVertexID(),
 		firstDesc.geometryData.triangles.vertexCount,
 		firstDesc.geometryData.triangles.vertexStride,
-		m_Transform);
+		m_Transform,
+		fullPrecision ? LandLODUpdateFlags::FullPrecision : 0u);
 
 	auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 	sceneGraph->GetLandLODMeshUpdates()[this] = update;

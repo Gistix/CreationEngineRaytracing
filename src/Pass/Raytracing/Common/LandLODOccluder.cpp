@@ -117,11 +117,7 @@ namespace Pass
 		state.bindings = bindings;
 		commandList->setComputeState(state);
 
-#if defined(SKYRIM)
-		float4 loadedRange = *reinterpret_cast<float4*>(&RE::BSShaderManager::State::GetSingleton().loadedRange);
-#else
-		float4 loadedRange = { 0, 0, 0, 0 };
-#endif
+		const float4 loadedRange = Util::Adapter::GetShaderManagerLoadedRange();
 
 		// The original code subtracts posAdjust.x/y but the world matrix used in the original shader does not contain translation (posAdjust)
 		float4 highDetailRange = loadedRange - float4(0, 0, 15.0f, 15.0f);

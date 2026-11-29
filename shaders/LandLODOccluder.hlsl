@@ -41,16 +41,33 @@ void Main(uint2 DTid : SV_DispatchThreadID)
     uint shapeIndex = NonUniformResourceIndex(updateData.Index);
     uint addr = vertexIndex * updateData.VertexStride;
 
-    float3 positionMS = float3(
-        asfloat(Vertices[shapeIndex].Load(addr)),
-        asfloat(Vertices[shapeIndex].Load(addr + 4)),
-        asfloat(Vertices[shapeIndex].Load(addr + 8)));
-    
+    // Position is the first attribute: float3, or half4 (w carries other data and is preserved).
+    const bool fullPrecision = (updateData.Flags & LandLODUpdateFlags::FullPrecision) != 0;
+
+    float3 positionMS;
+    uint2 packed = uint2(0, 0);
+    if (fullPrecision)
+    {
+        positionMS = asfloat(Vertices[shapeIndex].Load3(addr));
+    }
+    else
+    {
+        packed = Vertices[shapeIndex].Load2(addr);
+        positionMS = float3(f16tof32(packed.x & 0xFFFF), f16tof32(packed.x >> 16), f16tof32(packed.y & 0xFFFF));
+    }
+
     float3 positionWS = mul(updateData.Transform, float4(positionMS, 1.0));
 
     positionMS = AdjustLodLandscapeVertexPositionMS(positionMS, positionWS, PC.HighDetailRange);
-    
-    OutputVertices[shapeIndex].Store(addr, asuint(positionMS.x));
-    OutputVertices[shapeIndex].Store(addr + 4, asuint(positionMS.y));
-    OutputVertices[shapeIndex].Store(addr + 8, asuint(positionMS.z));
+
+    if (fullPrecision)
+    {
+        OutputVertices[shapeIndex].Store3(addr, asuint(positionMS));
+    }
+    else
+    {
+        // Only z changes; x, y and w keep their original bits.
+        packed.y = (packed.y & 0xFFFF0000) | (f32tof16(positionMS.z) & 0xFFFF);
+        OutputVertices[shapeIndex].Store2(addr, packed);
+    }
 }
