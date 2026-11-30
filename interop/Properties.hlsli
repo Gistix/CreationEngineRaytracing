@@ -33,6 +33,7 @@ namespace ShaderFlags
     static const uint kOwnEmit = (1 << 25);
     static const uint kEffectLighting = (1 << 26);
     static const uint kWeaponBlood = (1 << 27);
+    static const uint kMenuScreen = (1 << 28);
 }
 
 namespace AlphaFlags

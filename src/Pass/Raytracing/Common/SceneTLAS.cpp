@@ -2,6 +2,7 @@
 #include "Renderer.h"
 #include "Scene.h"
 #include "Utils/Celestial.h"
+#include "Utils/Game.h"
 
 namespace Pass
 {
@@ -23,6 +24,31 @@ namespace Pass
 	{
 		return m_TopLevelAS;
 	}
+
+#if defined(FALLOUT4)
+	void SceneTLAS::UpdateMenuScreen(RaytracingData& data)
+	{
+		data.MenuScreenTexture = Renderer::GetSingleton()->GetBlackTextureDescriptor()->Get();
+		data.MenuScreenDiffuse = 0.0f;
+		data.MenuScreenEmit = 0.0f;
+		data.MenuScreenGlassDepth = 0.0f;
+		data.MenuScreenRefraction = 0.0f;
+
+		const auto menuScreen = Util::Game::GetMenuScreen();
+
+		if (!menuScreen.texture)
+			return;
+
+		auto& textureManager = Scene::GetSingleton()->GetSceneGraph()->GetTextureManager();
+		if (auto descriptor = textureManager->GetDescriptor(menuScreen.texture)) {
+			data.MenuScreenTexture = descriptor->Get();
+			data.MenuScreenDiffuse = menuScreen.diffuseIntensity;
+			data.MenuScreenEmit = menuScreen.emitIntensity;
+			data.MenuScreenGlassDepth = menuScreen.glassDepth;
+			data.MenuScreenRefraction = menuScreen.refractionStrength;
+		}
+	}
+#endif
 
 	void SceneTLAS::Execute(nvrhi::ICommandList* commandList)
 	{
@@ -174,6 +200,10 @@ namespace Pass
 			sssData.ScaleOverride = sssSettings.OverrideScale;
 			sssData.AnisotropyOverride = sssSettings.OverrideAnisotropy;
 		}
+
+#if defined(FALLOUT4)
+		UpdateMenuScreen(*m_RaytracingData);
+#endif
 
 		commandList->writeBuffer(m_RaytracingBuffer, m_RaytracingData.get(), sizeof(RaytracingData));
 

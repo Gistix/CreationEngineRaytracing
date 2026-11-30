@@ -50,7 +50,8 @@ struct Properties
 		kSnow = 1 << 24,
 		kOwnEmit = 1 << 24,
 		kEffectLighting = 1 << 26,
-		kWeaponBlood = 1 << 27
+		kWeaponBlood = 1 << 27,
+		kMenuScreen = 1 << 28
 	};
 
 	// Water shader flags (mirrors interop/Properties.hlsli WaterShaderFlags namespace).

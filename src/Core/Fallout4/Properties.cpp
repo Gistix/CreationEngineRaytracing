@@ -143,6 +143,9 @@ uint32_t Properties::MapShaderFlags(RE::BSShaderProperty* shaderProperty)
 	if (flags.any(EShaderPropertyFlag::kLODLandscape)) result |= kLODLandscape;
 	if (flags.any(EShaderPropertyFlag::kLODObjects)) result |= kLODObjects;
 	if (flags.any(EShaderPropertyFlag::kOwnEmit)) result |= kOwnEmit;
+	// Set by Interface3D on the screen geometry of a world attached menu (terminals, Pip-Boy), which the game
+	// draws with the menu's render target in place of its own textures
+	if (flags.any(EShaderPropertyFlag::kPipboyScreen, EShaderPropertyFlag::kMenuScreen)) result |= kMenuScreen;
 	return result;
 }
 

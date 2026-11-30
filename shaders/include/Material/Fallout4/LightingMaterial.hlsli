@@ -127,7 +127,25 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
             GlowmapMaterialDataExtra glowData = Materials[0].Load<GlowmapMaterialDataExtra>(mesh.GetMaterialOffset() + kLightingSize);
             Texture2D glowTexture = Textures[NonUniformResourceIndex(glowData.GlowTexture)];
             surface.Emissive *= glowTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel).rgb;
-        }       
+        }
+    }
+
+    // Terminal and Pip-Boy screens: the game samples the menu render target through a refraction offset (the
+    // screen glass), in view space, and adds it to the albedo and emissive scaled by the renderer intensities
+    [branch]
+    if ((props.ShaderFlags & ShaderFlags::kMenuScreen) && (LIGHTINGSETTINGS.MenuScreenDiffuse > 0.0f || LIGHTINGSETTINGS.MenuScreenEmit > 0.0f))
+    {
+        const float3 viewRight = float3(Camera.ViewInverse[0][0], Camera.ViewInverse[1][0], Camera.ViewInverse[2][0]);
+        const float3 viewUp = float3(Camera.ViewInverse[0][1], Camera.ViewInverse[1][1], Camera.ViewInverse[2][1]);
+
+        const float3 refraction = (2.0f * surface.Normal - viewDir / max(dot(viewDir, surface.Normal), 1e-3f)) * LIGHTINGSETTINGS.MenuScreenGlassDepth;
+        const float2 menuUV = texCoord0 + float2(dot(refraction, viewRight), -dot(refraction, viewUp)) * LIGHTINGSETTINGS.MenuScreenRefraction;
+
+        Texture2D menuTexture = Textures[LIGHTINGSETTINGS.MenuScreenTexture];
+        const float3 menu = pow(max(menuTexture.SampleLevel(DefaultSampler, menuUV, 0).rgb, 0.0f), 2.2f);
+
+        surface.Albedo += menu * LIGHTINGSETTINGS.MenuScreenDiffuse;
+        surface.Emissive += menu * LIGHTINGSETTINGS.MenuScreenEmit * (surface.Primary ? 1.0f : LIGHTINGSETTINGS.Emissive);
     }
     
     float alpha = diffuse.a * material.MaterialAlpha;

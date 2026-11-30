@@ -15,6 +15,20 @@ namespace Util
 		bool IsHidden(RE::NiAVObject* object, RE::NiAVObject* root = nullptr);
 
 		RE::NiCamera* FindNiCamera(RE::NiAVObject* object);
+
+#if defined(FALLOUT4)
+		struct MenuScreen
+		{
+			ID3D11Texture2D* texture = nullptr;
+			float diffuseIntensity = 0.0f;
+			float emitIntensity = 0.0f;
+			float glassDepth = 0.0f;
+			float refractionStrength = 0.0f;
+		};
+
+		// Render target the game draws on menu screen geometry (terminals, Pip-Boy) this frame, if any
+		MenuScreen GetMenuScreen();
+#endif
 	}
 
 	namespace Units

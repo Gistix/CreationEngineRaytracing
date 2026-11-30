@@ -41,7 +41,17 @@ INTEROP_STRUCT(RaytracingData, 16)
     uint NumInstances;
     float2 WaterDisplacementPosition;
     float ResolutionScale;
+#if defined(FALLOUT4)
+    // Terminal and Pip-Boy screen render target and its world attached menu parameters
+    uint MenuScreenTexture;
+    half MenuScreenDiffuse;
+    half MenuScreenEmit;
+    half MenuScreenGlassDepth;
+    half MenuScreenRefraction;
+    float2 Pad2;
+#else
     float Pad2;
+#endif
 };
 VALIDATE_CBUFFER(RaytracingData, 16);
 

@@ -101,7 +101,11 @@ void TextureManager::ProcessPendingReleases(uint64_t completedFence, uint64_t la
 
 eastl::shared_ptr<DescriptorHandle> TextureManager::GetDescriptor(RE::BSGraphics::Texture* texture, TextureType textureType)
 {
-	ID3D11Resource* d3d11Resource = reinterpret_cast<ID3D11Resource*>(texture->texture);
+	return GetDescriptor(reinterpret_cast<ID3D11Resource*>(texture->texture), textureType);
+}
+
+eastl::shared_ptr<DescriptorHandle> TextureManager::GetDescriptor(ID3D11Resource* d3d11Resource, TextureType textureType)
+{
 	if (!d3d11Resource)
 		return nullptr;
 

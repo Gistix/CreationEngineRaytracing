@@ -1,6 +1,7 @@
 #include "GBuffer.h"
 #include "Renderer.h"
 #include "Scene.h"
+#include "Pass/Raytracing/Common/SceneTLAS.h"
 
 namespace Pass::Raster
 {
@@ -235,6 +236,10 @@ namespace Pass::Raster
 			m_RaytracingData->Effect = settings.LightingSettings.Effect;
 			m_RaytracingData->Sky = settings.LightingSettings.Sky;
 			m_RaytracingData->WaterAbsorptionScale = settings.WaterSettings.AbsorptionScale;
+
+#if defined(FALLOUT4)
+			SceneTLAS::UpdateMenuScreen(*m_RaytracingData);
+#endif
 
 			commandList->writeBuffer(m_RaytracingBuffer, m_RaytracingData.get(), sizeof(RaytracingData));
 		}

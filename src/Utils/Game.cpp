@@ -99,5 +99,82 @@ namespace Util
 			}
 			return nullptr;
 		}
+
+#if defined(FALLOUT4)
+		MenuScreen GetMenuScreen()
+		{
+			MenuScreen result{};
+			using namespace RE::Interface3D;
+
+			static_assert(offsetof(RE::BSGraphics::RenderTargetManager, renderTargetID) == 0xDF4,
+				"RenderTargetManager::SetTextureRenderTarget maps render targets through the table at 0xDF4");
+
+			// Only the terminal and Pip-Boy renderers display world attached screens (MainScreen_SetWorldAttached3D)
+			static const RE::BSFixedString rendererNames[] = {
+				RE::BSFixedString(RE::TerminalMenu::MENU_NAME),
+				RE::BSFixedString(RE::PipboyMenu::MENU_NAME)
+			};
+
+			// Set per menu by PipboyMenu/TerminalMenu and fed to the screen shaders alongside the renderer intensities
+			static auto* glassDepth = RE::GetINISetting("fPipboyScreenGlassDepth:Display");
+			static auto* refractionStrength = RE::GetINISetting("fPipboyScreenRefractionStrength:Display");
+
+			auto* rendererData = RE::BSGraphics::GetRendererData();
+			auto* renderTargetManager = RE::BSGraphics::RenderTargetManager::GetSingleton();
+			if (!rendererData || !renderTargetManager)
+				return result;
+
+			for (const auto& name : rendererNames) {
+				auto* renderer = Renderer::GetByName(name);
+
+				// Interface3D tags the screen geometry with kPipboyScreen/kMenuScreen and adds it to displayGeometry
+				if (!renderer || !renderer->enabled || renderer->screenmode != ScreenMode::kWorldAttached || renderer->displayGeometry.empty())
+					continue;
+
+				// Display target the screen geometry samples, selected as in the game's Interface3D offscreen render.
+				// It persists until the menu renders again, the game samples it in the next frame's geometry pass.
+				int32_t target = renderer->customRenderTarget;
+				if (target == -1) {
+					const auto postEffect = renderer->postfx.get();
+					if (postEffect == PostEffect::kHUDGlass || postEffect == PostEffect::kHUDGlassWithMod) {
+						target = 63;
+					} else {
+						switch (renderer->omsize.get()) {
+						case OffscreenMenuSize::kPipboy:
+							target = 60;
+							break;
+						case OffscreenMenuSize::kFullFrame:
+							target = 63;
+							break;
+						case OffscreenMenuSize::kFullFrameText:
+							target = 64;
+							break;
+						}
+					}
+				}
+
+				if (target < 0 || target >= static_cast<int32_t>(std::size(renderTargetManager->renderTargetID)))
+					continue;
+
+				// The target is a render target enum, not an index into renderTargets
+				const uint32_t slot = renderTargetManager->renderTargetID[target];
+				if (slot >= std::size(rendererData->renderTargets))
+					continue;
+
+				auto* texture = reinterpret_cast<ID3D11Texture2D*>(rendererData->renderTargets[slot].texture);
+				if (!texture)
+					continue;
+
+				result.texture = texture;
+				result.diffuseIntensity = renderer->menuDiffuseIntensityWA;
+				result.emitIntensity = renderer->menuEmitIntensityWA;
+				result.glassDepth = glassDepth ? glassDepth->GetFloat() : 0.0f;
+				result.refractionStrength = refractionStrength ? refractionStrength->GetFloat() : 0.0f;
+				break;
+			}
+
+			return result;
+		}
+#endif
 	}
 }
