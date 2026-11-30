@@ -126,8 +126,14 @@ namespace Util
 			return;
 		}
 
+		auto* d3d12Device = Renderer::GetNativeD3D12Device();
+		if (!d3d12Device) {
+			logger::error("CreateSharedBuffer - D3D12 device is nullptr");
+			return;
+		}
+
 		// Open the shared D3D11 buffer as D3D12 resource
-		hr = Renderer::GetNativeD3D12Device()->OpenSharedHandle(sharedHandle, IID_PPV_ARGS(d3d12Buffer));
+		hr = d3d12Device->OpenSharedHandle(sharedHandle, IID_PPV_ARGS(d3d12Buffer));
 
 		if (FAILED(hr)) {
 			logger::error("CreateSharedBuffer - OpenSharedHandle failed with hr: 0x{:08X}", static_cast<uint32_t>(hr));

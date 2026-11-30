@@ -625,6 +625,10 @@ void Scene::ReloadShaders()
 #if defined(FALLOUT4)
 void Scene::TryShareBuffer(REX::W32::ID3D11Buffer* a_buffer)
 {
+	// No D3D12 device to share into until a consumer initializes the renderer
+	if (!Renderer::GetNativeD3D12Device())
+		return;
+
 	auto buffer = reinterpret_cast<ID3D11Buffer*>(a_buffer);
 
 	std::scoped_lock mutex(m_BufferMutex);

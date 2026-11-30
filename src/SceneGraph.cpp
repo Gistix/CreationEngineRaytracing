@@ -1061,6 +1061,10 @@ void SceneGraph::BuildClusters(nvrhi::ICommandList* commandList)
 
 void SceneGraph::ReleaseTexture(RE::BSGraphics::Texture* texture)
 {
+	// Created in Initialize, which can run after the renderer is up
+	if (!m_TextureManager)
+		return;
+
 	m_TextureManager->ReleaseTexture(texture);
 }
 
