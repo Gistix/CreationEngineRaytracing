@@ -117,6 +117,56 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         surface.Albedo = lerp(surface.Albedo, material.SpecularColor, surface.Metallic);
     }
 
+    // Skin and eyes, as in the Skyrim material
+    [branch]
+    if ((material.Feature == Feature::kFaceGen || material.Feature == Feature::kSkinTint) && !(props.AlphaFlags & AlphaFlags::Additive))
+    {
+        surface.F0 = 0.02776f;
+        surface.Metallic = 0.0f;
+#if defined(SUBSURFACE_SCATTERING)
+        surface.SubsurfaceData.HasSubsurface = 1;
+        surface.SubsurfaceData.Anisotropy = -0.5f;
+
+        // Typical skin values
+        surface.SubsurfaceData.ScatteringColor = LinearSRGBToWorking(float3(4.820f, 1.690f, 1.090f));
+        surface.SubsurfaceData.TransmissionColor = surface.Albedo;
+        surface.SubsurfaceData.Scale = 1.0f;
+#endif
+
+        [branch]
+        if (SKINSETTINGS.skinParams.w > 0.0f)
+        {
+            surface.Albedo *= SKINSETTINGS.skinParams2.w;
+            surface.Roughness = SKINSETTINGS.skinParams.x;
+            surface.F0 = SKINSETTINGS.skinParams2.zzz;
+
+            // Skin coat layer (second specular lobe)
+            surface.CoatStrength = SKINSETTINGS.skinParams2.x;
+            surface.CoatRoughness = SKINSETTINGS.skinParams.y;
+            surface.CoatF0 = float3(0.04f, 0.04f, 0.04f);
+            surface.CoatNormal = surface.Normal;
+        }
+    }
+    else if (material.Feature == Feature::kEye)
+    {
+        surface.Roughness = 0.2f;
+        surface.F0 = 0.02776f;
+        surface.Metallic = 0.0f;
+#if defined(SUBSURFACE_SCATTERING)
+        surface.SubsurfaceData.HasSubsurface = 1;
+        surface.SubsurfaceData.Anisotropy = -0.5f;
+
+        // Typical eye values
+        surface.SubsurfaceData.ScatteringColor = float3(0.482f, 0.169f, 0.109f);
+        surface.SubsurfaceData.TransmissionColor = surface.Albedo;
+        surface.SubsurfaceData.Scale = 10.0f;
+#endif
+
+        surface.CoatStrength = 1.0f;
+        surface.CoatRoughness = 0.0f;
+        surface.CoatF0 = 0.026f;
+    }
+
 #if HAIR_MODE
     [branch]
     if (material.Feature == Feature::kHairTint)
