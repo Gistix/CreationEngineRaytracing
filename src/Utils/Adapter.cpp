@@ -274,6 +274,14 @@ namespace Util
 			auto& runtimeData = RE::BSGraphics::RendererShadowState::GetSingleton()->GetRuntimeData();
 			return runtimeData.posAdjust.getEye();
 #elif defined(FALLOUT4)
+			// The current camera state holds whichever camera was set last, so read the world camera's jittered
+			// cache entry, the same one GetCameraRuntimeData uses
+			const auto* mainCam = RE::Main::WorldRootCamera();
+			for (const auto& cache : GetGraphicsState().cameraDataCache) {
+				if (mainCam == cache.referenceCamera && cache.useJitter)
+					return cache.posAdjust;
+			}
+
 			static REL::Relocation<RE::BSGraphics::State*> singleton{ RE::ID::BSGraphics::State::Singleton };
 			const auto* state = reinterpret_cast<const std::uint8_t*>(singleton.address());
 			return *reinterpret_cast<const RE::NiPoint3*>(state + 0x37C); // CameraStateData::currentPosAdjust
@@ -303,10 +311,15 @@ namespace Util
 			func(a_camera, &result);
 			return result;
 #elif defined(FALLOUT4)
-			(void)a_camera;
-			if (auto* player = RE::PlayerCharacter::GetSingleton(); player && player->firstPersonEye)
-				return player->firstPersonEye->world.translate;
-			return GetZeroNiPoint3();
+			// Like Skyrim, the first person geometry is drawn near the origin by its own camera, which Main::Render
+			// places with DrawWorld::Set1stPersonCameraLocation from this same function
+			using Fn = void (*)(RE::PlayerCamera*, RE::NiPoint3*);
+			static REL::Relocation<Fn> func{ REL::ID(2248335) };  // PlayerCamera::Get1stPersonCameraPosition
+
+			RE::NiPoint3 result = GetZeroNiPoint3();
+			if (a_camera)
+				func(a_camera, &result);
+			return result;
 #endif	
 		}
 		

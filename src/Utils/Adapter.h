@@ -144,9 +144,10 @@ namespace Util
 		RE::NiTexture* GetDefaultTextureProjNoiseMap();
 		ID3D11Texture2D* GetTextureResource(RE::NiTexture* a_texture);
 
-		// Returns the first-person node position (eye position) via PlayerCamera::GetFirstPersonNodePosition (Skyrim only)
 		RE::NiPoint3 GetCameraEyePosition();
 		bool IsInFirstPerson(RE::PlayerCharacter* a_player, RE::PlayerCamera* a_camera);
+		// Location the first-person geometry is rendered from: PlayerCamera::GetFirstPersonNodePosition (Skyrim),
+		// PlayerCamera::Get1stPersonCameraPosition (Fallout 4)
 		RE::NiPoint3 GetFirstPersonNodePosition(RE::PlayerCamera* a_camera);
 
 		inline RE::NiTObjectArray<RE::NiPointer<RE::NiAVObject>>& GetChildren(RE::NiNode* a_node)
