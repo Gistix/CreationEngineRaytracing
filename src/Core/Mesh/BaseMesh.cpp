@@ -201,6 +201,11 @@ BaseMesh::BufferDescriptor BaseMesh::CreateDX12Buffer(
 {
 	BufferDescriptor buffer{};
 
+	if (!resourceDX12 || !buffer11) {
+		logger::warn("{} - Missing D3D11 or D3D12 {} buffer, skipping.", logContext, resourceKind);
+		return buffer;
+	}
+
 	auto resourceDesc = resourceDX12->GetDesc();
 
 	D3D11_BUFFER_DESC resourceDesc11;
@@ -239,6 +244,9 @@ BaseMesh::BufferDescriptor BaseMesh::CreateDX12Buffer(
 
 BaseMesh::BufferDescriptor BaseMesh::CreateIndexBuffer(RE::BSGraphics::TriShape* triShape)
 {
+#if defined(FALLOUT4)
+	return CreateIndexBuffer(triShape->indexBuffer);
+#else
 	auto* descriptorTable = Scene::GetSingleton()->GetSceneGraph()->GetTriangleDescriptors()->m_DescriptorTable.get();
 
 	if (Renderer::GetSingleton()->IsVulkan()) {
@@ -250,12 +258,6 @@ BaseMesh::BufferDescriptor BaseMesh::CreateIndexBuffer(RE::BSGraphics::TriShape*
 			descriptorTable);
 	}
 
-#if defined(FALLOUT4)
-	const uint64_t offset = triShape->indexBuffer->dataOffset;
-#else
-	const uint64_t offset = 0;
-#endif
-
 	return CreateDX12Buffer(
 		Util::Adapter::GetIndexBufferDX12(triShape),
 		Util::Adapter::GetD3D11IndexBuffer(triShape),
@@ -263,8 +265,35 @@ BaseMesh::BufferDescriptor BaseMesh::CreateIndexBuffer(RE::BSGraphics::TriShape*
 		"BaseMesh::CreateIndexBuffer",
 		"index",
 		descriptorTable,
-		offset);
+		0);
+#endif
 }
+
+#if defined(FALLOUT4)
+BaseMesh::BufferDescriptor BaseMesh::CreateIndexBuffer(RE::BSGraphics::IndexBuffer* indexBuffer)
+{
+	auto* descriptorTable = Scene::GetSingleton()->GetSceneGraph()->GetTriangleDescriptors()->m_DescriptorTable.get();
+	auto* buffer11 = indexBuffer ? reinterpret_cast<ID3D11Buffer*>(indexBuffer->buffer) : nullptr;
+
+	if (Renderer::GetSingleton()->IsVulkan()) {
+		return CreateVulkanBuffer(
+			buffer11,
+			"Index Buffer (VK)",
+			"BaseMesh::CreateIndexBuffer",
+			"index",
+			descriptorTable);
+	}
+
+	return CreateDX12Buffer(
+		buffer11 ? Scene::GetSingleton()->GetSharedBuffer(indexBuffer->buffer) : nullptr,
+		buffer11,
+		"Index Buffer",
+		"BaseMesh::CreateIndexBuffer",
+		"index",
+		descriptorTable,
+		indexBuffer ? indexBuffer->dataOffset : 0);
+}
+#endif
 
 BaseMesh::BufferDescriptor BaseMesh::CreateVertexBuffer(RE::BSGraphics::TriShape* triShape)
 {

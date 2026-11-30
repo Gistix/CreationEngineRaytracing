@@ -191,7 +191,15 @@ bool SkinnedMesh::CreateSkinningBuffers(nvrhi::ICommandList* commandList, RE::BS
 	// Seed the live buffer from the CPU rest-pose data (carries UV/color/etc. that skinning never writes).
 	// Avoids barriering the shared native source buffer, which several meshes wrap independently.
 	const size_t seedSize = static_cast<size_t>(vertexCount) * vertexStride;
-	commandList->writeBuffer(m_LiveVertexBuffer, Util::Adapter::GetVertexData(sourceTriShape), seedSize);
+	if (const auto* vertexData = Util::Adapter::GetVertexData(sourceTriShape)) {
+		commandList->writeBuffer(m_LiveVertexBuffer, vertexData, seedSize);
+	}
+	else {
+		// No CPU copy: Fallout 4 dismemberment caps are built on the vertex buffer the cut compute shader writes on the GPU
+		// (BSDismember::DismemberCSData), created without initial data. The shader has already run by the time the cap shape
+		// exists, and the buffer is a bypass-heap one owned by this shape alone, so copying from it is safe.
+		commandList->copyBuffer(m_LiveVertexBuffer, 0, m_VertexBuffer.m_Buffer, m_VertexBuffer.m_Offset, seedSize);
+	}
 	commandList->setBufferState(m_LiveVertexBuffer,
 		nvrhi::ResourceStates::ShaderResource | nvrhi::ResourceStates::AccelStructBuildInput);
 	commandList->commitBarriers();
@@ -307,7 +315,10 @@ bool SkinnedMesh::BuildSkinned(RE::BSTriShape* bsTriShape, nvrhi::IBuffer* verte
 	m_GeometryEntries.reserve(1);
 	m_GeometryPartitionIndices.reserve(1);
 
-	auto indexBuffer = CreateIndexBuffer(rendererData);
+	// Dismembered shapes draw a custom index buffer instead; Update follows it when it changes.
+	m_CustomIndexBuffer = Util::Adapter::GetCustomIndexBuffer(bsTriShape);
+
+	auto indexBuffer = m_CustomIndexBuffer ? CreateIndexBuffer(m_CustomIndexBuffer) : CreateIndexBuffer(rendererData);
 	if (!indexBuffer.m_Buffer) {
 		logger::warn("SkinnedMesh::BuildSkinned - Failed to create index buffer for {}, skipping.", m_Name);
 		return false;
@@ -405,6 +416,20 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 
 #if defined(FALLOUT4)
 	if (m_IsSegmented) {
+		// Dismemberment swaps in (or kills) a custom index buffer with the cut triangles removed. It has the original index
+		// count, so the segment ranges still apply and only the buffer they read from changes.
+		if (auto* customIndexBuffer = Util::Adapter::GetCustomIndexBuffer(m_BSTriShape); customIndexBuffer != m_CustomIndexBuffer) {
+			auto* rendererData = Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).rendererData;
+			auto indexBuffer = customIndexBuffer ? CreateIndexBuffer(customIndexBuffer) : CreateIndexBuffer(rendererData);
+
+			if (indexBuffer.m_Buffer) {
+				m_CustomIndexBuffer = customIndexBuffer;
+				m_IndexBuffers[0] = std::move(indexBuffer);
+				RebuildSegmentGeometry();
+				MarkDirty(DirtyFlags::Mesh);
+			}
+		}
+
 		auto* bypassSubIndexVisibility = Scene::GetSingleton()->g_BypassSubIndexVisibility;
 		const bool bypassVisibility = bypassSubIndexVisibility ? *bypassSubIndexVisibility : false;
 

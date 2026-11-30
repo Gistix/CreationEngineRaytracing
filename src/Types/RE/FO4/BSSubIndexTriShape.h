@@ -27,7 +27,11 @@ namespace RE
 		bool          IsEqual(NiObject* a_object) override;               // 1C
 
 		// members
-		BSGeometrySegmentData* segmentData;  // 170 BSSubIndexTriShape::GetSegmentData
+		BSGeometrySegmentData*    segmentData;        // 170 BSSubIndexTriShape::GetSegmentData
+		BSGraphics::IndexBuffer*  customIndexBuffer;  // 178 BSSubIndexTriShape::SetCustomIndexBuffer (dismemberment), drawn instead of rendererData->indexBuffer
+		std::uint32_t             customIndexCount;   // 180
 	};
 	static_assert(offsetof(BSSubIndexTriShape, segmentData) == 0x170);
+	static_assert(offsetof(BSSubIndexTriShape, customIndexBuffer) == 0x178);
+	static_assert(offsetof(BSSubIndexTriShape, customIndexCount) == 0x180);
 }

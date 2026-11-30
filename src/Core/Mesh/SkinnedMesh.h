@@ -175,6 +175,9 @@ protected:
 	uint16_t m_SegmentVertexStride = 0;
 	nvrhi::Format m_SegmentVertexFormat = nvrhi::Format::UNKNOWN;
 
+	// BSSubIndexTriShape custom index buffer m_IndexBuffers[0] wraps, or null for the renderer data's own.
+	RE::BSGraphics::IndexBuffer* m_CustomIndexBuffer = nullptr;
+
 	// Rebuilds m_GeometryEntries from m_SegmentRanges, reusing geometry slots of ranges that remain.
 	void RebuildSegmentGeometry();
 #endif

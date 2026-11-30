@@ -628,15 +628,29 @@ namespace Hooks
 			if (a_request->type != BufferType::Vertex && a_request->type != BufferType::Index)
 				return;
 
-			if (a_request->isDynamic)
-				return;
-
 			if (!a_request->buffer) {
 				logger::info("BSD3DResourceCreator::CreateBufferRequested - Buffer is nullptr");
 				return;
 			}
 
+			// isDynamic requests are shared too: the flag is the thread's BSGraphics::EnableBypassHeap state, so the buffer
+			// skips the pool and gets its own D3D11 buffer (still USAGE_DEFAULT, so shareable). Dismemberment cut geometry
+			// (BSDismember::DismemberCSData) is created this way.
 			Scene::GetSingleton()->TryShareBuffer(a_request->buffer->buffer);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// Pooled buffers (heapAllocated) are dropped from the shared map when their bucket dies (PoolBucket_Dtor);
+	// bypass-heap buffers own their D3D11 buffer and release it here, so a reused address can't map to a stale resource.
+	struct BSD3DResourceCreator_ReleaseBufferRequested
+	{
+		static void thunk(void* a_this, RE::BSGraphics::Buffer* a_buffer)
+		{
+			if (a_buffer && !a_buffer->heapAllocated && a_buffer->buffer)
+				Scene::GetSingleton()->TryReleaseBuffer(a_buffer->buffer);
+
+			func(a_this, a_buffer);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -822,6 +836,7 @@ namespace Hooks
 #elif defined(FALLOUT4)
 		stl::detour_thunk<BSD3DResourceCreator_CreateBufferRequested>(REL::ID(2277441));
 		stl::detour_thunk<BSD3DResourceCreator_PoolBucket_Dtor>(REL::ID(2277467));
+		stl::detour_thunk<BSD3DResourceCreator_ReleaseBufferRequested>(REL::ID(2277450));
 
 		stl::detour_thunk<BGSTerrainBlock_Load>(REL::ID(2213536));
 

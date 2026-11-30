@@ -108,6 +108,15 @@ namespace Util
 				return dynamicShape->segmentData;
 			return nullptr;
 		}
+
+		// Index buffer the engine draws a BSSubIndexTriShape with instead of its renderer data's, or null. Dismemberment sets it
+		// to the cut compute shader's output: the kept triangles, at the original index count.
+		inline RE::BSGraphics::IndexBuffer* GetCustomIndexBuffer(RE::BSTriShape* a_geometry)
+		{
+			if (auto* subIndexShape = a_geometry->IsSubIndexTriShape())
+				return subIndexShape->customIndexBuffer;
+			return nullptr;
+		}
 #endif
 
 		// This version mimics direct pointer retrieval rather than CommonLib's implementation, which iterates up the parent hierarchy to find a valid owner

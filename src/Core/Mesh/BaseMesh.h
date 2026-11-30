@@ -226,6 +226,10 @@ protected:
 
 	static BufferDescriptor CreateIndexBuffer(RE::BSGraphics::TriShape* triShape);
 
+#if defined(FALLOUT4)
+	static BufferDescriptor CreateIndexBuffer(RE::BSGraphics::IndexBuffer* indexBuffer);
+#endif
+
 	static BufferDescriptor CreateVertexBuffer(RE::BSGraphics::TriShape* triShape);
 
 	// Wraps a DXVK-interop Vulkan buffer imported from a D3D11 buffer.
