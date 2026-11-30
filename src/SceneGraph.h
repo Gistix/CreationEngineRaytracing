@@ -286,6 +286,7 @@ public:
 	bool TryMaintenanceRebuild(uint64_t frameIndex);
 
 	void ReleaseTexture(RE::BSGraphics::Texture* texture);
+	void ReleaseTexture(ID3D11Resource* d3d11Resource);
 
 	uint32_t AllocateMeshIndex();
 	uint32_t AllocateGeometryIndex();

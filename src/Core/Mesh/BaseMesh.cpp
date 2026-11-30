@@ -507,6 +507,9 @@ void BaseMesh::CreateMaterial()
 {
 	auto shaderProperty = Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty;
 	m_Material = Scene::GetSingleton()->GetSceneGraph()->GetMaterial(shaderProperty);
+#if defined(FALLOUT4)
+	m_SourceMaterial = m_Material ? shaderProperty->material : nullptr;
+#endif
 }
 
 void BaseMesh::UpdateMaterial()
@@ -515,8 +518,17 @@ void BaseMesh::UpdateMaterial()
 		return;
 
 	// Only update water for now, saves some precious CPU time which we cannot afford (yet)
-	if (m_Material->GetData()->Type != MaterialBase::Type::Water)
+	if (m_Material->GetData()->Type != MaterialBase::Type::Water) {
+#if defined(FALLOUT4)
+		// Texture streaming swaps D3D11 textures in place; only the textures are re-read, and only while the
+		// property still holds the material m_Material was built from.
+		auto* shaderProperty = Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty;
+		if (m_SourceMaterial && shaderProperty && shaderProperty->material == m_SourceMaterial &&
+			m_SourceMaterial->hashKey == m_Material->GetHashKey() && m_Material->IsSourceClass(m_SourceMaterial))
+			m_Material->RefreshTextures(m_SourceMaterial);
+#endif
 		return;
+	}
 
 	m_Material->Update(Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty->material);
 }

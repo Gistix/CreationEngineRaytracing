@@ -38,6 +38,7 @@ struct TextureManager
 	eastl::shared_ptr<DescriptorHandle> GetDescriptor(RE::BSGraphics::Texture* texture, TextureType textureType = TextureType::Standard);
 	eastl::shared_ptr<DescriptorHandle> GetDescriptor(ID3D11Resource* d3d11Resource, TextureType textureType = TextureType::Standard);
 	void ReleaseTexture(RE::BSGraphics::Texture* texture);
+	void ReleaseTexture(ID3D11Resource* d3d11Resource);
 	void ProcessPendingReleases(uint64_t completedFence, uint64_t lastSubmittedFence);
 
 private:

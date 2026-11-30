@@ -72,3 +72,30 @@ void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 
 	manager->Update(this);
 }
+
+#if defined(FALLOUT4)
+void MaterialBase::RefreshTextures(RE::BSShaderMaterial* shaderMaterial)
+{
+	const uint64_t frameIndex = Renderer::GetSingleton()->GetFrameIndex();
+	if (m_LastTextureRefresh.load(std::memory_order_relaxed) == frameIndex)
+		return;
+
+	// One of the meshes sharing this material does the work.
+	std::scoped_lock lock(m_UpdateMutex);
+	if (m_LastTextureRefresh.load(std::memory_order_relaxed) == frameIndex)
+		return;
+
+	m_LastTextureRefresh.store(frameIndex, std::memory_order_relaxed);
+
+	UpdateTextures(shaderMaterial);
+
+	// Write skips unchanged data, so a refresh that changed nothing uploads nothing.
+	auto manager = m_Manager.lock();
+	if (!manager) {
+		logger::error("Missing material manager during material texture refresh");
+		return;
+	}
+
+	manager->Update(this);
+}
+#endif

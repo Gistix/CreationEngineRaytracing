@@ -687,6 +687,24 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+#if defined(FALLOUT4)
+	// Runs right before the game releases a D3D11 texture: a destroyed texture, or the old one after a texture
+	// streaming swap (BSD3DResourceCreator::ProcessDeferredTextureCopies keeps the BSGraphics::Texture and
+	// NiTexture, so NiTexture_Dtor never sees it). The release is fenced, so frames in flight keep sampling the
+	// old texture; materials switch to the new one through their per-frame pointer check before its slot is reused.
+	struct BSGraphics_RemoveTextureMemory
+	{
+		static uint64_t thunk(ID3D11Texture2D* a_texture)
+		{
+			if (a_texture && Renderer::GetSingleton()->IsInitialized())
+				Scene::GetSingleton()->GetSceneGraph()->ReleaseTexture(a_texture);
+
+			return func(a_texture);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+#endif
+
 	// Sets up the pass technique, then renders it. Returning false also skips the
 	// passes chained to it, which share the same shader and technique.
 	struct BSBatchRenderer_RenderPassImmediately
@@ -852,6 +870,8 @@ namespace Hooks
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::NiTexture[0] };
 			NiTexture_Dtor::func = vtbl.write_vfunc(0x0, NiTexture_Dtor::thunk);
 		}
+
+		stl::detour_thunk<BSGraphics_RemoveTextureMemory>(REL::ID(2277288));
 
 		// Path tracing culling
 		{

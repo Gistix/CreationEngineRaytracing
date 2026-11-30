@@ -316,6 +316,12 @@ protected:
 	Properties m_Properties;
 
 	eastl::shared_ptr<MaterialBase> m_Material;
+
+#if defined(FALLOUT4)
+	// Shader material m_Material was built from. The game can replace the property's material (skin tint,
+	// BGSM swaps); textures are only re-read while it still holds this one, since UpdateTextures casts to its class.
+	RE::BSShaderMaterial* m_SourceMaterial = nullptr;
+#endif
 	std::shared_ptr<OmmResource> m_OmmResource;
 	uint64_t m_OmmHash = 0;
 

@@ -110,7 +110,12 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 		material = it->second.lock();
 
 		// If the hash key is different the original material was released and we're looking at an reused pointer
-		if (material && material->GetHashKey() == shaderMaterial->hashKey)
+		bool isSameMaterial = material && material->GetHashKey() == shaderMaterial->hashKey;
+#if defined(FALLOUT4)
+		// A reused pointer can keep the hash key with another class (e.g. a skin tint where an envmap material was)
+		isSameMaterial = isSameMaterial && material->IsSourceClass(shaderMaterial);
+#endif
+		if (isSameMaterial)
 			return material;
 	}
 
@@ -255,6 +260,9 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 
 	material->SetAllocation(allocation.offset, allocation.size);
 	material->SetManager(shared_from_this());
+#if defined(FALLOUT4)
+	material->SetSourceVtable(shaderMaterial);
+#endif
 
 	if (isEmplaced)
 		it->second = material;

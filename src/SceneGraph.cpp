@@ -1068,6 +1068,14 @@ void SceneGraph::ReleaseTexture(RE::BSGraphics::Texture* texture)
 	m_TextureManager->ReleaseTexture(texture);
 }
 
+void SceneGraph::ReleaseTexture(ID3D11Resource* d3d11Resource)
+{
+	if (!m_TextureManager)
+		return;
+
+	m_TextureManager->ReleaseTexture(d3d11Resource);
+}
+
 void SceneGraph::ProcessPendingMeshDestroys(uint64_t completedFence)
 {
 	m_PendingMeshDestroy.erase(

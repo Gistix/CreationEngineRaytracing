@@ -67,10 +67,20 @@ void TextureManager::ReleaseTexture(RE::BSGraphics::Texture* texture)
 	if (!texture)
 		return;
 
+	ReleaseTexture(reinterpret_cast<ID3D11Resource*>(texture->texture));
+}
+
+// Queued, not freed: the entry (our reference to the resource and its bindless slot) lives until the GPU
+// finishes every frame submitted before ProcessPendingReleases picks it up.
+void TextureManager::ReleaseTexture(ID3D11Resource* d3d11Resource)
+{
+	if (!d3d11Resource)
+		return;
+
 	eastl::unique_ptr<TextureReference> released;
 	{
 		std::scoped_lock lock(m_TexturesMutex);
-		auto it = m_Textures.find(reinterpret_cast<ID3D11Resource*>(texture->texture));
+		auto it = m_Textures.find(d3d11Resource);
 		if (it == m_Textures.end())
 			return;
 
@@ -253,7 +263,11 @@ eastl::shared_ptr<DescriptorHandle> TextureManager::GetDescriptor(ID3D11Resource
 		std::scoped_lock lock(m_TexturesMutex);
 		auto [it, emplaced] = m_Textures.try_emplace(d3d11Resource, nullptr);
 
+		// Another thread shared the same resource between our lookup and here; use its entry and drop our handle.
 		if (!emplaced) {
+			if (it->second)
+				return it->second->descriptorHandle;
+
 			logger::error("TextureManager::GetDescriptor - TextureReference emplace failed.");
 			return nullptr;
 		}
