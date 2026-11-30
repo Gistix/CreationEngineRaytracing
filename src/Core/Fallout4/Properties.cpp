@@ -96,7 +96,9 @@ void Properties::Update(RE::BSTriShape* triShape, bool isEye)
 		}
 
 		const bool isEyeFeature = feature == Feature::kEye || (feature == Feature::kEnvmap && isEye);
-		const bool blendMaterial = feature == Feature::kHairTint || feature == Feature::kFace ||
+		// Main hair has a Glowmap material, so match the hair flag too
+		const bool isHair = feature == Feature::kHairTint || shaderFlags.any(EShaderPropertyFlag::kHairTint);
+		const bool blendMaterial = isHair || feature == Feature::kFace ||
 			feature == Feature::kSkinTint || isEyeFeature ||
 			shaderFlags.any(EShaderPropertyFlag::kDecal, EShaderPropertyFlag::kDynamicDecal);
 

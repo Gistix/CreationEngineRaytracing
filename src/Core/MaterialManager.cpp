@@ -178,6 +178,10 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 			break;
 		case RE::BSShaderMaterial::Feature::kGlowmap:
 			material = eastl::make_shared<GlowmapMaterial>(shaderMaterial, offset);
+
+			// Main hair BGSMs set glowmap (flow map) and hair; the game picks Glowmap
+			if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kHairTint))
+				material->GetData()->Feature = static_cast<uint16_t>(RE::BSShaderMaterial::Feature::kHairTint);
 			break;
 		case RE::BSShaderMaterial::Feature::kParallax:
 			material = eastl::make_shared<ParallaxMaterial>(shaderMaterial, offset);
