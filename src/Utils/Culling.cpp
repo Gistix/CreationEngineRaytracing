@@ -43,25 +43,9 @@ namespace Util
 			if (!scene->IsPathTracingActive())
 				return false;
 
-			// Water rendering toggle during path tracing
-			if (shaderType == RE::BSShaderType::kWater)
-				return true;
-
-			// Path tracing occlusion-based culling. Unlike Skyrim this is an explicit list,
-			// image space and deferred lighting passes also go through the batch renderer here.
-			if (scene->ApplyPathTracingCull()) {
-				switch (shaderType) {
-				case RE::BSShaderType::kUtility:
-				case RE::BSShaderType::kDistantTree:
-				case RE::BSShaderType::kLighting:
-				case RE::BSShaderType::kBloodSplatter:
-					return true;
-				default:
-					break;
-				}
-			}
-
-			return false;
+			// Water rendering toggle during path tracing. Unlike Skyrim, occlusion culling is done at registration
+			// (ShouldCullRegistration), the passes left here must keep drawing (blood splatter, VATS, local map).
+			return shaderType == RE::BSShaderType::kWater;
 		}
 
 		bool ShouldCullTechnique(RE::BSRenderPass* pass)
