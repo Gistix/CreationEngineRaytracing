@@ -51,7 +51,8 @@ struct Properties
 		kOwnEmit = 1 << 25,
 		kEffectLighting = 1 << 26,
 		kWeaponBlood = 1 << 27,
-		kMenuScreen = 1 << 28
+		kMenuScreen = 1 << 28,
+		kGlowMap = 1 << 29
 	};
 
 	// Water shader flags (mirrors interop/Properties.hlsli WaterShaderFlags namespace).

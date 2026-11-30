@@ -116,7 +116,40 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         surface.Metallic = specMask.z;
         surface.Albedo = lerp(surface.Albedo, material.SpecularColor, surface.Metallic);
     }
-    
+
+#if HAIR_MODE
+    [branch]
+    if (material.Feature == Feature::kHairTint)
+    {
+        [branch]
+        if (HAIRSETTINGS.Enabled)
+        {
+            surface.Roughness = 1.0f - saturate(HAIRSETTINGS.HairGlossiness * 0.01f);
+            surface.Albedo = saturate(surface.Albedo * HAIRSETTINGS.BaseColorMult);
+        }
+
+        // Unblended glowmap hair keeps a tangent-space strand direction in the glow slot (vanilla HAIR && !BLEND)
+        [branch]
+        if ((props.ShaderFlags & ShaderFlags::kGlowMap) && !(props.AlphaFlags & AlphaFlags::Blend))
+        {
+            const GlowmapMaterialDataExtra flowData = Materials[0].Load<GlowmapMaterialDataExtra>(mesh.GetMaterialOffset() + kLightingSize);
+            const float3 flow = Textures[NonUniformResourceIndex(flowData.GlowTexture)].SampleLevel(DefaultSampler, texCoord0, surface.MipLevel).xyz * 2.0f - 1.0f;
+
+            float3 strand = flow.x * tangentWS + flow.y * bitangentWS + flow.z * normalWS;
+            strand -= surface.Normal * dot(strand, surface.Normal);
+
+            [branch]
+            if (dot(strand, strand) > 1e-6f)
+            {
+                surface.Bitangent = normalize(strand);
+
+                const float handedness = (dot(cross(surface.Normal, surface.Tangent), surface.Bitangent) < 0.0f) ? -1.0f : 1.0f;
+                surface.Tangent = normalize(cross(surface.Bitangent, surface.Normal)) * handedness;
+            }
+        }
+    }
+#endif
+
     if (props.ShaderFlags & ShaderFlags::kOwnEmit)
     {
         surface.Emissive = props.EmissiveColor.rgb * props.EmissiveColor.a * (surface.Primary ? 1.0f : LIGHTINGSETTINGS.Emissive);
