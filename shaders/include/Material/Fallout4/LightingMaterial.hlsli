@@ -114,7 +114,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
     {
         // SpecMask B channel is unused by the game, so we can safely use it to store our metallic map
         surface.Metallic = specMask.z;
-        surface.Albedo = lerp(surface.Albedo, material.SpecularColor, surface.Metallic);
+        surface.Albedo = lerp(surface.Albedo, surface.Albedo * material.SpecularColor, surface.Metallic);
     }
 
     // Skin and eyes, as in the Skyrim material
