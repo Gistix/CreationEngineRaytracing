@@ -41,7 +41,11 @@ namespace
 		{ "colHFullBDO", BlocklistMatch::Contains },
 		{ "colHMidBDO", BlocklistMatch::Contains },
 		{ "colHMiniBDO", BlocklistMatch::Contains },
-		{ "colWigMiniBDO", BlocklistMatch::Contains }
+		{ "colWigMiniBDO", BlocklistMatch::Contains },
+
+		// Fallout 4
+		{ "EyesGloss", BlocklistMatch::Contains },
+		{ "EyesAO", BlocklistMatch::Contains }
 	};
 
 	char ToLower(char c)
