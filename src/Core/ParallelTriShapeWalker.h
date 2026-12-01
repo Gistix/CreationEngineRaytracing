@@ -19,7 +19,8 @@ public:
 	ParallelTriShapeWalker(
 		SceneGraph* a_sceneGraph,
 		eastl::vector<eastl::pair<RE::NiAVObject*, RE::TESObjectREFR*>>* a_forkedChildren,
-		RE::NiAVObject* a_firstPersonRoot);
+		RE::NiAVObject* a_firstPersonRoot,
+		bool a_skipLODRoot);
 
 	// Routes a leaf into the per-worker buffer [workerIdx].
 	void VisitLeaf(RE::BSTriShape* bsTriShape, RE::TESObjectREFR* refr, size_t workerIdx);
@@ -34,4 +35,5 @@ private:
 	SceneGraph* m_SceneGraph{ nullptr };
 	eastl::vector<eastl::pair<RE::NiAVObject*, RE::TESObjectREFR*>>* m_ForkedChildren{ nullptr };
 	RE::NiAVObject* m_FirstPersonRoot{ nullptr };
+	bool m_SkipLODRoot{ false };
 };

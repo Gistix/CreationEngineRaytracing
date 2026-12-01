@@ -6,10 +6,12 @@
 ParallelTriShapeWalker::ParallelTriShapeWalker(
 	SceneGraph* a_sceneGraph,
 	eastl::vector<eastl::pair<RE::NiAVObject*, RE::TESObjectREFR*>>* a_forkedChildren,
-	RE::NiAVObject* a_firstPersonRoot)
+	RE::NiAVObject* a_firstPersonRoot,
+	bool a_skipLODRoot)
 	: m_SceneGraph(a_sceneGraph),
 	  m_ForkedChildren(a_forkedChildren),
-	  m_FirstPersonRoot(a_firstPersonRoot)
+	  m_FirstPersonRoot(a_firstPersonRoot),
+	  m_SkipLODRoot(a_skipLODRoot)
 {
 }
 
@@ -47,7 +49,9 @@ void ParallelTriShapeWalker::ProcessSubtree(RE::NiAVObject* object, RE::TESObjec
 			VisitLeaf(bsTriShape, refr, workerIdx);
 		},
 		parentRefr,
-		m_FirstPersonRoot
+		m_FirstPersonRoot,
+		nullptr,
+		m_SkipLODRoot
 	);
 }
 
@@ -78,6 +82,7 @@ void ParallelTriShapeWalker::Walk(RE::NiAVObject* root)
 					m_ForkedChildren->push_back({ child, refr });
 				}
 			}
-		}
+		},
+		m_SkipLODRoot
 	);
 }

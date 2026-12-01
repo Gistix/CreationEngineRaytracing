@@ -553,7 +553,11 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		// Each entry is a (child object, propagated parentRefr) ready to be handed to ProcessSubtree.
 		m_ForkedChildren.clear();
 
-		ParallelTriShapeWalker walker{ this, &m_ForkedChildren, firstPersonRoot };
+		// Distant LOD stays attached in interiors that have an LOD worldspace (seen through windows in raster)
+		auto* tes = RE::TES::GetSingleton();
+		const bool skipLODRoot = tes && tes->interiorCell;
+
+		ParallelTriShapeWalker walker{ this, &m_ForkedChildren, firstPersonRoot, skipLODRoot };
 		walker.Walk(worldRootNode);
 
 		// Traversal cost per subtree varies, so use a small grain. Output slot = taskIdx + 1 (slot 0
