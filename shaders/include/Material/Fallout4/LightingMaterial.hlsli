@@ -199,10 +199,12 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         }
     }
 #endif
-
+    
+    [branch]
     if (props.ShaderFlags & ShaderFlags::kOwnEmit)
     {
-        surface.Emissive = props.EmissiveColor.rgb * props.EmissiveColor.a * (surface.Primary ? 1.0f : LIGHTINGSETTINGS.Emissive);
+        // The game linearizes the scaled emit color (BSLightingShader::SetupGeometry)
+        surface.Emissive = pow(max(props.EmissiveColor.rgb * props.EmissiveColor.a, 0.0f), 2.2f) * (surface.Primary ? 1.0f : LIGHTINGSETTINGS.Emissive);
         
         [branch]
         if (material.Feature == Feature::kGlowMap)
@@ -244,6 +246,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
             surface.TransmissionColor = lerp(float3(1.0f, 1.0f, 1.0f), surface.Albedo, alpha);
             surface.Albedo *= alpha;
             surface.Metallic *= alpha;
+            surface.Emissive *= alpha;
             surface.SpecTrans = 1.0f;
             surface.IsThinSurface = true;
         }
@@ -251,6 +254,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         [branch]
         if (props.AlphaFlags & AlphaFlags::Additive)
         {
+            surface.Emissive *= alpha;
             surface.Albedo = 0.0f;
             surface.Metallic = 0.0f;
             surface.Roughness = 0.0f;
