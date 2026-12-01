@@ -158,6 +158,9 @@ namespace Util
 		// Location the first-person geometry is rendered from: PlayerCamera::GetFirstPersonNodePosition (Skyrim),
 		// PlayerCamera::Get1stPersonCameraPosition (Fallout 4)
 		RE::NiPoint3 GetFirstPersonNodePosition(RE::PlayerCamera* a_camera);
+		// Fields of view (degrees) the game draws the world and the first-person geometry with
+		float GetWorldFOV(RE::PlayerCamera* a_camera);
+		float GetFirstPersonFOV(RE::PlayerCamera* a_camera);
 
 		inline RE::NiTObjectArray<RE::NiPointer<RE::NiAVObject>>& GetChildren(RE::NiNode* a_node)
 		{

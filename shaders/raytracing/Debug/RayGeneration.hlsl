@@ -141,7 +141,7 @@ void Main()
 
     float3x3 objectToWorld3x3 = mul((float3x3) sourceInstance.Transform, (float3x3) sourceTransform.Transform);
     
-    float3 normalWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
+    float3 normalWS = normalize(mul(NormalTransformMatrix(objectToWorld3x3), Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
     //float3 tangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Tangent, v1.Tangent, v2.Tangent, uvw)));
     //float3 bitangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Bitangent, v1.Bitangent, v2.Bitangent, uvw)));
     

@@ -165,7 +165,7 @@ float3 ComputeShadowNormal(
     uint normalTextureIndex, float2 texCoord)
 {
     float3x3 objectToWorld3x3 = mul((float3x3)instance.Transform, (float3x3)meshTransform.Transform);
-    float3 normalWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
+    float3 normalWS = normalize(mul(NormalTransformMatrix(objectToWorld3x3), Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
     float3 tangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Tangent, v1.Tangent, v2.Tangent, uvw)));
     float3 bitangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Bitangent, v1.Bitangent, v2.Bitangent, uvw)));
     Texture2D normalTexture = Textures[NonUniformResourceIndex(normalTextureIndex)];
@@ -192,7 +192,7 @@ float3 ComputeShadowGeometricNormal(
     if (!all(isfinite(normal)) || dot(normal, normal) < 1e-8f)
         normal = float3(0.0f, 0.0f, 1.0f);
 
-    normal = mul(objectToWorld3x3, normal);
+    normal = mul(NormalTransformMatrix(objectToWorld3x3), normal);
     if (!all(isfinite(normal)) || dot(normal, normal) < 1e-8f)
         normal = float3(0.0f, 0.0f, 1.0f);
 
@@ -243,7 +243,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
         const Transform meshTransform = GetMeshTransform(mesh, geometryIndex);
 
         float3x3 objectToWorld3x3 = mul((float3x3)instance.Transform, (float3x3)meshTransform.Transform);
-        float3 normalWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
+        float3 normalWS = normalize(mul(NormalTransformMatrix(objectToWorld3x3), Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
         float3 tangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Tangent, v1.Tangent, v2.Tangent, uvw)));
         float3 bitangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Bitangent, v1.Bitangent, v2.Bitangent, uvw)));
 

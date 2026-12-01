@@ -89,6 +89,7 @@ struct SurfaceMaker
         float2 texCoord0 = material.TexCoord(Interpolate(v0.Texcoord0, v1.Texcoord0, v2.Texcoord0, uvw));
 
         float3x3 objectToWorld3x3 = mul((float3x3) instance.Transform, (float3x3) meshTransform.Transform);
+        float3x3 normalToWorld3x3 = NormalTransformMatrix(objectToWorld3x3);
 
 #if USE_SIA_INTERPOLATION
         // NVIDIA Self-Intersection Avoidance: precise interpolation + tight error bound.
@@ -175,7 +176,7 @@ struct SurfaceMaker
         float4 boneRotation = float4(0.0f, 0.0f, 0.0f, 1.0f);
         if (props.ShaderFlags & ShaderFlags::kModelSpaceNormals)
         {
-            normalWS = mul(objectToWorld3x3, objectSpaceFlatNormal);
+            normalWS = mul(normalToWorld3x3, objectSpaceFlatNormal);
             CreateOrthonormalBasis(normalWS, tangentWS, bitangentWS);
             
             // Bone rotation transform is provided as a quaternion in Normal.xyz and Tangent.x
@@ -184,13 +185,13 @@ struct SurfaceMaker
         }
         else if (hasNormal)
         {
-            normalWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
+            normalWS = normalize(mul(normalToWorld3x3, Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
             tangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Tangent, v1.Tangent, v2.Tangent, uvw)));
             bitangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Bitangent, v1.Bitangent, v2.Bitangent, uvw)));
         }
         else
         {
-            normalWS = mul(objectToWorld3x3, objectSpaceFlatNormal);
+            normalWS = mul(normalToWorld3x3, objectSpaceFlatNormal);
             CreateOrthonormalBasis(normalWS, tangentWS, bitangentWS);
         }
         
@@ -200,7 +201,7 @@ struct SurfaceMaker
             
 #if !USE_SIA_INTERPOLATION
         // Standard path: compute face normal from object-space cross product
-        surface.FaceNormal = hasNormal ? mul(objectToWorld3x3, objectSpaceFlatNormal) : normalWS;
+        surface.FaceNormal = hasNormal ? mul(normalToWorld3x3, objectSpaceFlatNormal) : normalWS;
 #endif
 
         surface.MipLevel = rayCone.computeLOD(coneTexLODValue, rayDir, normalWS, true) + Raytracing.TexLODBias + material.TexLODBias;

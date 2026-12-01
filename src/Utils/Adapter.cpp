@@ -320,7 +320,31 @@ namespace Util
 			if (a_camera)
 				func(a_camera, &result);
 			return result;
-#endif	
+#endif
+		}
+
+		float GetWorldFOV(RE::PlayerCamera* a_camera)
+		{
+#if defined(SKYRIM)
+			return a_camera->GetRuntimeData2().worldFOV;
+#elif defined(FALLOUT4)
+			// What Main::Render passes to DrawWorld::SetAdjustedWorldFOV
+			using Fn = float (*)(RE::PlayerCamera*);
+			static REL::Relocation<Fn> func{ REL::ID(2248398) };
+			return func(a_camera);
+#endif
+		}
+
+		float GetFirstPersonFOV(RE::PlayerCamera* a_camera)
+		{
+#if defined(SKYRIM)
+			return a_camera->GetRuntimeData2().firstPersonFOV;
+#elif defined(FALLOUT4)
+			// What Main::Render passes to DrawWorld::SetAdjusted1stPersonFOV
+			using Fn = float (*)(RE::PlayerCamera*);
+			static REL::Relocation<Fn> func{ REL::ID(2248399) };
+			return func(a_camera);
+#endif
 		}
 		
 		RE::BSMultiBound* GetMultiBound(RE::BSMultiBoundNode* a_node)

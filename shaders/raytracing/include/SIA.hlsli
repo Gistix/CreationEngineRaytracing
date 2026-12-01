@@ -139,9 +139,16 @@ void SIA_SafeSpawnPointSimple(
             mad(o2w._m21, objPosition.y,
                 mul(o2w._m22, objPosition.z)));
 
-    // Transform normal to world space (using o2w directly, which is
-    // correct for orthogonal/uniform-scale transforms and approximate otherwise)
-    float3 wldNormal = mul((float3x3) o2w, objNormal);
+    // Transform normal to world space with the cofactor matrix of o2w (inverse transpose up to scale),
+    // which stays correct under non-uniform scale
+    const float3x3 rot = (float3x3) o2w;
+    float3x3 cofactor;
+    cofactor[0] = cross(rot[1], rot[2]);
+    cofactor[1] = cross(rot[2], rot[0]);
+    cofactor[2] = cross(rot[0], rot[1]);
+    float3 wldNormal = mul(cofactor, objNormal);
+    if (dot(rot[0], cofactor[0]) < 0.0f)
+        wldNormal = -wldNormal;
     const float wldScale = rsqrt(dot(wldNormal, wldNormal));
     wldNormal = mul(wldScale, wldNormal);
 

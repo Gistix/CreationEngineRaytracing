@@ -291,7 +291,7 @@ VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_Instanc
     const VertexDesc vertexDesc = mesh.VertexDesc;
     if (vertexDesc.HasFlag(VertexFlags::Normal))
     {
-        o.Normal = normalize(mul(objectToWorld3x3, vertex.Normal));
+        o.Normal = normalize(mul(NormalTransformMatrix(objectToWorld3x3), vertex.Normal));
         o.Tangent = normalize(mul(objectToWorld3x3, vertex.Tangent));
         o.Bitangent = normalize(mul(objectToWorld3x3, vertex.Bitangent));
     }

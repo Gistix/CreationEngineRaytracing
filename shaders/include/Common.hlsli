@@ -236,6 +236,18 @@ float3 ComputeNormalImproved(const Texture2D<float> depth, in float2 id, in int2
     return normalize(cross(dpdy, dpdx));
 }
 
+// Matrix that carries normals through the linear transform m (use as mul(result, normal), then normalize).
+// It is the cofactor matrix (inverse transpose scaled by the determinant), signed so it matches m itself for
+// rotations with uniform scale, and stays correct under non-uniform scale such as the first person FOV correction.
+float3x3 NormalTransformMatrix(float3x3 m)
+{
+    float3x3 cofactor;
+    cofactor[0] = cross(m[1], m[2]);
+    cofactor[1] = cross(m[2], m[0]);
+    cofactor[2] = cross(m[0], m[1]);
+    return dot(m[0], cofactor[0]) < 0.0f ? -cofactor : cofactor;
+}
+
 float3 TransformPointCameraRelative(float3x4 transform, float3 position, float3 cameraPosition)
 {
     float3 translation = float3(transform._m03, transform._m13, transform._m23);

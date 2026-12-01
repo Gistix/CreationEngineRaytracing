@@ -235,6 +235,42 @@ void SceneGraph::UpdateCamera()
 
 	const auto* tesCamera = playerCamera->currentState->camera;
 	m_Camera = tesCamera ? Util::Game::FindNiCamera(tesCamera->cameraRoot.get()) : nullptr;
+
+	// The game draws first person geometry with its own field of view, but rays only see it through the world camera.
+	// Scale it across the view direction around the eye so it covers the same part of the screen as in the game:
+	// p' = eye + A * (p - eye), A = k * I + (1 - k) * d * d^T, with d the view direction and k the ratio of the
+	// half-angle tangents. A is symmetric, so it is the same in row-vector form.
+	DirectX::XMStoreFloat4x4(&m_FirstPersonFOVCorrection, DirectX::XMMatrixIdentity());
+
+	if (m_DrawFirstPerson) {
+		const float worldFOV = Util::Adapter::GetWorldFOV(playerCamera);
+		const float firstPersonFOV = Util::Adapter::GetFirstPersonFOV(playerCamera);
+
+		if (worldFOV > 0.0f && worldFOV < 180.0f && firstPersonFOV > 0.0f && firstPersonFOV < 180.0f) {
+			constexpr float halfDegToRad = std::numbers::pi_v<float> / 360.0f;
+			const float k = std::tanf(worldFOV * halfDegToRad) / std::tanf(firstPersonFOV * halfDegToRad);
+
+			// View axis from the same view matrix the primary rays are built from, so the stretch stays aligned
+			// with the rendered view instead of a camera node that may update at a different point of the frame
+			float3 d = float3::TransformNormal(float3(0.0f, 0.0f, 1.0f), Scene::GetSingleton()->GetCameraData()->ViewInverse);
+			const float length = d.Length();
+
+			if (std::fabsf(k - 1.0f) > 1e-4f && length > 0.0f) {
+				d = float3(d.x / length, d.y / length, d.z / length);
+
+				const float s = 1.0f - k;
+				const auto eye = Util::Adapter::GetCameraEyePosition();
+				const float eyeAlongD = eye.x * d.x + eye.y * d.y + eye.z * d.z;
+
+				// t = eye - A * eye = (1 - k) * (eye - d * dot(d, eye))
+				m_FirstPersonFOVCorrection = DirectX::XMFLOAT4X4(
+					k + s * d.x * d.x, s * d.x * d.y, s * d.x * d.z, 0.0f,
+					s * d.y * d.x, k + s * d.y * d.y, s * d.y * d.z, 0.0f,
+					s * d.z * d.x, s * d.z * d.y, k + s * d.z * d.z, 0.0f,
+					s * (eye.x - d.x * eyeAlongD), s * (eye.y - d.y * eyeAlongD), s * (eye.z - d.z * eyeAlongD), 1.0f);
+			}
+		}
+	}
 }
 
 void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
@@ -963,10 +999,6 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		const auto totalEnd = std::chrono::high_resolution_clock::now();
 		m_UpdateTimings.push_back({"SG::Total", 0.0f, std::chrono::duration<float, std::milli>(totalEnd - updateStart).count()});
 	}
-
-#if defined(FALLOUT4)
-	logger::info("Cluster: {}, Orphan Clusters: {}, SubIndexSegment Clusters: {}", m_OwnerClusters.size(), m_OrphanClusters.size(), m_SubIndexSegmentClusters.size());
-#endif
 }
 
 bool SceneGraph::TryMaintenanceRebuild(uint64_t frameIndex)
