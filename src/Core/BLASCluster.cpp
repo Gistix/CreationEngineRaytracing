@@ -58,10 +58,12 @@ void BLASCluster::RemoveMember(BaseMesh* mesh)
 	}
 }
 
-void BLASCluster::UpdateTransform() {
+bool BLASCluster::UpdateTransform() {
 
 	if (m_Owner) {
 		auto* object = m_Owner->Get3D(false);
+		if (!object)
+			return false;
 		auto world = object->world;
 
 		// Mental gymnastics here because the first person node is placed at origin and only properly translated during first person view rendering
@@ -69,6 +71,8 @@ void BLASCluster::UpdateTransform() {
 			const auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 			if (sceneGraph->GetDrawFirstPerson()) {
 				object = Util::Adapter::GetFirstPerson3D(RE::PlayerCharacter::GetSingleton());
+				if (!object)
+					return false;
 				world = object->world;
 				world.translate += sceneGraph->GetFirstPersonPosition();
 			}
@@ -108,6 +112,8 @@ void BLASCluster::UpdateTransform() {
 			m_WorldBound = mesh->GetWorldBound();
 		}
 	}
+
+	return true;
 }
 
 bool BLASCluster::Empty() const
@@ -135,7 +141,10 @@ void BLASCluster::UpdateDirtyFlags(const DirtyFlags& meshDirtyFlags)
 
 uint32_t BLASCluster::Update()
 {
-	UpdateTransform();
+	if (!UpdateTransform()) {
+		m_IsValid = false;
+		return 0;
+	}
 
 	auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 

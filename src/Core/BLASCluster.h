@@ -79,7 +79,7 @@ protected:
 
 	bool m_IsValid = false;
 
-	virtual void UpdateTransform();
+	virtual bool UpdateTransform();
 	BuildMode DetermineBuildMode(SceneGraph* sceneGraph, uint64_t frameIndex);
 
 	void PromoteToDynamic(SceneGraph* sceneGraph);
