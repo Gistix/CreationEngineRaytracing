@@ -9,12 +9,13 @@ A SKSE plugin for hardware raytracing on compatible Creation Engine games.
 
 | Game | Support | Requirements |
 |----------|----------|----------|
-| Skyrim SE/AE  | Yes (in development)  | [Community Shaders](https://github.com/community-shaders/skyrim-community-shaders/) |
-| Fallout 4  | Planned (needs RE) |
+| Skyrim SE/AE  | Yes | [Community Shaders](https://github.com/Gistix/skyrim-community-shaders/tree/rt-vulkan) |
+| Fallout 4  | Yes (playable, in development) | [Fallout 4 Community Shaders](https://github.com/Gistix/fallout4-community-shaders/tree/feat/path-tracing) |
 
 ### Features
 - Pathtracing
-- Raytraced indirect illumination (diffuse and specular)
+- Raytraced Indirect illumination (diffuse and specular)
+- Raytraced Volumetric Lighting (Raytraced shadows)
 
 #### Supports
 - Subsurface Scattering
