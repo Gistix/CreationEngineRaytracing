@@ -2,7 +2,7 @@
 
 #include "Core/Material/Fallout4/EffectMaterial.h"
 #include "Renderer.h"
-#include "Types/RE/FO4/BSLightingShaderMaterials.h"
+#include "RE/B/BSEffectShaderMaterial.h"
 
 EffectMaterial::EffectMaterial(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
 {
@@ -28,7 +28,7 @@ void EffectMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSEffectShaderMaterial*>(shaderMaterial);
 
-	if (m_SourceTexture.Update(mat->sourceTexture.get(), renderer->GetWhiteTextureDescriptor())) {
+	if (m_SourceTexture.Update(mat->baseTexture.get(), renderer->GetWhiteTextureDescriptor())) {
 		data->SourceTexture = m_SourceTexture.texture.GetDescriptorIndex();
 		data->TexLODBias = m_SourceTexture.texture.GetLODBias();
 	}
@@ -39,7 +39,7 @@ void EffectMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	if (m_NormalTexture.Update(mat->normalTexture.get(), renderer->GetNormalTextureDescriptor()))
 		data->NormalTexture = m_NormalTexture.texture.GetDescriptorIndex();
 
-	if (m_EnvMaskTexture.Update(mat->envMaskTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_EnvMaskTexture.Update(mat->environmentMaskTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->EnvMaskTexture = m_EnvMaskTexture.texture.GetDescriptorIndex();
 }
 

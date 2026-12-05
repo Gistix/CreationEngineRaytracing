@@ -2,7 +2,7 @@
 
 #include "Core/Material/Fallout4/FacegenTintMaterial.h"
 #include "Renderer.h"
-#include "Types/RE/FO4/BSLightingShaderMaterials.h"
+#include "RE/B/BSLightingShaderMaterialSkinTint.h"
 
 FacegenTintMaterial::FacegenTintMaterial(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
 {

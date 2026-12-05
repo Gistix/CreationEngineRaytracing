@@ -282,8 +282,8 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 	auto& activeLights = mainSSNRuntimeData.activeLights;
 	auto& activeShadowLights = mainSSNRuntimeData.activeShadowLights;
 #elif defined(FALLOUT4)
-	auto& activeLights = shadowSceneNode->activeLights;
-	auto& activeShadowLights = shadowSceneNode->activeShadowLights;
+	auto& activeLights = shadowSceneNode->nonShadowLights;
+	auto& activeShadowLights = shadowSceneNode->shadowLights;
 #endif
 
 	// Update Light Vector
@@ -350,6 +350,7 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 		if (Util::Adapter::IsNiAVObjectHidden(niLight))
 			light.m_Active = false;
 
+#if defined(SKYRIM)
 		if (bsLight->IsShadowLight())
 		{
 			auto* shadowLight = reinterpret_cast<RE::BSShadowLight*>(bsLight);
@@ -357,6 +358,7 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 			if (shadowLight->GetRuntimeData().maskIndex == 255)
 				light.m_Active = false;
 		}
+#endif
 
 		auto runtimeData = Util::Adapter::GetLightRuntimeData(niLight);
 
@@ -391,7 +393,11 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 			lightData.Fade = runtimeData.fade;
 
 			if (lightingSettings.LodDimmer)
+#if defined(SKYRIM)
 				lightData.Fade *= bsLight->lodDimmer;
+#elif defined(FALLOUT4)
+				lightData.Fade *= bsLight->currentFade;
+#endif
 
 			if (isSpotLight) {
 				lightData.Type = LightType::Spot;

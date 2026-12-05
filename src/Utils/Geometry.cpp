@@ -3,10 +3,6 @@
 #include "Geometry.h"
 #include "interop/VertexDesc.hlsli"
 
-#if defined(FALLOUT4)
-#	include "Types/RE/FO4/BSGeometrySegmentData.h"
-#endif
-
 namespace
 {
 	enum class BlocklistMatch
@@ -222,7 +218,7 @@ namespace Util
 
 			const auto* segmentStartIndex = a_data->sharedData ? a_data->sharedData->segmentStartIndex : nullptr;
 
-			for (uint32_t i = 0; i < a_data->numSegments; i++) {
+			for (uint32_t i = 0; i < a_data->segmentCount; i++) {
 				const uint32_t topLevel = (i == a_data->segToZeroMap) ? 0u : i;
 				const uint32_t index = segmentStartIndex ? segmentStartIndex[topLevel] : topLevel;
 				addSegment(addSegment, index);

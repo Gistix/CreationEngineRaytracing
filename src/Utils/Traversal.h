@@ -3,10 +3,6 @@
 #include "Constants.h"
 #include <eastl/unordered_set.h>
 
-#if defined(FALLOUT4)
-#include "Types/RE/FO4/NiSwitchNode.h"
-#endif
-
 namespace Util
 {
 	namespace Traversal

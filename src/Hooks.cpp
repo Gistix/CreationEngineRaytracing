@@ -67,6 +67,7 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+#if defined(SKYRIM)
 	struct BGSTerrainBlock_Load
 	{
 		static RE::BGSTerrainBlock* thunk(RE::BGSTerrainBlock* a_block, RE::BGSTerrainManager* a_terrainManager, /* RE::BSStream */ void* a_stream, int32_t a4, int32_t a5)
@@ -85,6 +86,27 @@ namespace Hooks
 
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+#elif defined(FALLOUT4)
+	struct BGSTerrainChunk_Ctor
+	{
+		static RE::BGSTerrainChunk* thunk(RE::BGSTerrainChunk* a_chunk, RE::BGSTerrainNode* a_node, /* RE::BSStream */ void* a_stream, int32_t a4, int32_t a5)
+		{
+			auto result = func(a_chunk, a_node, a_stream, a4, a5);
+
+			if (result && result->node && result->land) {
+				const std::int32_t lodLevel = static_cast<std::int32_t>(result->node->GetLODLevel());
+				auto key = RE::BSFixedString(Constants::ExtraData::LandLOD);
+				const std::int32_t levels[1] = { lodLevel };
+				auto* extra = new RE::NiIntegersExtraData(key, levels);
+				result->land->AddExtraData(extra);
+			}
+
+			return result;
+		}
+
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+#endif
 
 #if defined(SKYRIM)
 	template <typename = decltype([] {}) >
@@ -667,7 +689,7 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 
-		static void Install(REL::ID a_vtable)
+		static void Install(auto a_vtable)
 		{
 			REL::Relocation<std::uintptr_t> vtbl{ a_vtable };
 			func = vtbl.write_vfunc(0x0, thunk);
@@ -722,7 +744,7 @@ namespace Hooks
 	// Per pass draws (_Standard, _Skinned, _Custom), reached from both RenderPassImmediately and
 	// RenderPassImmediatelySameTechnique (the latter is also called directly by the command buffer batch paths).
 	// ID keeps a separate func per hooked function, since _Standard and _Skinned share a signature.
-	template <std::uint64_t ID, class... Args>
+	template <std::size_t I, class... Args>
 	struct BSBatchRenderer_RenderPassImmediately_Draw
 	{
 		static void thunk(RE::BSRenderPass* pass, Args... args)
@@ -734,7 +756,7 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 
-		static void Install() { stl::detour_thunk<BSBatchRenderer_RenderPassImmediately_Draw>(REL::ID(ID)); }
+		static void Install(REL::VariantID a_id) { stl::detour_thunk<BSBatchRenderer_RenderPassImmediately_Draw>(a_id); }
 	};
 
 	// Fallout 4 culling jobs register geometry straight into the shader accumulator, NiCullingProcess::AppendVirtual
@@ -852,11 +874,11 @@ namespace Hooks
 		scene->g_BypassSubIndexVisibility = g_BypassSubIndexVisibility.get();
 
 #elif defined(FALLOUT4)
-		stl::detour_thunk<BSD3DResourceCreator_CreateBufferRequested>(REL::ID(2277441));
-		stl::detour_thunk<BSD3DResourceCreator_PoolBucket_Dtor>(REL::ID(2277467));
-		stl::detour_thunk<BSD3DResourceCreator_ReleaseBufferRequested>(REL::ID(2277450));
+		stl::detour_thunk<BSD3DResourceCreator_CreateBufferRequested>(RE::ID::BSD3DResourceCreator::CreateBufferRequested);
+		stl::detour_thunk<BSD3DResourceCreator_PoolBucket_Dtor>(RE::ID::BSD3DResourceCreator::D3DBufferHeap_Dtor);
+		stl::detour_thunk<BSD3DResourceCreator_ReleaseBufferRequested>(RE::ID::BSD3DResourceCreator::ReleaseBufferRequested);
 
-		stl::detour_thunk<BGSTerrainBlock_Load>(REL::ID(2213536));
+		stl::detour_thunk<BGSTerrainChunk_Ctor>(RE::ID::BGSTerrainChunk::Ctor);
 
 		// Shape types accepted by Util::Adapter::IsValidTriShape (kTriShape, kDynamicTriShape, kSubIndexTriShape, kMeshLODTriShape)
 		BSTriShape_Dtor<0>::Install(RE::VTABLE::BSTriShape[0]);
@@ -871,7 +893,7 @@ namespace Hooks
 			NiTexture_Dtor::func = vtbl.write_vfunc(0x0, NiTexture_Dtor::thunk);
 		}
 
-		stl::detour_thunk<BSGraphics_RemoveTextureMemory>(REL::ID(2277288));
+		stl::detour_thunk<BSGraphics_RemoveTextureMemory>(RE::ID::BSGraphics::UnregisterD3DTexture);
 
 		// Path tracing culling
 		{
@@ -880,10 +902,10 @@ namespace Hooks
 			BSShaderAccumulator_RegisterObject::func = vtbl.write_vfunc(0x2D, BSShaderAccumulator_RegisterObject::thunk);
 		}
 
-		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(REL::ID(2318699));
-		BSBatchRenderer_RenderPassImmediately_Draw<2318706, bool>::Install();  // _Standard
-		BSBatchRenderer_RenderPassImmediately_Draw<2318707, bool>::Install();  // _Skinned
-		BSBatchRenderer_RenderPassImmediately_Draw<2318708>::Install();        // _Custom
+		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(RE::ID::BSBatchRenderer::RenderPassImmediately);
+		BSBatchRenderer_RenderPassImmediately_Draw<0, bool>::Install(RE::ID::BSBatchRenderer::RenderPassImmediately_Standard);
+		BSBatchRenderer_RenderPassImmediately_Draw<1, bool>::Install(RE::ID::BSBatchRenderer::RenderPassImmediately_Skinned);
+		BSBatchRenderer_RenderPassImmediately_Draw<2>::Install(RE::ID::BSBatchRenderer::RenderPassImmediately_Custom);
 
 #endif
 
