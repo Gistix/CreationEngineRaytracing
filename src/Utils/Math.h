@@ -59,39 +59,10 @@ namespace Util
 
 		DirectX::XMMATRIX GetXMFromNiTransform(const RE::NiTransform& Transform);
 
-		// CommonLibF4's NiMatrix3/NiTransform operators treat entry[i][j] as row i, column j, but Fallout 4
-		// stores rotations transposed (see GetMatrixRow), so its operator* and Invert() compose in the wrong
-		// order and rotate translations the wrong way. Use these instead of the CommonLib operators.
-		inline RE::NiTransform InvertNiTransform(const RE::NiTransform& a)
-		{
-#if defined(SKYRIM)
-			return a.Invert();
-#elif defined(FALLOUT4)
-			RE::NiTransform result;
-			result.rotate = a.rotate.Transpose();
-			result.scale = 1.0f / a.scale;
-			result.translate = (a.rotate * -a.translate) * result.scale;
-			return result;
-#endif
-		}
-
-		inline RE::NiTransform MultiplyNiTransform(const RE::NiTransform& a, const RE::NiTransform& b)
-		{
-#if defined(SKYRIM)
-			return a * b;
-#elif defined(FALLOUT4)
-			RE::NiTransform result;
-			result.rotate = b.rotate * a.rotate;
-			result.translate = a.translate + (a.rotate.Transpose() * b.translate) * a.scale;
-			result.scale = a.scale * b.scale;
-			return result;
-#endif
-		}
-
 		inline float3x4 ComputeLocalToRoot(const RE::NiTransform& rootWorldInverse, const RE::NiTransform& geometryWorld)
 		{
 			float3x4 result;
-			XMStoreFloat3x4(&result, GetXMFromNiTransform(MultiplyNiTransform(rootWorldInverse, geometryWorld)));
+			XMStoreFloat3x4(&result, GetXMFromNiTransform(rootWorldInverse * geometryWorld));
 			return result;
 		}
 
