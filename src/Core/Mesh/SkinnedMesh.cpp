@@ -410,7 +410,7 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 			}
 		}
 
-		Util::Math::PackNiTransform(Util::Math::InvertNiTransform(m_BSTriShape->world), m_GeomInv_Rot0_Scale, m_GeomInv_Rot1, m_GeomInv_Rot2, m_GeomInv_Translate);
+		Util::Math::PackNiTransform(m_BSTriShape->world.Invert(), m_GeomInv_Rot0_Scale, m_GeomInv_Rot1, m_GeomInv_Rot2, m_GeomInv_Translate);
 		return true;
 	};
 
