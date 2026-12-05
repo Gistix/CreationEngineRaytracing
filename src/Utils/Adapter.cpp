@@ -3,11 +3,6 @@
 #include "Scene.h"
 #include "Renderer.h"
 
-#if defined(FALLOUT4)
-#include "Types/RE/FO4/ShadowSceneNode.h"
-#include "Types/RE/FO4/NiSwitchNode.h"
-#endif
-
 #include "Core/Mesh/DynamicMesh.h"
 #include "Types/RE/TriShapeDX12.h"
 #include "Util.h"
@@ -133,10 +128,8 @@ namespace Util
 			a_dynamicTriShape->GetDynamicTrishapeRuntimeData().lock.Lock();
 			return a_dynamicTriShape->GetDynamicTrishapeRuntimeData().dynamicData;
 #elif defined(FALLOUT4)
-			using Fn = void* (*)(RE::BSDynamicTriShape*);
-			static REL::Relocation<Fn> func{ REL::ID(2270749) };
-			return func(a_dynamicTriShape);
-		#endif
+			return a_dynamicTriShape->LockDynamicData();
+#endif
 		}
 
 		void UnlockDynamicData(RE::BSDynamicTriShape* a_dynamicTriShape)
@@ -144,10 +137,8 @@ namespace Util
 #if defined(SKYRIM)
 			a_dynamicTriShape->GetDynamicTrishapeRuntimeData().lock.Unlock();
 #elif defined(FALLOUT4)
-			using Fn = void (*)(RE::BSDynamicTriShape*);
-			static REL::Relocation<Fn> func{ REL::ID(2270751) };
-			func(a_dynamicTriShape);
-		#endif
+			a_dynamicTriShape->UnlockDynamicData();
+#endif
 		}
 
 		void UpdateDynamicData(DynamicMesh* dynamicMesh, RE::BSDynamicTriShape* bsDynamicTriShape)
@@ -196,12 +187,12 @@ namespace Util
 				type == RE::BSGeometry::Type::kMultiIndexTriShape ||  // Should have its own mesh type but falls back to standard 'Mesh' for now
 				((type == RE::BSGeometry::Type::kMultiStreamInstanceTriShape) && allowInstancedTriShape);  // DistantTree (LOD) and Grass
 #elif defined(FALLOUT4)
-			auto type = static_cast<RE::BSGeometryType>(a_geometry->type);
-			return 
-				type == RE::BSGeometryType::kTriShape || 
-				type == RE::BSGeometryType::kDynamicTriShape || 
-				type == RE::BSGeometryType::kSubIndexTriShape || 
-				type == RE::BSGeometryType::kMeshLODTriShape;
+			auto type = static_cast<RE::BSGeometry::Type>(a_geometry->type);
+			return
+				type == RE::BSGeometry::Type::kTriShape ||
+				type == RE::BSGeometry::Type::kDynamicTriShape ||
+				type == RE::BSGeometry::Type::kSubIndexTriShape ||
+				type == RE::BSGeometry::Type::kMeshLODTriShape;
 #endif
 		}
 
@@ -230,7 +221,7 @@ namespace Util
 			if (a_geometry->GetType() == RE::BSGeometry::Type::kMultiStreamInstanceTriShape)
 				return static_cast<RE::BSMultiStreamInstanceTriShape*>(a_geometry);
 #elif defined(FALLOUT4)
-			if (static_cast<RE::BSGeometryType>(a_geometry->type) == RE::BSGeometryType::kMultiStreamInstanceTriShape)
+			if (static_cast<RE::BSGeometry::Type>(a_geometry->type) == RE::BSGeometry::Type::kMultiStreamInstanceTriShape)
 				return reinterpret_cast<RE::BSMultiStreamInstanceTriShape*>(a_geometry);
 #endif
 			return nullptr;
@@ -313,12 +304,9 @@ namespace Util
 #elif defined(FALLOUT4)
 			// Like Skyrim, the first person geometry is drawn near the origin by its own camera, which Main::Render
 			// places with DrawWorld::Set1stPersonCameraLocation from this same function
-			using Fn = void (*)(RE::PlayerCamera*, RE::NiPoint3*);
-			static REL::Relocation<Fn> func{ REL::ID(2248335) };  // PlayerCamera::Get1stPersonCameraPosition
-
 			RE::NiPoint3 result = GetZeroNiPoint3();
 			if (a_camera)
-				func(a_camera, &result);
+				a_camera->Get1stPersonCameraPosition(result);
 			return result;
 #endif
 		}
@@ -329,9 +317,7 @@ namespace Util
 			return a_camera->GetRuntimeData2().worldFOV;
 #elif defined(FALLOUT4)
 			// What Main::Render passes to DrawWorld::SetAdjustedWorldFOV
-			using Fn = float (*)(RE::PlayerCamera*);
-			static REL::Relocation<Fn> func{ REL::ID(2248398) };
-			return func(a_camera);
+			return a_camera->GetAdjustedWorldFOV();
 #endif
 		}
 
@@ -341,9 +327,7 @@ namespace Util
 			return a_camera->GetRuntimeData2().firstPersonFOV;
 #elif defined(FALLOUT4)
 			// What Main::Render passes to DrawWorld::SetAdjusted1stPersonFOV
-			using Fn = float (*)(RE::PlayerCamera*);
-			static REL::Relocation<Fn> func{ REL::ID(2248399) };
-			return func(a_camera);
+			return a_camera->GetAdjusted1stPersonFOV();
 #endif
 		}
 		
@@ -489,9 +473,9 @@ namespace Util
 			if (skinInstance) {
 				result.hasSkin = true;
 				result.numBones = skinInstance->bones.size();
-				result.boneWorldTransforms = reinterpret_cast<const RE::NiTransform**>(reinterpret_cast<std::uintptr_t>(skinInstance->worldTransforms.data()));
-				result.frameID = skinInstance->frameID;
-				result.boneScales = reinterpret_cast<const float*>(skinInstance->boneScales);
+				result.boneWorldTransforms = reinterpret_cast<const RE::NiTransform**>(reinterpret_cast<std::uintptr_t>(skinInstance->rawBones.data()));
+				result.frameID = skinInstance->lastUpdatedFrame;
+				result.boneScales = reinterpret_cast<const float*>(skinInstance->scales);
 			}
 #endif
 			return result;
@@ -506,9 +490,9 @@ namespace Util
 			return &skinInstance->skinData->boneData[a_boneIndex].skinToBone;
 #elif defined(FALLOUT4)
 			auto* skinInstance = geometry->skinInstance.get();
-			if (!skinInstance || !skinInstance->boneData || a_boneIndex >= skinInstance->boneData->transforms.size())
+			if (!skinInstance || !skinInstance->boneData || a_boneIndex >= skinInstance->boneData->boneTransforms.size())
 				return nullptr;
-			return &skinInstance->boneData->transforms[a_boneIndex].transform;
+			return &skinInstance->boneData->boneTransforms[a_boneIndex].transform;
 #endif
 		}
 
@@ -604,9 +588,9 @@ namespace Util
 			data.quadraticAttenuation = rd->quadraticAttenuation;
 #elif defined(FALLOUT4)
 			auto* pointLight = static_cast<RE::NiPointLight*>(a_light);
-			data.constAttenuation = pointLight->constantAttenuation;
-			data.linearAttenuation = pointLight->linearAttenuation;
-			data.quadraticAttenuation = pointLight->quadraticAttenuation;
+			data.constAttenuation = pointLight->radialConstant;
+			data.linearAttenuation = pointLight->radialScalar;
+			data.quadraticAttenuation = pointLight->radialExponent;
 			auto* spotLight = netimmerse_cast<RE::NiSpotLight*>(a_light);
 			if (spotLight) {
 				data.spotOuterAngle = spotLight->outerSpotAngle;
@@ -621,8 +605,7 @@ namespace Util
 #if defined(SKYRIM)
 			return RE::BSShaderManager::State::GetSingleton();
 #elif defined(FALLOUT4)
-			static REL::Relocation<RE::BSShaderManager::State*> singleton{ REL::VariantID(1287208, 2712479) };
-			return *singleton;
+			return *RE::BSShaderManager::State::GetSingleton();
 #endif
 		}
 
@@ -659,8 +642,8 @@ namespace Util
 			auto& stateRuntime = RE::BSGraphics::State::GetSingleton()->GetRuntimeData();
 			return { stateRuntime.dynamicResolutionWidthRatio, stateRuntime.dynamicResolutionHeightRatio };
 #elif defined(FALLOUT4)
-			static REL::Relocation<RE::BSGraphics::RenderTargetManager*> singleton{ RE::ID::BSGraphics::RenderTargetManager::Singleton };
-			return { singleton->dynamicWidthRatio, singleton->dynamicHeightRatio };
+			auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
+			return { manager->GetDynamicWidthRatio(), manager->GetDynamicHeightRatio() };
 #endif
 		}
 
@@ -860,9 +843,7 @@ namespace Util
 #if defined(SKYRIM)
 			return a_light->data.flags.any(RE::TES_LIGHT_FLAGS::kSpotlight, RE::TES_LIGHT_FLAGS::kSpotShadow);
 #elif defined(FALLOUT4)
-			constexpr auto spotMask = static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kSpotlight) |
-			                          static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kSpotShadow);
-			return (a_light->data.flags & spotMask) != 0;
+			return a_light->data.flags.any(RE::OBJ_LIGH::Flag::kNonShadowSpotlight, RE::OBJ_LIGH::Flag::kShadowSpotlight);
 #endif
 		}
 

@@ -400,7 +400,7 @@ void Scene::UpdateCameraData() const
 		m_CameraData->Time = *g_Time;
 #elif defined(FALLOUT4)
 	const auto& shaderState = Util::Adapter::GetShaderManagerState();
-	m_CameraData->Time = *reinterpret_cast<const float*>(reinterpret_cast<const std::uint8_t*>(&shaderState) + 0x28);
+	m_CameraData->Time = shaderState.GetTimerValue();
 #endif
 
 	// Used by raster gbuffer

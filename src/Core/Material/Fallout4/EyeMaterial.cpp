@@ -2,7 +2,7 @@
 
 #include "Core/Material/Fallout4/EyeMaterial.h"
 #include "Renderer.h"
-#include "Types/RE/FO4/BSLightingShaderMaterials.h"
+#include "RE/B/BSLightingShaderMaterialEye.h"
 
 EyeMaterial::EyeMaterial(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
 {

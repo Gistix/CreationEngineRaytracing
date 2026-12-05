@@ -106,9 +106,6 @@ namespace Util
 			MenuScreen result{};
 			using namespace RE::Interface3D;
 
-			static_assert(offsetof(RE::BSGraphics::RenderTargetManager, renderTargetID) == 0xDF4,
-				"RenderTargetManager::SetTextureRenderTarget maps render targets through the table at 0xDF4");
-
 			// Only the terminal and Pip-Boy renderers display world attached screens (MainScreen_SetWorldAttached3D)
 			static const RE::BSFixedString rendererNames[] = {
 				RE::BSFixedString(RE::TerminalMenu::MENU_NAME),
@@ -153,11 +150,11 @@ namespace Util
 					}
 				}
 
-				if (target < 0 || target >= static_cast<int32_t>(std::size(renderTargetManager->renderTargetID)))
+				if (target < 0 || target >= static_cast<int32_t>(RE::BSGraphics::RenderTargetID::kCount))
 					continue;
 
 				// The target is a render target enum, not an index into renderTargets
-				const uint32_t slot = renderTargetManager->renderTargetID[target];
+				const uint32_t slot = renderTargetManager->GetRenderTargetPlatformID(static_cast<std::size_t>(target));
 				if (slot >= std::size(rendererData->renderTargets))
 					continue;
 
