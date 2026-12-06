@@ -16,6 +16,34 @@
 
 	include(ExternalProject)
 
+	if(DEFINED VCPKG_TARGET_TRIPLET AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
+		set(_commonlibf4_vcpkg_triplet "${VCPKG_TARGET_TRIPLET}")
+	else()
+		set(_commonlibf4_vcpkg_triplet "x64-windows-static-md")
+	endif()
+
+	# Query xmake for the exact spdlog build CommonLibF4 linked against rather than globbing package caches.
+	set(_commonlibf4_spdlog_sync "${CMAKE_CURRENT_BINARY_DIR}/sync_commonlibf4_spdlog.lua")
+	file(WRITE "${_commonlibf4_spdlog_sync}" [=[
+import("core.project.config")
+import("core.project.project")
+
+function main(vcpkg_prefix)
+	config.load()
+	local pkg = project.required_package("spdlog")
+	assert(pkg and pkg:installdir(), "CommonLibF4 spdlog package not found in xmake config")
+	local src = pkg:installdir()
+	local inc_src = path.join(src, "include", "spdlog")
+	local lib_src = path.join(src, "lib", "spdlog.lib")
+	assert(os.isdir(inc_src) and os.isfile(lib_src), "Expected spdlog headers/lib missing in " .. src)
+	os.mkdir(path.join(vcpkg_prefix, "include"))
+	os.mkdir(path.join(vcpkg_prefix, "lib"))
+	os.rm(path.join(vcpkg_prefix, "include", "spdlog"))
+	os.cp(inc_src, path.join(vcpkg_prefix, "include"))
+	os.cp(lib_src, path.join(vcpkg_prefix, "lib", "spdlog.lib"))
+end
+]=])
+
 	ExternalProject_Add(
 		CommonLibF4Build
 		SOURCE_DIR ${CommonLibFullPath}
@@ -26,7 +54,9 @@
 			XMAKE_COLORTERM=nocolor
 			${XMAKE_EXE} build -P . -y
 		BUILD_IN_SOURCE 1
-		INSTALL_COMMAND ""
+		INSTALL_COMMAND ${CMAKE_COMMAND} -E env
+			XMAKE_COLORTERM=nocolor
+			${XMAKE_EXE} l "${_commonlibf4_spdlog_sync}" "${CMAKE_BINARY_DIR}/vcpkg_installed/${_commonlibf4_vcpkg_triplet}"
 	)
 
 	add_library(${CommonLibTarget} STATIC IMPORTED GLOBAL)
@@ -49,17 +79,4 @@
 	)
 
 	add_dependencies(${CommonLibTarget} CommonLibF4Build)
-
-
-	# CommonLibF4 was built with xmake's spdlog, match its headers/lib
-	if(DEFINED ENV{XMAKE_PKG_LOCALDIR})
-		file(GLOB SPDLOG_XMAKE_DIRS "$ENV{XMAKE_PKG_LOCALDIR}/s/spdlog/v1.16.*/*")
-	endif()
-	if(NOT SPDLOG_XMAKE_DIRS)
-		file(GLOB SPDLOG_XMAKE_DIRS "$ENV{LOCALAPPDATA}/.xmake/packages/s/spdlog/v1.16.*/*")
-	endif()
-	if(SPDLOG_XMAKE_DIRS)
-		list(GET SPDLOG_XMAKE_DIRS 0 SPDLOG_XMAKE)
-		file(COPY "${SPDLOG_XMAKE}/include/spdlog" DESTINATION "${CMAKE_BINARY_DIR}/vcpkg_installed/x64-windows-static-md/include")
-		file(COPY "${SPDLOG_XMAKE}/lib/spdlog.lib" DESTINATION "${CMAKE_BINARY_DIR}/vcpkg_installed/x64-windows-static-md/lib")
-	endif()
+	add_dependencies(${CommonLibSharedTarget} CommonLibF4Build)
