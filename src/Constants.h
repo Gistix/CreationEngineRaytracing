@@ -21,13 +21,12 @@ namespace Constants
 	static constexpr uint32_t LIGHTS_MAX = 1024;
 
 	// Global capacity of the per-instance light index list produced on the GPU.
-	// InstanceLightData::LightOffset is 16-bit, so the list index space is capped at 65535.
-	static constexpr uint32_t INSTANCE_LIGHT_LIST_MAX = 65535;
+	static constexpr uint32_t INSTANCE_LIGHT_LIST_MAX = 1u << 20;
 
 	static constexpr uint32_t NUM_MESHES_MIN = 1024;
-	static constexpr uint32_t NUM_MESHES_MAX = 32 * 1024;
+	static constexpr uint32_t NUM_MESHES_MAX = 65535;
 
-	static constexpr uint32_t MATERIAL_BUFFER_BYTES = 2 * 1024 * 1024;
+	static constexpr uint32_t MATERIAL_BUFFER_BYTES = 16 * 1024 * 1024;
 
 	static constexpr uint32_t TLAS_INSTANCES_MIN = 2048;
 	static constexpr uint32_t TLAS_INSTANCES_THRESHOLD = 256;

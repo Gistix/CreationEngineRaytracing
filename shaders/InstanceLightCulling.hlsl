@@ -78,7 +78,7 @@ void Main(uint3 DTid : SV_DispatchThreadID)
         }
     }
 
-    instance.LightData.LightOffset = (uint16_t)base;
-    instance.LightData.LightCount = (uint16_t)(cursor - base);
+    instance.LightData.LightOffset = base;
+    instance.LightData.LightCount = cursor - base;
     Instances[instanceIndex] = instance;
 }

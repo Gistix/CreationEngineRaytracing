@@ -4,12 +4,11 @@
 #include "Interop.h"
 
 // Per-instance light list range, written by the GPU InstanceLightCulling pass.
-// LightOffset indexes into the global InstanceLightList buffer; both fields are
-// 16-bit to keep the per-instance payload compact.
+// LightOffset indexes into the global InstanceLightList buffer.
 struct InstanceLightData
 {
-	uint16_t LightOffset;
-	uint16_t LightCount;
+	uint LightOffset;
+	uint LightCount;
 };
 
 INTEROP_DATA_STRUCT(Instance, 4)
