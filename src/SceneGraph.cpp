@@ -371,7 +371,11 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 		{
 			auto& lightData = m_LightData[numLights];
 
+#if defined(FALLOUT4)
+			lightData.Color = Util::Math::Pow(Util::Math::Float3(runtimeData.diffuse), 2.2f);
+#else
 			lightData.Color = Util::Math::Float3(runtimeData.diffuse);
+#endif
 
 			lightData.Radius = runtimeData.radius;
 

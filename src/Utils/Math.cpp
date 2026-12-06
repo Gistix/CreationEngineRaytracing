@@ -56,6 +56,12 @@ namespace Util
 			return vector;
 		}
 
+		float3 Pow(float3 vector, float exponent)
+		{
+			const auto clamped = DirectX::XMVectorMax(vector, DirectX::XMVectorZero());
+			return DirectX::XMVectorPow(clamped, DirectX::XMVectorReplicate(exponent));
+		}
+
 		DirectX::XMMATRIX GetXMFromNiTransform(const RE::NiTransform& Transform)
 		{
 			DirectX::XMMATRIX temp;

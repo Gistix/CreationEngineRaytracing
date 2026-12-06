@@ -116,8 +116,13 @@ namespace Pass
 				if (dirLight) {
 					auto runtimeData = Util::Adapter::GetLightRuntimeData(dirLight);
 					m_RaytracingData->DirectionalLight.Direction = -Util::Math::Normalize(Util::Math::GetMatrixColumn(dirLight->world.rotate, 0));
-					m_RaytracingData->DirectionalLight.Color = Util::Math::Float3(runtimeData.diffuse);
-					m_RaytracingData->DirectionalLight.Fade = 1.0f;
+					m_RaytracingData->DirectionalLight.Color = Util::Math::Pow(Util::Math::Float3(runtimeData.diffuse), 2.2f);
+
+					float sunlightScale = 1.0f;
+					if (auto* imageSpace = RE::ImageSpaceManager::GetSingleton())
+						sunlightScale = imageSpace->currentEOFData.baseData.hdrData.sunlightScale;
+
+					m_RaytracingData->DirectionalLight.Fade = runtimeData.fade * sunlightScale;
 				}
 			}
 #endif

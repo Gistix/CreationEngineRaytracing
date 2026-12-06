@@ -22,6 +22,8 @@ namespace Util
 
 		float3 Normalize(float3 vector);
 
+		float3 Pow(float3 vector, float exponent);
+
 		inline float3 GetMatrixRow(const RE::NiMatrix3& m, size_t row)
 		{
 #if defined(SKYRIM)
