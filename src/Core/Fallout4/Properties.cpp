@@ -28,11 +28,10 @@ void Properties::Update(RE::BSTriShape* triShape, bool isEye)
 
 	auto alphaProperty = runtimeData.alphaProperty;
 	if (alphaProperty) {
-		const auto alphaPropertyFlags = alphaProperty->flags.flags;
-		if (alphaPropertyFlags & static_cast<uint16_t>(RE::NiAlphaPropertyFlags::kAlphaBlend))
+		if (alphaProperty->GetAlphaBlending())
 			alphaFlags |= AlphaFlags::Blend;
 
-		if (alphaPropertyFlags & static_cast<uint16_t>(RE::NiAlphaPropertyFlags::kAlphaTest)) {
+		if (alphaProperty->GetAlphaTesting()) {
 			alphaFlags |= AlphaFlags::Test;
 			m_Data.AlphaThreshold = static_cast<uint8_t>(alphaProperty->alphaTestRef) / 255.0f;
 		}

@@ -38,14 +38,14 @@ namespace Util
 		}
 
 #if defined(FALLOUT4)
-		static bool IsShaderTypeCulled(Scene* scene, RE::BSShaderType shaderType)
+		static bool IsShaderTypeCulled(Scene* scene, RE::BSShaderManager::ShaderEnum shaderType)
 		{
 			if (!scene->IsPathTracingActive())
 				return false;
 
 			// Water rendering toggle during path tracing. Unlike Skyrim, occlusion culling is done at registration
 			// (ShouldCullRegistration), the passes left here must keep drawing (blood splatter, VATS, local map).
-			return shaderType == RE::BSShaderType::kWater;
+			return shaderType == RE::BSShaderManager::ShaderEnum::kWater;
 		}
 
 		bool ShouldCullTechnique(RE::BSRenderPass* pass)
@@ -53,7 +53,7 @@ namespace Util
 			if (!pass || !pass->shader)
 				return false;
 
-			return IsShaderTypeCulled(Scene::GetSingleton(), static_cast<RE::BSShaderType>(pass->shader->shaderType));
+			return IsShaderTypeCulled(Scene::GetSingleton(), static_cast<RE::BSShaderManager::ShaderEnum>(pass->shader->shaderType));
 		}
 
 		bool ShouldCullPass(RE::BSRenderPass* pass)
@@ -65,7 +65,7 @@ namespace Util
 			if (!scene->IsPathTracingActive())
 				return false;
 
-			const auto shaderType = static_cast<RE::BSShaderType>(pass->shader->shaderType);
+			const auto shaderType = static_cast<RE::BSShaderManager::ShaderEnum>(pass->shader->shaderType);
 			if (IsShaderTypeCulled(scene, shaderType))
 				return true;
 
@@ -74,12 +74,12 @@ namespace Util
 				return false;
 
 			// Cull non-effect refractive geometry during path tracing
-			if (shaderType != RE::BSShaderType::kEffect && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kRefraction))
+			if (shaderType != RE::BSShaderManager::ShaderEnum::kEffect && shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kRefraction))
 				return true;
 
 			// Cull eyes since they are transparent and draw after PT is composited.
 			// kEnvmap is a common Fallout 4 material, so unlike Skyrim it isn't treated as an eye here.
-			if (shaderType == RE::BSShaderType::kLighting && shaderProperty->material->GetFeature() == RE::BSShaderMaterial::Feature::kEye)
+			if (shaderType == RE::BSShaderManager::ShaderEnum::kLighting && shaderProperty->material->GetFeature() == RE::BSShaderMaterial::Feature::kEye)
 				return true;
 
 			return false;
@@ -92,9 +92,9 @@ namespace Util
 		{
 			static constexpr uint32_t RenderModeCount = 40;
 
-			static REL::Relocation<std::uintptr_t*> registerFuncs{ REL::ID(2712707) };
-			static REL::Relocation<std::uintptr_t> registerStandard{ REL::ID(2317856) };
-			static REL::Relocation<std::uintptr_t> registerShadowMapOrMask{ REL::ID(2317861) };  // BSShaderAccumulator::RegisterObject_ShadowMapOrMask
+			static REL::Relocation<std::uintptr_t*> registerFuncs{ RE::ID::BSShaderAccumulator::RegisterObjectFuncs };
+			static REL::Relocation<std::uintptr_t> registerStandard{ RE::ID::BSShaderAccumulator::RegisterObject_Standard };
+			static REL::Relocation<std::uintptr_t> registerShadowMapOrMask{ RE::ID::BSShaderAccumulator::RegisterObject_ShadowMapOrMask };
 
 			if (renderMode >= RenderModeCount)
 				return false;

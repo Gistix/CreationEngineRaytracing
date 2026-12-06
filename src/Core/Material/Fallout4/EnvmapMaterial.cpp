@@ -2,7 +2,7 @@
 
 #include "Core/Material/Fallout4/EnvmapMaterial.h"
 #include "Renderer.h"
-#include "Types/RE/FO4/BSLightingShaderMaterials.h"
+#include "RE/B/BSLightingShaderMaterialEnvmap.h"
 
 EnvmapMaterial::EnvmapMaterial(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
 {

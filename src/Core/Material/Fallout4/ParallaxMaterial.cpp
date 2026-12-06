@@ -2,7 +2,7 @@
 
 #include "Core/Material/Fallout4/ParallaxMaterial.h"
 #include "Renderer.h"
-#include "Types/RE/FO4/BSLightingShaderMaterials.h"
+#include "RE/B/BSLightingShaderMaterialParallax.h"
 
 ParallaxMaterial::ParallaxMaterial(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
 {
