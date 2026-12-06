@@ -27,11 +27,31 @@ BaseMesh::~BaseMesh()
 		meshManager->ReleaseMeshIndex(m_MeshIndex);
 }
 
+BaseMesh::SourceBuffers BaseMesh::ReadSourceBuffers([[maybe_unused]] RE::BSTriShape* bsTriShape)
+{
+	SourceBuffers buffers;
+
+#if defined(FALLOUT4)
+	auto* rendererData = Util::Adapter::GetGeometryRuntimeData(bsTriShape).rendererData;
+	if (!rendererData)
+		return buffers;
+
+	buffers.rendererData = rendererData;
+	buffers.vertexBuffer = rendererData->vertexBuffer;
+	buffers.indexBuffer = rendererData->indexBuffer;
+	buffers.vertexOffset = rendererData->vertexBuffer ? rendererData->vertexBuffer->dataOffset : 0;
+	buffers.indexOffset = rendererData->indexBuffer ? rendererData->indexBuffer->dataOffset : 0;
+#endif
+
+	return buffers;
+}
+
 eastl::unique_ptr<BaseMesh> BaseMesh::Create(RE::BSTriShape* bsTriShape, nvrhi::ICommandList* commandList)
 {
-	auto validate = [](eastl::unique_ptr<BaseMesh> mesh) -> eastl::unique_ptr<BaseMesh> {
+	auto validate = [bsTriShape](eastl::unique_ptr<BaseMesh> mesh) -> eastl::unique_ptr<BaseMesh> {
 		if (!mesh->IsReady())
 			return nullptr;
+		mesh->m_SourceBuffers = ReadSourceBuffers(bsTriShape);
 		return mesh;
 	};
 

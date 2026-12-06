@@ -77,6 +77,22 @@ public:
 
 	virtual void OnDestroy();
 
+	// The game buffers a mesh was built from. Fallout 4 pools geometry, so a shape whose renderer
+	// data or buffers change after creation leaves us reading pool memory that may now hold other data.
+	struct SourceBuffers
+	{
+		const void* rendererData = nullptr;
+		const void* vertexBuffer = nullptr;
+		const void* indexBuffer = nullptr;
+		uint32_t vertexOffset = 0;
+		uint32_t indexOffset = 0;
+
+		bool operator==(const SourceBuffers&) const = default;
+	};
+
+	static SourceBuffers ReadSourceBuffers(RE::BSTriShape* bsTriShape);
+	const SourceBuffers& GetSourceBuffers() const { return m_SourceBuffers; }
+
 	virtual SkinnedMesh* AsSkinnedMesh() { return nullptr; }
 
 	virtual DynamicMesh* AsDynamicMesh() { return nullptr; }
@@ -275,6 +291,8 @@ protected:
 	eastl::string m_Name;
 
 	RE::BSTriShape* m_BSTriShape = nullptr;
+
+	SourceBuffers m_SourceBuffers;
 
 	RE::TESObjectREFR* m_Owner = nullptr;
 

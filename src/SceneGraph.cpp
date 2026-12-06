@@ -451,6 +451,19 @@ void SceneGraph::OnDestroy(RE::BSTriShape* bsTriShape)
 	m_DestroyedMeshes.push_back(bsTriShape);
 }
 
+void SceneGraph::RetireMesh(decltype(m_Meshes)::iterator it, uint64_t fence)
+{
+	auto* mesh = it->second.get();
+	mesh->OnDestroy();
+
+	if (auto* cluster = mesh->GetCluster()) {
+		cluster->RemoveMember(mesh);
+	}
+
+	m_PendingMeshDestroy.push_back({ eastl::move(it->second), fence });
+	m_Meshes.erase(it);
+}
+
 void SceneGraph::UpdateDynamicData(RE::BSDynamicTriShape* bsDynamicTriShape)
 {
 	auto it = m_Meshes.find(bsDynamicTriShape);
@@ -494,17 +507,7 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	{
 		auto it = m_Meshes.find(destroyedMesh);
 		if (it != m_Meshes.end())
-		{
-			auto* mesh = it->second.get();
-			mesh->OnDestroy();
-
-			if (auto* cluster = mesh->GetCluster()) {
-				cluster->RemoveMember(mesh);
-			}
-
-			m_PendingMeshDestroy.push_back({ eastl::move(it->second), fence });
-			m_Meshes.erase(it);
-		}
+			RetireMesh(it, fence);
 
 		m_InstancedData.erase(destroyedMesh);
 		{
@@ -767,6 +770,14 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		m_UpdateTimings.push_back({"SG::PhaseB-Parallel", 0.0f, std::chrono::duration<float, std::milli>(nowTp - phaseStart).count()});
 		phaseStart = nowTp;
 	}
+
+#if defined(FALLOUT4)
+	// The walk sends shapes whose buffers changed to the create list while their old mesh is still in m_Meshes.
+	for (auto& [bsTriShape, refr] : m_CreateList) {
+		if (auto it = m_Meshes.find(bsTriShape); it != m_Meshes.end())
+			RetireMesh(it, fence);
+	}
+#endif
 
 	// Phase C (serial): GPU resource creation for validated candidates
 	for (auto& [bsTriShape, refr] : m_CreateCandidates) {

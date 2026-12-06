@@ -318,4 +318,7 @@ private:
 		uint64_t fenceValue;
 	};
 	eastl::vector<PendingDestroy> m_PendingMeshDestroy;
+
+	// Removes the mesh from its cluster and m_Meshes; the object is released once the GPU passes fence.
+	void RetireMesh(decltype(m_Meshes)::iterator it, uint64_t fence);
 };

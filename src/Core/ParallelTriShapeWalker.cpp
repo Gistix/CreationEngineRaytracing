@@ -32,6 +32,14 @@ void ParallelTriShapeWalker::VisitLeaf(RE::BSTriShape* bsTriShape, RE::TESObject
 	}
 
 	auto it = m_SceneGraph->m_Meshes.find(bsTriShape);
+
+#if defined(FALLOUT4)
+	// The game swapped the shape's buffers after we built from it (seen on in-game loads). Treat it as new
+	// so Phase C replaces the mesh this frame instead of tracing the old, possibly reused, pool memory.
+	if (it != m_SceneGraph->m_Meshes.end() && BaseMesh::ReadSourceBuffers(bsTriShape) != it->second->GetSourceBuffers())
+		it = m_SceneGraph->m_Meshes.end();
+#endif
+
 	if (it != m_SceneGraph->m_Meshes.end()) {
 		auto mesh = it->second.get();
 		m_SceneGraph->m_PerWorkerUpdateList[workerIdx].push_back({ mesh, refr });
