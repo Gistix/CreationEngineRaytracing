@@ -61,7 +61,6 @@ namespace Pass::Raytracing
 		uint32_t m_WriteIndex = 0;
 		bool m_HistoryValid = false;
 		uint64_t m_LastFrameIndex = Constants::INVALID_FRAME_INDEX;
-		bool m_LoggedUnsupported = false;
 
 		::VolumetricVisibility m_Output {};
 

@@ -452,10 +452,6 @@ namespace Pass::Raytracing
 
 		// The volume is shared as a DXVK image; native D3D12 has no zero-copy path for 3D textures.
 		if (!renderer->IsVulkan()) {
-			if (!m_LoggedUnsupported) {
-				logger::info("VolumetricVisibility - Requires the Vulkan (DXVK) backend, disabled");
-				m_LoggedUnsupported = true;
-			}
 			m_Output = {};
 			return;
 		}
