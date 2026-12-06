@@ -59,6 +59,11 @@ void Scene::Load()
 void Scene::PostPostLoad()
 {
 	Hooks::Install();
+
+#if defined(FALLOUT4)
+	if (auto* setting = RE::GetINISetting("bUseCombinedObjects:General"))
+		setting->SetBinary(false);
+#endif
 }
 
 void Scene::DataLoaded()
