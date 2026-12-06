@@ -85,10 +85,10 @@ namespace Util
 			return false;
 		}
 
-		// Only cull render modes using the standard or shadow map registration, others (local map, VATS,
-		// occlusion map, screen splatter) are left alone. Picked by the registration function rather than
-		// a list of modes, BSShaderAccumulator::RegisterObject dispatches through this table by render mode.
-		static bool IsCulledRenderMode(uint32_t renderMode)
+		// Cull render modes registering through the standard or shadow map function (looked up in the
+		// RegisterObject table by render mode). Standard registration is shared with Interface3D (workshop
+		// and item previews, Pip-Boy), so it's only culled for accumulators on the main ShadowSceneNode.
+		static bool IsCulledRegistration(const RE::BSShaderAccumulator* accumulator)
 		{
 			static constexpr uint32_t RenderModeCount = 40;
 
@@ -96,17 +96,21 @@ namespace Util
 			static REL::Relocation<std::uintptr_t> registerStandard{ RE::ID::BSShaderAccumulator::RegisterObject_Standard };
 			static REL::Relocation<std::uintptr_t> registerShadowMapOrMask{ RE::ID::BSShaderAccumulator::RegisterObject_ShadowMapOrMask };
 
+			const auto renderMode = static_cast<uint32_t>(accumulator->renderMode);
 			if (renderMode >= RenderModeCount)
 				return false;
 
 			const auto registerFunc = registerFuncs.get()[renderMode];
-			return registerFunc == registerStandard.address() || registerFunc == registerShadowMapOrMask.address();
+			if (registerFunc == registerShadowMapOrMask.address())
+				return true;
+
+			return registerFunc == registerStandard.address() && accumulator->activeShadowSceneNode == Util::Adapter::GetShadowSceneNode(0);
 		}
 
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry)
 		{
 			return geometry && Scene::GetSingleton()->ApplyPathTracingCull() &&
-			       IsCulledRenderMode(static_cast<uint32_t>(accumulator->renderMode)) && ShouldCull(geometry);
+			       IsCulledRegistration(accumulator) && ShouldCull(geometry);
 		}
 #endif
 	}
