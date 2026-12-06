@@ -80,9 +80,15 @@ public:
 
 	void CommitDirtyFlags() override;
 
-	// Destroy all K SubIndexSegmentMesh children. Used when the manager is hidden
-	// (parent not visited this frame) and when OnDestroy is called.
+	// Destroy all K SubIndexSegmentMesh children. Used on owner change and when OnDestroy is called.
 	void DestroyAllSegments();
+
+	// Remove the segments from their clusters while keeping them, so the emptied segment clusters
+	// (which hold a raw owner pointer) are dropped while the manager is not visited.
+	void DetachSegments();
+
+	// Re-add detached segments to segment clusters keyed by the current owner.
+	void AttachSegments();
 
 	// Called by SceneGraph::OnDestroy when the BSSubIndexTriShape is being destroyed.
 	// Nulls m_BSTriShape and destroys all K segments (removing each from its cluster

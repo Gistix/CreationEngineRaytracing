@@ -253,6 +253,9 @@ public:
 	// The segment is the unique key into m_SubIndexSegmentClusters
 	BLASCluster* GetOrCreateSegmentCluster(SubIndexSegmentMesh* segment, RE::TESObjectREFR* owner);
 
+	// Drops a destroyed segment's cluster now, so a new segment allocated at the same address can't reuse it
+	void RemoveSegmentCluster(SubIndexSegmentMesh* segment);
+
 	// Builds/refits the per-owner BLAS clusters; called from the SceneTLAS pass before the TLAS build.
 	void BuildClusters(nvrhi::ICommandList* commandList);
 

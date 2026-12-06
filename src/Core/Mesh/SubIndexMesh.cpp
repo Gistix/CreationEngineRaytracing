@@ -179,13 +179,32 @@ void SubIndexMesh::CreateSegment(uint32_t start, uint32_t numTris)
 
 void SubIndexMesh::DestroyAllSegments()
 {
-	for (auto& segmentMesh: m_Segments)
-	{
-		segmentMesh->GetCluster()->RemoveMember(segmentMesh.get());
-	}
+	DetachSegments();
+
+	auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+	for (auto& segmentMesh : m_Segments)
+		sceneGraph->RemoveSegmentCluster(segmentMesh.get());
 
 	m_SegmentMap.clear();
 	m_Segments.clear();
+}
+
+void SubIndexMesh::DetachSegments()
+{
+	for (auto& segmentMesh : m_Segments) {
+		if (auto* cluster = segmentMesh->GetCluster())
+			cluster->RemoveMember(segmentMesh.get());
+	}
+}
+
+void SubIndexMesh::AttachSegments()
+{
+	auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+
+	for (auto& segmentMesh : m_Segments) {
+		if (!segmentMesh->GetCluster())
+			sceneGraph->GetOrCreateSegmentCluster(segmentMesh.get(), m_Owner)->AddMember(segmentMesh.get());
+	}
 }
 
 void SubIndexMesh::OnDestroy()

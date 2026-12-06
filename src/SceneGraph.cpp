@@ -662,6 +662,13 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 					cluster = GetOrCreateCluster(refr, mesh->GetTriShape());
 					cluster->AddMember(mesh);
 				}
+			} else if (auto* subIndexMesh = mesh->AsSubIndexMesh()) {
+				// Segment clusters capture the owner at creation; recreate the segments on owner change
+				// (Update below rebuilds them), otherwise re-add any detached by Phase D.
+				if (subIndexMesh->SetOwner(refr))
+					subIndexMesh->DestroyAllSegments();
+				else
+					subIndexMesh->AttachSegments();
 			}
 
 			mesh->Update(commandList);
@@ -826,6 +833,9 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 
 			if (auto* cluster = mesh->GetCluster()) {
 				cluster->RemoveMember(mesh);
+			} else if (auto* subIndexMesh = mesh->AsSubIndexMesh()) {
+				// The owner may be deleted while the shape lives on; empty segment clusters are dropped in Phase F.
+				subIndexMesh->DetachSegments();
 			}
 
 			mesh->CommitDirtyFlags();
@@ -1100,6 +1110,12 @@ BLASCluster* SceneGraph::GetOrCreateSegmentCluster(SubIndexSegmentMesh* segment,
 	}
 
 	return result;
+}
+
+void SceneGraph::RemoveSegmentCluster(SubIndexSegmentMesh* segment)
+{
+	std::unique_lock lock(m_SegmentClusterMutex);
+	m_SubIndexSegmentClusters.erase(segment);
 }
 
 void SceneGraph::BuildClusters(nvrhi::ICommandList* commandList)
