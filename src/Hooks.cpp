@@ -18,9 +18,9 @@ namespace Hooks
 
 			bool shareBuffer = (desc.Usage == D3D11_USAGE_DEFAULT && desc.CPUAccessFlags == 0);
 
-#if defined(SKYRIM)
 			shareBuffer &= (desc.BindFlags & D3D11_BIND_VERTEX_BUFFER) || (desc.BindFlags & D3D11_BIND_INDEX_BUFFER);
 
+#if defined(SKYRIM)
 			// Byte address buffers must be aligned to 4 bytes
 			if (shareBuffer && (desc.BindFlags & D3D11_BIND_INDEX_BUFFER))
 				desc.ByteWidth = (desc.ByteWidth + 3u) & ~3u;
