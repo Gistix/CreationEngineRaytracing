@@ -39,7 +39,7 @@ void EffectMaterial(inout Surface surface, in float2 texCoord0, in float4 vertex
         [branch]
         if ((props.ShaderFlags & ShaderFlags::kVertexColors) && !(props.ShaderFlags & ShaderFlags::kProjectedUV))
         {
-            baseColorMul *= float4(vertexColor.xyz, vertexColor.w);
+            baseColorMul *= float4(pow(saturate(vertexColor.xyz), 2.2f), vertexColor.w);
         }
 
         float4 baseColor = float4(1, 1, 1, 1);

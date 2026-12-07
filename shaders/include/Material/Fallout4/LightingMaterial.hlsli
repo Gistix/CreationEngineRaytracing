@@ -28,7 +28,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
     Texture2D specMaskTexture = Textures[NonUniformResourceIndex(material.SmoothnessSpecMaskTexture)];
     float4 specMask = specMaskTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel);
 
-    surface.Albedo = diffuse.xyz * vertexColor.xyz;
+    surface.Albedo = diffuse.xyz * pow(saturate(vertexColor.xyz), 2.2f);
 
     // Grayscale to palette (gradient remap, hair among others): the albedo's green channel is the palette
     // column and LookupScale picks the row, as in the vanilla GRADIENT_REMAP permutation.
@@ -38,7 +38,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         const float gradientU = pow(saturate(diffuse.y), 1.0f / 2.2f);
         float gradientV = material.LookupScale;
         if (props.ShaderFlags & ShaderFlags::kVertexColors)
-            gradientV -= 1.0f - pow(saturate(vertexColor.x), 1.0f / 2.2f);
+            gradientV -= 1.0f - saturate(vertexColor.x);
 
         Texture2D lookupTexture = Textures[NonUniformResourceIndex(material.LookupTexture)];
         surface.Albedo = lookupTexture.SampleLevel(ClampSampler, float2(gradientU, gradientV), 0).xyz;
