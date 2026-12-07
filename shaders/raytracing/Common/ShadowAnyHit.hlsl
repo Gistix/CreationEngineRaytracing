@@ -20,6 +20,7 @@ void Main(inout ShadowPayload payload, in BuiltInTriangleIntersectionAttributes 
                 GeometryIndex(),
                 PrimitiveIndex(),
                 attribs.barycentrics,
+                WorldRayOrigin() + WorldRayDirection() * RayTCurrent(),
                 payload.randomSeed,
                 WorldRayDirection(),
                 RayTCurrent(),

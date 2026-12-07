@@ -74,6 +74,15 @@ namespace Pass
 		m_RaytracingData->EnableReSTIRGI = settings.ReSTIRGI.Enabled ? 1 : 0;
 		m_RaytracingData->ResolutionScale = scene->GetResolutionScale();
 
+#if defined(FALLOUT4)
+		{
+			const auto& clipVolume = sceneGraph->GetLODClipVolume();
+			m_RaytracingData->LODClipVolumeCenter = clipVolume.center;
+			m_RaytracingData->LODClipVolumeRadii = clipVolume.radii;
+			m_RaytracingData->LODClipVolumeActive = clipVolume.active ? 1u : 0u;
+		}
+#endif
+
 		m_RaytracingData->NumMeshes = sceneGraph->GetNumMeshesFrame();
 		m_RaytracingData->NumInstances = sceneGraph->GetNumInstancesFrame();
 

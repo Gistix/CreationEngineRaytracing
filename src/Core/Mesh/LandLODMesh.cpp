@@ -1,6 +1,7 @@
 #include "Core/Mesh/LandLODMesh.h"
 #include "Renderer.h"
 #include "Scene.h"
+#include "SceneGraph.h"
 #include "Util.h"
 #include "Types/RE/RE.h"
 
@@ -92,7 +93,10 @@ void LandLODMesh::Update(nvrhi::ICommandList* commandList)
 	const float2 loadedSize = { loadedRange.z * 2.0f , loadedRange.w * 2.0f };
 
 	m_PrevIntersecting = m_Intersecting;
-	m_Intersecting = Util::Math::Intersects(loadedPosition, loadedSize, m_AABBCenter, m_AABBSize);
+	// Raster skips the high detail drop for LOD drawn with the clip volume technique, so restore the original
+	// heights while it is active (LandLODOccluder pushes an empty range then)
+	const bool lodClipVolumeActive = Scene::GetSingleton()->GetSceneGraph()->GetLODClipVolume().active;
+	m_Intersecting = !lodClipVolumeActive && Util::Math::Intersects(loadedPosition, loadedSize, m_AABBCenter, m_AABBSize);
 
 	if (m_Intersecting || m_PrevIntersecting)
 		UpdateOcclusion();

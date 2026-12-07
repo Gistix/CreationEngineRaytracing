@@ -801,6 +801,23 @@ namespace Util
 #endif
 		}
 
+		LODClipVolume GetShaderManagerLODClipVolume()
+		{
+			LODClipVolume volume;
+#if defined(FALLOUT4)
+			// State::clipVolume[2] (center, radii) and State::clipVolumeGeom, set by the LODClipVolume reference.
+			// BSLightingShaderProperty::GetRenderPasses only adds the clip volume technique while the geometry is set.
+			const auto* state = reinterpret_cast<const std::uint8_t*>(&GetShaderManagerState());
+			const auto* clipVolume = reinterpret_cast<const RE::NiPoint3*>(state + 0x19C);
+			const auto* clipVolumeGeom = *reinterpret_cast<RE::BSGeometry* const*>(state + 0x1B8);
+
+			volume.center = { clipVolume[0].x, clipVolume[0].y, clipVolume[0].z };
+			volume.radii = { clipVolume[1].x, clipVolume[1].y, clipVolume[1].z };
+			volume.active = clipVolumeGeom != nullptr && volume.radii.x > 0.0f && volume.radii.y > 0.0f && volume.radii.z > 0.0f;
+#endif
+			return volume;
+		}
+
 		RE::ShadowSceneNode* GetShadowSceneNode(uint32_t index)
 		{
 #if defined(SKYRIM)

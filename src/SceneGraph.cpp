@@ -515,6 +515,8 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	const auto updateStart = std::chrono::high_resolution_clock::now();
 	auto phaseStart = updateStart;
 
+	m_LODClipVolume = Util::Adapter::GetShaderManagerLODClipVolume();
+
 	UpdateLights(commandList);
 
 	const auto timings = settings.DebugSettings.Timings == TimingMode::Extended;
@@ -628,11 +630,7 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		// Each entry is a (child object, propagated parentRefr) ready to be handed to ProcessSubtree.
 		m_ForkedChildren.clear();
 
-		// Distant LOD stays attached in interiors that have an LOD worldspace (seen through windows in raster)
-		auto* tes = RE::TES::GetSingleton();
-		const bool skipLODRoot = tes && tes->interiorCell;
-
-		ParallelTriShapeWalker walker{ this, &m_ForkedChildren, firstPersonRoot, skipLODRoot };
+		ParallelTriShapeWalker walker{ this, &m_ForkedChildren, firstPersonRoot };
 		walker.Walk(worldRootNode);
 
 		// Traversal cost per subtree varies, so use a small grain. Output slot = taskIdx + 1 (slot 0

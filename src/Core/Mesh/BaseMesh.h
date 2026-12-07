@@ -200,6 +200,9 @@ public:
 	uint16_t GetMeshIndex() const { return m_MeshIndex; }
 
 	const auto& GetWorldBound() const { return m_WorldBound; }
+
+	// LOD geometry whose bound reaches into the active LOD clip volume
+	bool TouchesLODClipVolume(const Util::Adapter::LODClipVolume& volume) const;
 	
 	const Properties& GetProperties() const { return m_Properties; }
 	const eastl::shared_ptr<MaterialBase>& GetMaterial() const { return m_Material; }

@@ -89,7 +89,6 @@ namespace Constants
 		static REL::Relocation<const RE::NiRTTI*> BSDismemberSkinInstance{ NiRTTI(BSDismemberSkinInstance) };
 #endif
 		static REL::Relocation<const RE::NiRTTI*> ShadowSceneNode{ NiRTTI(ShadowSceneNode) };
-		static REL::Relocation<const RE::NiRTTI*> BSClearZNode{ NiRTTI(BSClearZNode) };
 		static REL::Relocation<const RE::NiRTTI*> BSFadeNode{ NiRTTI(BSFadeNode) };
 		static REL::Relocation<const RE::NiRTTI*> NiSwitchNode{ NiRTTI(NiSwitchNode) };
 		static REL::Relocation<const RE::NiRTTI*> BSTriShape{ NiRTTI(BSTriShape) };

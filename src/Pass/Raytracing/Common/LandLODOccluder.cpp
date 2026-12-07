@@ -121,6 +121,10 @@ namespace Pass
 
 		// The original code subtracts posAdjust.x/y but the world matrix used in the original shader does not contain translation (posAdjust)
 		float4 highDetailRange = loadedRange - float4(0, 0, 15.0f, 15.0f);
+
+		// The clip volume technique compiles the drop out, an empty range writes back the original heights
+		if (sceneGraph->GetLODClipVolume().active)
+			highDetailRange = float4(0.0f, 0.0f, 0.0f, 0.0f);
 		commandList->setPushConstants(&highDetailRange, sizeof(float4));
 
 		auto vertexGroups = Util::Math::DivideRoundUp(vertexCount, 32u);

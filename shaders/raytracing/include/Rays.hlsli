@@ -52,6 +52,7 @@ Payload TraceRayOpaque(RaytracingAccelerationStructure scene, RayDesc ray, inout
                 rayQuery.CandidateGeometryIndex(),
                 rayQuery.CandidatePrimitiveIndex(),   
                 rayQuery.CandidateTriangleBarycentrics(),
+                rayQuery.WorldRayOrigin() + rayQuery.WorldRayDirection() * rayQuery.CandidateTriangleRayT(),
                 randomSeed))
             {
                 rayQuery.CommitNonOpaqueTriangleHit();
@@ -108,6 +109,7 @@ Payload TraceRayStandard(RaytracingAccelerationStructure scene, RayDesc ray, ino
                 rayQuery.CandidateGeometryIndex(),
                 rayQuery.CandidatePrimitiveIndex(),   
                 rayQuery.CandidateTriangleBarycentrics(),
+                rayQuery.WorldRayOrigin() + rayQuery.WorldRayDirection() * rayQuery.CandidateTriangleRayT(),
                 randomSeed))
             {
                 rayQuery.CommitNonOpaqueTriangleHit();
@@ -175,6 +177,7 @@ float3 TraceRayShadowRay(RaytracingAccelerationStructure scene, RayDesc ray, uin
                 rayQuery.CandidateGeometryIndex(),
                 rayQuery.CandidatePrimitiveIndex(),   
                 rayQuery.CandidateTriangleBarycentrics(),
+                rayQuery.WorldRayOrigin() + rayQuery.WorldRayDirection() * rayQuery.CandidateTriangleRayT(),
                 randomSeed,
                 direction,
                 rayQuery.CandidateTriangleRayT(),
@@ -257,6 +260,7 @@ Payload SampleSubsurface(RaytracingAccelerationStructure scene, const float3 sam
                 rayQuery.CandidateGeometryIndex(),
                 rayQuery.CandidatePrimitiveIndex(),   
                 rayQuery.CandidateTriangleBarycentrics(),
+                rayQuery.WorldRayOrigin() + rayQuery.WorldRayDirection() * rayQuery.CandidateTriangleRayT(),
                 randomSeed))
             {
                 rayQuery.CommitNonOpaqueTriangleHit();

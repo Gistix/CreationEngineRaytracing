@@ -40,13 +40,29 @@ bool UsesVertexColorAlpha(Properties props, Mesh mesh)
     return vertexAlpha && !(props.ShaderFlags & ShaderFlags::kTreeAnim) && mesh.VertexDesc.HasFlag(VertexFlags::Colors);
 }
 
-bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint primitiveIndex, float2 barycentrics, inout uint randomSeed)
+// Raster clips LOD land and objects against the LODClipVolume ellipsoid (e.g. Diamond City), those
+// clusters are forced non-opaque so their hits inside the volume can be rejected here
+bool IsInsideLODClipVolume(Properties props, float3 positionWS)
+{
+#if defined(FALLOUT4)
+    [branch]
+    if (Raytracing.LODClipVolumeActive != 0 && (props.ShaderFlags & (ShaderFlags::kLODLandscape | ShaderFlags::kLODObjects)) != 0)
+        return length((positionWS - Raytracing.LODClipVolumeCenter) / Raytracing.LODClipVolumeRadii) < 1.0f;
+#endif
+    return false;
+}
+
+bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint primitiveIndex, float2 barycentrics, float3 hitPosition, inout uint randomSeed)
 {
     Instance instance;
     uint meshSlot;
     Mesh mesh = GetMesh(instanceIndex, geometryIndex, instance, meshSlot);
     if (mesh.Type == MeshType::MergedInstance)
         geometryIndex = ResolveMergedInstance(mesh, primitiveIndex);
+
+    Properties props = GetMeshProperties(meshSlot);
+    if (IsInsideLODClipVolume(props, hitPosition))
+        return false;
 
     MaterialBaseData baseMaterial = Materials[0].Load<MaterialBaseData>(mesh.GetMaterialOffset());
     
@@ -55,7 +71,9 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
     }
     else
     {
-        Properties props = GetMeshProperties(meshSlot);
+        // Without alpha test or blend the hit is always accepted (e.g. opaque LOD forced non-opaque for the clip volume)
+        if ((props.AlphaFlags & (AlphaFlags::Test | AlphaFlags::Blend)) == 0)
+            return true;
 
         const float3 uvw = GetBary(barycentrics);
 
@@ -216,7 +234,7 @@ bool ApplyFresnelTransmittance(
     return false;
 }
 
-bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, uint primitiveIndex, float2 barycentrics, inout uint randomSeed, in float3 direction, float hitDistance, inout float3 transmitanceInOut)
+bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, uint primitiveIndex, float2 barycentrics, float3 hitPosition, inout uint randomSeed, in float3 direction, float hitDistance, inout float3 transmitanceInOut)
 {
     Instance instance;
     uint meshSlot;
@@ -224,6 +242,8 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
     if (mesh.Type == MeshType::MergedInstance)
         geometryIndex = ResolveMergedInstance(mesh, primitiveIndex);
     Properties props = GetMeshProperties(meshSlot);
+    if (IsInsideLODClipVolume(props, hitPosition))
+        return false;
 
     MaterialBaseData baseMaterial = Materials[0].Load<MaterialBaseData>(mesh.GetMaterialOffset());
     const float3 uvw = GetBary(barycentrics);

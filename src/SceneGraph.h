@@ -45,6 +45,9 @@ class SceneGraph
 
 	RE::NiCamera* m_Camera = nullptr;
 	bool m_DrawFirstPerson = false;
+
+	// Captured once per update so meshes, clusters and the shader constants agree on it
+	Util::Adapter::LODClipVolume m_LODClipVolume;
 	// First person geometry is placed at eye + A * (p - firstPersonCamera), see UpdateCamera
 	DirectX::XMFLOAT3X3 m_FirstPersonFOVCorrection{ 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
 	RE::NiPoint3 m_FirstPersonEye = Util::Adapter::GetNiPoint3Zero();
@@ -275,6 +278,8 @@ public:
 	inline auto& GetCamera() const  { return m_Camera; }
 
 	inline const auto& GetDrawFirstPerson() const { return m_DrawFirstPerson; }
+
+	inline const auto& GetLODClipVolume() const { return m_LODClipVolume; }
 	// World transform of first person geometry, from its transform in first person space
 	float3x4 GetFirstPersonTransform(const RE::NiTransform& transform) const;
 

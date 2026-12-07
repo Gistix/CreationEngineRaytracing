@@ -407,6 +407,24 @@ void BaseMesh::Update([[ maybe_unused ]] nvrhi::ICommandList* commandList)
 	UpdateMaterial();
 }
 
+bool BaseMesh::TouchesLODClipVolume(const Util::Adapter::LODClipVolume& volume) const
+{
+	if (!volume.active || !m_Properties.IsLOD())
+		return false;
+
+	// Conservative sphere vs ellipsoid: in the ellipsoid's unit space the sphere is at most radius / min radius wide
+	const auto& center = m_WorldBound.center;
+	const float3 delta = {
+		(center.x - volume.center.x) / volume.radii.x,
+		(center.y - volume.center.y) / volume.radii.y,
+		(center.z - volume.center.z) / volume.radii.z
+	};
+
+	const float minRadius = std::min({ volume.radii.x, volume.radii.y, volume.radii.z });
+
+	return delta.Length() < 1.0f + Util::Adapter::GetNiBoundRadius(m_WorldBound) / minRadius;
+}
+
 void BaseMesh::CommitDirtyFlags()
 {
 	// SubIndexMesh has no cluster

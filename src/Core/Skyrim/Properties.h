@@ -86,6 +86,8 @@ struct Properties
 
 	bool IsAlpha() const { return m_Data.AlphaFlags != AlphaFlags::None; }
 
+	bool IsLOD() const { return (m_Data.ShaderFlags & (ShaderFlags::kLODLandscape | ShaderFlags::kLODObjects)) != 0; }
+
 	auto& GetData() const { return m_Data; }
 private:
 	static uint32_t MapShaderFlags(RE::BSShaderProperty* shaderProperty);

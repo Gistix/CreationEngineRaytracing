@@ -146,6 +146,23 @@ uint32_t BLASCluster::Update()
 
 	auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 
+	// LOD in the clip volume goes through the hit test, which discards what raster's clip distance removes
+	{
+		bool lodClipped = false;
+
+		const auto& clipVolume = sceneGraph->GetLODClipVolume();
+		if (clipVolume.active) {
+			for (const auto& mesh : m_Members) {
+				if (!mesh->IsHidden() && mesh->TouchesLODClipVolume(clipVolume)) {
+					lodClipped = true;
+					break;
+				}
+			}
+		}
+
+		m_Flags.set(lodClipped, Flags::LODClipped);
+	}
+
 	// Only those who affect geometry count or its flags
 	if (m_DirtyFlags.any(DirtyFlags::Visibility, DirtyFlags::Mesh, DirtyFlags::Alpha)) {
 		m_Flags.reset(Flags::Updatable, Flags::TwoSided, Flags::Dynamic, Flags::Water, Flags::MergedInstance);
@@ -480,11 +497,17 @@ nvrhi::rt::InstanceDesc BLASCluster::MakeInstanceDesc() const
 	if (m_Flags.all(Flags::FrustumCulled))
 		instanceMask |= InstanceMask::FrustumCulled;
 
+	auto instanceFlags = m_Flags.all(Flags::TwoSided) ? nvrhi::rt::InstanceFlags::TriangleCullDisable : nvrhi::rt::InstanceFlags::None;
+
+	// Every hit on clipped LOD must reach the hit test, opacity micromaps included
+	if (m_Flags.all(Flags::LODClipped))
+		instanceFlags = instanceFlags | nvrhi::rt::InstanceFlags::ForceNonOpaque | nvrhi::rt::InstanceFlags::DisableOMMs;
+
 	auto instanceDesc = nvrhi::rt::InstanceDesc()
 		.setInstanceID(m_InstanceIndex)
 		.setInstanceMask(instanceMask)
 		.setTransform(m_Transform.f)
-		.setFlags(m_Flags.all(Flags::TwoSided) ? nvrhi::rt::InstanceFlags::TriangleCullDisable : nvrhi::rt::InstanceFlags::None)
+		.setFlags(instanceFlags)
 		.setBLAS(GetBLAS());
 
 	return instanceDesc;

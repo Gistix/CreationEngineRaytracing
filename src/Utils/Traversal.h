@@ -13,8 +13,7 @@ namespace Util
 			LeafFunc&& a_leafFunc,
 			RE::TESObjectREFR* parentRefr = nullptr,
 			RE::NiAVObject* firstPersonRoot = nullptr,
-			ForkFunc&& a_forkFunc = nullptr,
-			bool skipLODRoot = false)
+			ForkFunc&& a_forkFunc = nullptr)
 		{
 			auto result = CESEAdapter::RE::BSVisitControl::kContinue;
 
@@ -40,11 +39,6 @@ namespace Util
 			if (rtti == Constants::rtti::NiBillboardNode.get() || rtti == Constants::rtti::BSOrderedNode.get())
 				return result;
 
-			// LODRoot is a BSClearZNode: raster draws distant LOD first and clears depth, so interior geometry always
-			// covers it. Rays have no such ordering, and an interior's LOD worldspace overlaps the room itself.
-			if (skipLODRoot && rtti == Constants::rtti::BSClearZNode.get())
-				return result;
-
 			// Only nodes can have children or be FadeNodes
 			auto node = Util::Adapter::AsNode(a_object);
 			if (!node)
@@ -54,7 +48,7 @@ namespace Util
 				auto index = static_cast<uint16_t>(switchNode->index);
 				auto childAt = Util::Adapter::GetChildAt(node, index);
 				if (childAt)
-					result = SceneGraphTriShapes<AllowFork>(childAt, a_leafFunc, parentRefr, firstPersonRoot, a_forkFunc, skipLODRoot);
+					result = SceneGraphTriShapes<AllowFork>(childAt, a_leafFunc, parentRefr, firstPersonRoot, a_forkFunc);
 				return result;
 			}
 
@@ -81,7 +75,7 @@ namespace Util
 
 			for (auto& child : children) {
 				if (child) {
-					result = SceneGraphTriShapes<AllowFork>(child.get(), a_leafFunc, refr, firstPersonRoot, a_forkFunc, skipLODRoot);
+					result = SceneGraphTriShapes<AllowFork>(child.get(), a_leafFunc, refr, firstPersonRoot, a_forkFunc);
 					if (result == CESEAdapter::RE::BSVisitControl::kStop)
 						return result;
 				}
@@ -89,7 +83,7 @@ namespace Util
 
 			for (auto* child : portalChildren) {
 				if (child) {
-					result = SceneGraphTriShapes<AllowFork>(child, a_leafFunc, refr, firstPersonRoot, a_forkFunc, skipLODRoot);
+					result = SceneGraphTriShapes<AllowFork>(child, a_leafFunc, refr, firstPersonRoot, a_forkFunc);
 					if (result == CESEAdapter::RE::BSVisitControl::kStop)
 						return result;
 				}

@@ -49,6 +49,11 @@ INTEROP_STRUCT(RaytracingData, 16)
     half MenuScreenGlassDepth;
     half MenuScreenRefraction;
     float2 Pad2;
+    // LOD land and objects inside this axis-aligned ellipsoid are discarded, as raster's clip volume does
+    float3 LODClipVolumeCenter;
+    uint LODClipVolumeActive;
+    float3 LODClipVolumeRadii;
+    float Pad3;
 #else
     float Pad2;
 #endif

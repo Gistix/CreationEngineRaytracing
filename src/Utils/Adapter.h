@@ -238,6 +238,17 @@ namespace Util
 
 		float4 GetShaderManagerLoadedRange();
 
+		// Axis-aligned world space ellipsoid that LOD land, objects and water are clipped against while a
+		// LODClipVolume reference is attached (Fallout 4 only, e.g. Diamond City)
+		struct LODClipVolume
+		{
+			float3 center{};
+			float3 radii{};
+			bool active = false;
+		};
+
+		LODClipVolume GetShaderManagerLODClipVolume();
+
 		bool IsSkinned(const GeometryRuntimeData& geometryData);
 		TrishapeRuntimeData GetTrishapeRuntimeData(RE::BSTriShape* a_triShape);
 		RE::BSGraphics::TriShape* GetRendererData(const GeometryRuntimeData& geometryData);

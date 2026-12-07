@@ -39,7 +39,8 @@ protected:
 		FrustumCulled = 1 << 3,
 		Dynamic = 1 << 4,
 		Water = 1 << 5,
-		MergedInstance = 1 << 6
+		MergedInstance = 1 << 6,
+		LODClipped = 1 << 7
 	};
 
 	RE::TESObjectREFR* m_Owner = nullptr; // null for orphan (no-owner) clusters; comparison key only
