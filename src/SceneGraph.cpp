@@ -229,20 +229,21 @@ void SceneGraph::UpdateCamera()
 	m_DrawFirstPerson = Util::Adapter::IsInFirstPerson(playerCharacter, playerCamera)
 		&& Scene::GetSingleton()->GetMenuState().none(MenuState::MainMenu);
 
-	// Might not be exactly how the game does it, but the first person node is always at origin, except during first person view rendering
-	m_FirstPersonPosition = m_DrawFirstPerson ? Util::Adapter::GetCameraEyePosition() - Util::Adapter::GetFirstPersonNodePosition(playerCamera) : Util::Adapter::GetZeroNiPoint3();
 
 
 	const auto* tesCamera = playerCamera->currentState->camera;
 	m_Camera = tesCamera ? Util::Game::FindNiCamera(tesCamera->cameraRoot.get()) : nullptr;
 
-	// The game draws first person geometry with its own field of view, but rays only see it through the world camera.
-	// Scale it across the view direction around the eye so it covers the same part of the screen as in the game:
-	// p' = eye + A * (p - eye), A = k * I + (1 - k) * d * d^T, with d the view direction and k the ratio of the
-	// half-angle tangents. A is symmetric, so it is the same in row-vector form.
-	DirectX::XMStoreFloat4x4(&m_FirstPersonFOVCorrection, DirectX::XMMatrixIdentity());
+	// Places first person geometry so it covers the screen like the game's first person FOV:
+	// p' = eye + A * (p - firstPersonCamera), A = k * I + (1 - k) * d * d^T, done in first person space for precision
+	DirectX::XMStoreFloat3x3(&m_FirstPersonFOVCorrection, DirectX::XMMatrixIdentity());
+	m_FirstPersonEye = Util::Adapter::GetNiPoint3Zero();
+	m_FirstPersonCamera = Util::Adapter::GetNiPoint3Zero();
 
 	if (m_DrawFirstPerson) {
+		m_FirstPersonEye = Util::Adapter::GetCameraEyePosition();
+		m_FirstPersonCamera = Util::Adapter::GetFirstPersonNodePosition(playerCamera);
+
 		const float worldFOV = Util::Adapter::GetWorldFOV(playerCamera);
 		const float firstPersonFOV = Util::Adapter::GetFirstPersonFOV(playerCamera);
 
@@ -259,18 +260,43 @@ void SceneGraph::UpdateCamera()
 				d = float3(d.x / length, d.y / length, d.z / length);
 
 				const float s = 1.0f - k;
-				const auto eye = Util::Adapter::GetCameraEyePosition();
-				const float eyeAlongD = eye.x * d.x + eye.y * d.y + eye.z * d.z;
 
-				// t = eye - A * eye = (1 - k) * (eye - d * dot(d, eye))
-				m_FirstPersonFOVCorrection = DirectX::XMFLOAT4X4(
-					k + s * d.x * d.x, s * d.x * d.y, s * d.x * d.z, 0.0f,
-					s * d.y * d.x, k + s * d.y * d.y, s * d.y * d.z, 0.0f,
-					s * d.z * d.x, s * d.z * d.y, k + s * d.z * d.z, 0.0f,
-					s * (eye.x - d.x * eyeAlongD), s * (eye.y - d.y * eyeAlongD), s * (eye.z - d.z * eyeAlongD), 1.0f);
+				m_FirstPersonFOVCorrection = DirectX::XMFLOAT3X3(
+					k + s * d.x * d.x, s * d.x * d.y, s * d.x * d.z,
+					s * d.y * d.x, k + s * d.y * d.y, s * d.y * d.z,
+					s * d.z * d.x, s * d.z * d.y, k + s * d.z * d.z);
 			}
 		}
 	}
+}
+
+float3x4 SceneGraph::GetFirstPersonTransform(const RE::NiTransform& transform) const
+{
+	const auto& A = m_FirstPersonFOVCorrection.m;
+
+	const float3 col[3] = { Util::Math::GetMatrixColumn(transform.rotate, 0), Util::Math::GetMatrixColumn(transform.rotate, 1), Util::Math::GetMatrixColumn(transform.rotate, 2) };
+	const float rotate[3][3] = {
+		{ col[0].x, col[1].x, col[2].x },
+		{ col[0].y, col[1].y, col[2].y },
+		{ col[0].z, col[1].z, col[2].z }
+	};
+
+	// Relative to the first person camera, so everything stays small until the eye is added
+	const float local[3] = { transform.translate.x - m_FirstPersonCamera.x, transform.translate.y - m_FirstPersonCamera.y, transform.translate.z - m_FirstPersonCamera.z };
+	const float eye[3] = { m_FirstPersonEye.x, m_FirstPersonEye.y, m_FirstPersonEye.z };
+
+	// Rows of the linear part followed by the translation, as stored by XMStoreFloat3x4
+	float3x4 result;
+	float* out = &result._11;
+
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 3; j++)
+			out[i * 4 + j] = (A[i][0] * rotate[0][j] + A[i][1] * rotate[1][j] + A[i][2] * rotate[2][j]) * transform.scale;
+
+		out[i * 4 + 3] = (A[i][0] * local[0] + A[i][1] * local[1] + A[i][2] * local[2]) + eye[i];
+	}
+
+	return result;
 }
 
 void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)

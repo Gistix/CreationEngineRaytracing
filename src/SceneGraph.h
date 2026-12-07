@@ -45,9 +45,10 @@ class SceneGraph
 
 	RE::NiCamera* m_Camera = nullptr;
 	bool m_DrawFirstPerson = false;
-	RE::NiPoint3 m_FirstPersonPosition = Util::Adapter::GetNiPoint3Zero();
-	// Row-vector transform applied to first person geometry so it covers the screen like the game's first person FOV
-	DirectX::XMFLOAT4X4 m_FirstPersonFOVCorrection{ 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+	// First person geometry is placed at eye + A * (p - firstPersonCamera), see UpdateCamera
+	DirectX::XMFLOAT3X3 m_FirstPersonFOVCorrection{ 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+	RE::NiPoint3 m_FirstPersonEye = Util::Adapter::GetNiPoint3Zero();
+	RE::NiPoint3 m_FirstPersonCamera = Util::Adapter::GetNiPoint3Zero();
 
 	ankerl::unordered_dense::map<RE::BSTriShape*, eastl::unique_ptr<BaseMesh>> m_Meshes;
 	eastl::vector<BaseMesh*> m_CurrentVisible;
@@ -274,8 +275,8 @@ public:
 	inline auto& GetCamera() const  { return m_Camera; }
 
 	inline const auto& GetDrawFirstPerson() const { return m_DrawFirstPerson; }
-	inline const auto& GetFirstPersonPosition() const { return m_FirstPersonPosition; }
-	inline const auto& GetFirstPersonFOVCorrection() const { return m_FirstPersonFOVCorrection; }
+	// World transform of first person geometry, from its transform in first person space
+	float3x4 GetFirstPersonTransform(const RE::NiTransform& transform) const;
 
 	inline const auto& GetUpdateTimings() const { return m_UpdateTimings; }
 	

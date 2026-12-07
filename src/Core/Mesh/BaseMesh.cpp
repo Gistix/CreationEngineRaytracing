@@ -358,17 +358,14 @@ void BaseMesh::Update([[ maybe_unused ]] nvrhi::ICommandList* commandList)
 		const bool isPlayer = m_Cluster ? m_Cluster->IsPlayer() : false;
 		const auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 		const bool drawFirstPerson = isPlayer && sceneGraph->GetDrawFirstPerson();
-		if (drawFirstPerson)
-			m_World.translate += sceneGraph->GetFirstPersonPosition();
 
 		m_Flags.set(drawFirstPerson, Flags::FirstPerson);
 
-		auto world = Util::Math::GetXMFromNiTransform(m_World);
-		if (drawFirstPerson)
-			world = DirectX::XMMatrixMultiply(world, DirectX::XMLoadFloat4x4(&sceneGraph->GetFirstPersonFOVCorrection()));
-
 		float3x4 transform;
-		XMStoreFloat3x4(&transform, world);
+		if (drawFirstPerson)
+			transform = sceneGraph->GetFirstPersonTransform(m_World);
+		else
+			XMStoreFloat3x4(&transform, Util::Math::GetXMFromNiTransform(m_World));
 
 		if (m_NeedsPrevInit)
 			MarkDirty(DirtyFlags::Transform);

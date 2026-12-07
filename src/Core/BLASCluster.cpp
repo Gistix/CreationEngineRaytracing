@@ -64,22 +64,20 @@ bool BLASCluster::UpdateTransform() {
 		auto* object = m_Owner->Get3D(false);
 		if (!object)
 			return false;
-		auto world = object->world;
+		float3x4 transform;
+		XMStoreFloat3x4(&transform, Util::Math::GetXMFromNiTransform(object->world));
 
-		// Mental gymnastics here because the first person node is placed at origin and only properly translated during first person view rendering
+		// The first person node is placed at origin and only properly translated during first person view rendering.
+		// Uses the same transform as the meshes, so their local transforms are composed from small, matching values.
 		if (IsPlayer()) {
 			const auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 			if (sceneGraph->GetDrawFirstPerson()) {
 				object = Util::Adapter::GetFirstPerson3D(RE::PlayerCharacter::GetSingleton());
 				if (!object)
 					return false;
-				world = object->world;
-				world.translate += sceneGraph->GetFirstPersonPosition();
+				transform = sceneGraph->GetFirstPersonTransform(object->world);
 			}
 		}
-
-		float3x4 transform;
-		XMStoreFloat3x4(&transform, Util::Math::GetXMFromNiTransform(world));
 
 		if (m_NeedsPrevInit) {
 			m_PrevTransform = transform;
