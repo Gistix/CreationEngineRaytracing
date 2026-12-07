@@ -32,6 +32,11 @@ namespace Util
 #elif defined(FALLOUT4)
 			if (shaderPropertyRTTI == effectRTTI.get())
 				return false;
+
+			// Pip-Boy and terminal screens, the menu cursor stops working while the screen isn't drawn
+			using EShaderPropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
+			if (Util::Adapter::GetShaderProperty(geometry)->flags.any(EShaderPropertyFlag::kPipboyScreen, EShaderPropertyFlag::kMenuScreen))
+				return false;
 #endif
 
 			return true;
