@@ -36,7 +36,7 @@ jobs:
       VCPKG_DEFAULT_BINARY_CACHE: D:/deps/vcpkg-cache
       XMAKE_PKG_INSTALLDIR: D:/deps/xmake-packages
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -47,13 +47,14 @@ jobs:
       - name: Set up vcpkg
         shell: pwsh
         run: |
-          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
+          # Full clone: manifest versioning reads old port blobs from git history.
+          git clone https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
           & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
           New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 
       - name: Restore dependency caches
         id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
@@ -71,22 +72,23 @@ jobs:
           $params = @{
             Game           = $env:GAME
             Config         = $env:CONFIG
-            SkyrimPreset   = 'SkyrimFlat-VS2022'
-            Fallout4Preset = 'Fallout4-VS2022'
+            # windows-2025 ships VS 2026, matching the default presets' generator.
+            SkyrimPreset   = 'SkyrimFlat'
+            Fallout4Preset = 'Fallout4'
           }
           if ($env:VERSION) { $params.Version = $env:VERSION }
           ./tools/release.ps1 @params
 
       - name: Save dependency caches
         if: always() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
             ${{ env.XMAKE_PKG_INSTALLDIR }}
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CreationEngineRaytracing-${{ matrix.game }}
           path: dist/*.zip
@@ -101,7 +103,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
