@@ -69,7 +69,6 @@ namespace Constants
 	namespace ExtraData
 	{
 		static constexpr auto LandLOD = "CERT::LandLOD";
-		static constexpr auto FO4PBR_Modulators = "FO4PBR_Modulators";
 		static constexpr auto OMMData = "CERT::OMM";
 	}
 

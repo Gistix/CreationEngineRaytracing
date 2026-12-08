@@ -232,10 +232,6 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 			material = eastl::make_shared<LightingMaterial>(shaderMaterial, offset);
 			break;
 		}
-
-#if defined(FALLOUT4)
-		material->UpdatePBR(shaderProperty);
-#endif
 	}
 	else if (type == Type::kEffect) {
 		material = eastl::make_shared<EffectMaterial>(shaderMaterial, offset);

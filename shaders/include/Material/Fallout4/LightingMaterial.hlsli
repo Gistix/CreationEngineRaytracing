@@ -91,31 +91,9 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
     // Matches 1:1 with PBR
     surface.Roughness = 1.0f - saturate(material.Smoothness * specMask.y);
     
-    [branch]
-    if (material.Type == Type::TruePBR)
-    {
-        const float roughnessScale  = material.RefractionPower;
-        const float roughnessBias = material.FresnelPower;
-        const float metallicMin = material.RimLightPower;
-        const float metallicMax = material.BackLightPower;
-        const float metallicScale = material.MetallicScale;
-        const float3 albedoFactor = material.SpecularColor;
-
-        surface.Roughness = clamp(surface.Roughness * roughnessScale + roughnessBias, 0.04, 0.99);
-
-        float specInt = specMask.x * material.SpecularColorScale;
-        float effMax = max(metallicMax, metallicMin + 0.02);
-        float mRaw = saturate((specInt - metallicMin) / (effMax - metallicMin));
-        surface.Metallic = clamp(mRaw * mRaw * (3.0 - 2.0 * mRaw) * metallicScale, 0.0, 1.0);
-
-        surface.Albedo *= ((1.0f - surface.Metallic) + surface.Metallic * albedoFactor);
-    }
-    else
-    {
-        // SpecMask B channel is unused by the game, so we can safely use it to store our metallic map
-        surface.Metallic = specMask.z;
-        surface.Albedo = lerp(surface.Albedo, surface.Albedo * material.SpecularColor, surface.Metallic);
-    }
+    // SpecMask B channel is unused by the game, so we can safely use it to store our metallic map
+    surface.Metallic = specMask.z;
+    surface.Albedo = lerp(surface.Albedo, surface.Albedo * material.SpecularColor, surface.Metallic);
 
     // Skin and eyes, as in the Skyrim material
     [branch]

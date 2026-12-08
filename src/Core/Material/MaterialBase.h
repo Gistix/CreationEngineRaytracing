@@ -68,10 +68,6 @@ struct MaterialBase
 	bool IsSourceClass(const RE::BSShaderMaterial* shaderMaterial) const { return m_SourceVtable && m_SourceVtable == *reinterpret_cast<const void* const*>(shaderMaterial); }
 #endif
 
-#if defined(FALLOUT4)
-	virtual void UpdatePBR([[maybe_unused]] RE::BSShaderProperty* shaderProperty) {};
-#endif
-
 	protected:
 	void Initialize(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
 	{
