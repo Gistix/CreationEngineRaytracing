@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      game:
+        description: Game(s) to build
+        type: choice
+        options: [All, Skyrim, Fallout4]
+        default: All
+      config:
+        description: Build configuration
+        type: choice
+        options: [RelWithDebInfo, Release]
+        default: RelWithDebInfo
+      version:
+        description: Version (empty = CMake project version + short commit)
+        type: string
+        default: ''
+      publish:
+        description: Create a draft GitHub release with the packages
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.game }}
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        game: ${{ fromJSON(inputs.game == 'All' && '["Skyrim","Fallout4"]' || format('["{0}"]', inputs.game)) }}
+    env:
+      # Forward slashes: VCPKG_ROOT ends up in CMAKE_TOOLCHAIN_FILE via the presets.
+      VCPKG_ROOT: D:/deps/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: D:/deps/vcpkg-cache
+      XMAKE_PKG_INSTALLDIR: D:/deps/xmake-packages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Set up vcpkg
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+      - name: Restore dependency caches
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+            ${{ env.XMAKE_PKG_INSTALLDIR }}
+          key: deps-${{ matrix.game }}-${{ hashFiles('vcpkg.json', 'cmake/ports/**', 'extern/CommonLibF4/xmake.lua') }}
+          restore-keys: deps-${{ matrix.game }}-
+
+      - name: Build and package
+        shell: pwsh
+        env:
+          GAME: ${{ matrix.game }}
+          CONFIG: ${{ inputs.config }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $params = @{
+            Game           = $env:GAME
+            Config         = $env:CONFIG
+            SkyrimPreset   = 'SkyrimFlat-VS2022'
+            Fallout4Preset = 'Fallout4-VS2022'
+          }
+          if ($env:VERSION) { $params.Version = $env:VERSION }
+          ./tools/release.ps1 @params
+
+      - name: Save dependency caches
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+            ${{ env.XMAKE_PKG_INSTALLDIR }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CreationEngineRaytracing-${{ matrix.game }}
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          first=$(ls dist/*.zip | head -n1)
+          version=$(basename "$first" .zip | sed -E 's/^CreationEngineRaytracing-(Skyrim|Fallout4)-//')
+          gh release create "v$version" dist/*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "CreationEngineRaytracing $version" --generate-notes --draft

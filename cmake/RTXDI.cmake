@@ -8,6 +8,4 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/extern/RTXDI-Library/Include
 )
 
-if(AUTO_DEPLOYMENT)
-    install(DIRECTORY ${CMAKE_SOURCE_DIR}/extern/RTXDI-Library/Include/Rtxdi DESTINATION ${DEPLOY_DIR}/Shaders)
-endif()
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/extern/RTXDI-Library/Include/Rtxdi DESTINATION Shaders COMPONENT Mod)
