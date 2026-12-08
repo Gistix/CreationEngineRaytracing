@@ -313,6 +313,7 @@ struct ExperimentalSettings
 	bool GlobalLights = false;
 	bool RenderTreeLOD = false;
 	bool RenderGrass = false;
+	bool GodrayShadows = true; // Fallout 4: keep the godray sun cascades
 };
 
 enum struct TimingMode

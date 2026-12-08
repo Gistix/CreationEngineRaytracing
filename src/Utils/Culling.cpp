@@ -90,6 +90,27 @@ namespace Util
 			return false;
 		}
 
+		// Sun cascades sampled by NVGodrays ("gr maxcascade", default 2); cascade 0 holds occluders near the camera
+		static bool IsGodrayCascade(const RE::BSShaderAccumulator* accumulator)
+		{
+			static constexpr uint32_t GodrayCascadeCount = 2;
+
+			if (!Scene::GetSingleton()->m_Settings.ExperimentalSettings.GodrayShadows)
+				return false;
+
+			auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+			auto* sunShadowLight = shadowSceneNode ? static_cast<RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight) : nullptr;
+			if (!sunShadowLight || !sunShadowLight->shadowMapData)
+				return false;
+
+			const uint32_t cascadeCount = std::min(sunShadowLight->shadowMapCount, GodrayCascadeCount);
+			for (uint32_t cascade = 0; cascade < cascadeCount; ++cascade) {
+				if (sunShadowLight->shadowMapData[cascade].accumulator == accumulator)
+					return RE::NVGodrays::IsEnabled();
+			}
+			return false;
+		}
+
 		// Cull render modes registering through the standard or shadow map function (looked up in the
 		// RegisterObject table by render mode). Standard registration is shared with Interface3D (workshop
 		// and item previews, Pip-Boy), so it's only culled for accumulators on the main ShadowSceneNode.
@@ -107,7 +128,7 @@ namespace Util
 
 			const auto registerFunc = registerFuncs.get()[renderMode];
 			if (registerFunc == registerShadowMapOrMask.address())
-				return true;
+				return !IsGodrayCascade(accumulator);
 
 			return registerFunc == registerStandard.address() && accumulator->activeShadowSceneNode == Util::Adapter::GetShadowSceneNode(0);
 		}
