@@ -37,11 +37,12 @@ void MaterialBase::UpdateData(RE::BSShaderMaterial* shaderMaterial)
 	auto data = m_Data.get();
 
 	data->Type = Type::Lighting;
-	data->Feature = static_cast<uint16_t>(shaderMaterial->GetFeature());
+	data->Feature = m_FeatureOverride != NO_FEATURE_OVERRIDE ? m_FeatureOverride : static_cast<uint16_t>(shaderMaterial->GetFeature());
 
 	data->TexCoordOffset = Util::Math::Float2(shaderMaterial->texCoordOffset[0]);
 	data->TexCoordScale = Util::Math::Float2(shaderMaterial->texCoordScale[0]);
-	data->TexLODBias = 0.0f;
+
+	// TexLODBias is owned by UpdateTextures, which only writes it when the base texture changes.
 }
 
 void MaterialBase::UpdateTextures([[ maybe_unused ]] RE::BSShaderMaterial* shaderMaterial)
@@ -51,19 +52,16 @@ void MaterialBase::UpdateTextures([[ maybe_unused ]] RE::BSShaderMaterial* shade
 
 void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 {
-	{
-		std::scoped_lock lock(m_UpdateMutex);
-
-		const auto& frameIndex = Renderer::GetSingleton()->GetFrameIndex();
-		if (m_LastUpdate == frameIndex)
-			return;
-
-		m_LastUpdate = frameIndex;
-	}
+	// One of the meshes sharing this material does the work; the others skip it for this frame.
+	const uint64_t frameIndex = Renderer::GetSingleton()->GetFrameIndex();
+	uint64_t lastUpdate = m_LastUpdate.load(std::memory_order_relaxed);
+	if (lastUpdate == frameIndex || !m_LastUpdate.compare_exchange_strong(lastUpdate, frameIndex, std::memory_order_relaxed))
+		return;
 
 	UpdateData(shaderMaterial);
 	UpdateTextures(shaderMaterial);
 
+	// Write skips unchanged data, so an update that changed nothing uploads nothing.
 	auto manager = m_Manager.lock();
 	if (!manager) {
 		logger::error("Missing material manager during material update");
@@ -72,30 +70,3 @@ void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 
 	manager->Update(this);
 }
-
-#if defined(FALLOUT4)
-void MaterialBase::RefreshTextures(RE::BSShaderMaterial* shaderMaterial)
-{
-	const uint64_t frameIndex = Renderer::GetSingleton()->GetFrameIndex();
-	if (m_LastTextureRefresh.load(std::memory_order_relaxed) == frameIndex)
-		return;
-
-	// One of the meshes sharing this material does the work.
-	std::scoped_lock lock(m_UpdateMutex);
-	if (m_LastTextureRefresh.load(std::memory_order_relaxed) == frameIndex)
-		return;
-
-	m_LastTextureRefresh.store(frameIndex, std::memory_order_relaxed);
-
-	UpdateTextures(shaderMaterial);
-
-	// Write skips unchanged data, so a refresh that changed nothing uploads nothing.
-	auto manager = m_Manager.lock();
-	if (!manager) {
-		logger::error("Missing material manager during material texture refresh");
-		return;
-	}
-
-	manager->Update(this);
-}
-#endif

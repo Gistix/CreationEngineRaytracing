@@ -109,13 +109,8 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 
 		material = it->second.lock();
 
-		// If the hash key is different the original material was released and we're looking at an reused pointer
-		bool isSameMaterial = material && material->GetHashKey() == shaderMaterial->hashKey;
-#if defined(FALLOUT4)
-		// A reused pointer can keep the hash key with another class (e.g. a skin tint where an envmap material was)
-		isSameMaterial = isSameMaterial && material->IsSourceClass(shaderMaterial);
-#endif
-		if (isSameMaterial)
+		// A different hash key or class means the original material was released and we're looking at a reused pointer
+		if (material && material->IsSource(shaderMaterial))
 			return material;
 	}
 
@@ -186,7 +181,7 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 
 			// Main hair BGSMs set glowmap (flow map) and hair; the game picks Glowmap
 			if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kHairTint))
-				material->GetData()->Feature = static_cast<uint16_t>(RE::BSShaderMaterial::Feature::kHairTint);
+				material->OverrideFeature(static_cast<uint16_t>(RE::BSShaderMaterial::Feature::kHairTint));
 			break;
 		case RE::BSShaderMaterial::Feature::kParallax:
 			material = eastl::make_shared<ParallaxMaterial>(shaderMaterial, offset);
@@ -256,9 +251,7 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 
 	material->SetAllocation(allocation.offset, allocation.size);
 	material->SetManager(shared_from_this());
-#if defined(FALLOUT4)
-	material->SetSourceVtable(shaderMaterial);
-#endif
+	material->SetSourceClass(shaderMaterial);
 
 	if (isEmplaced)
 		it->second = material;

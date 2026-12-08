@@ -544,9 +544,7 @@ void BaseMesh::CreateMaterial()
 {
 	auto shaderProperty = Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty;
 	m_Material = Scene::GetSingleton()->GetSceneGraph()->GetMaterial(shaderProperty);
-#if defined(FALLOUT4)
 	m_SourceMaterial = m_Material ? shaderProperty->material : nullptr;
-#endif
 }
 
 void BaseMesh::UpdateMaterial()
@@ -554,20 +552,27 @@ void BaseMesh::UpdateMaterial()
 	if (!m_Material)
 		return;
 
-	// Only update water for now, saves some precious CPU time which we cannot afford (yet)
-	if (m_Material->GetData()->Type != MaterialBase::Type::Water) {
-#if defined(FALLOUT4)
-		// Texture streaming swaps D3D11 textures in place; only the textures are re-read, and only while the
-		// property still holds the material m_Material was built from.
-		auto* shaderProperty = Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty;
-		if (m_SourceMaterial && shaderProperty && shaderProperty->material == m_SourceMaterial &&
-			m_SourceMaterial->hashKey == m_Material->GetHashKey() && m_Material->IsSourceClass(m_SourceMaterial))
-			m_Material->RefreshTextures(m_SourceMaterial);
-#endif
+	auto* shaderProperty = Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty;
+	if (!shaderProperty || !shaderProperty->material)
 		return;
+
+	// The property holds its material, so it is alive; a different pointer, or another material at the same
+	// address, means the game replaced it and m_Material must follow before reading through its class.
+	if (shaderProperty->material != m_SourceMaterial || !m_Material->IsSource(shaderProperty->material)) {
+		auto material = Scene::GetSingleton()->GetSceneGraph()->GetMaterial(shaderProperty);
+		if (!material)
+			return;
+
+		// The material offset and water flag live in the cluster's per-geometry data
+		if (material != m_Material)
+			MarkDirty(DirtyFlags::Mesh);
+
+		m_Material = eastl::move(material);
+		m_SourceMaterial = shaderProperty->material;
 	}
 
-	m_Material->Update(Util::Adapter::GetGeometryRuntimeData(m_BSTriShape).shaderProperty->material);
+	// Once per frame per material: animated data (UV offset, effect colors) and streamed textures
+	m_Material->Update(m_SourceMaterial);
 }
 
 bool BaseMesh::AllocateMeshIndex()

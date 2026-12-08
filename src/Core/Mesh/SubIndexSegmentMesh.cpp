@@ -79,6 +79,10 @@ void SubIndexSegmentMesh::SyncFrom(const SubIndexMesh* manager)
 
 	m_MeshIndex = manager->GetMeshIndex();
 
+	// The manager re-acquires its material when the game replaces it (and marks itself Mesh dirty, inherited below)
+	if (m_Material != manager->GetMaterial())
+		m_Material = manager->GetMaterial();
+
 	// BaseMesh::Update only syncs the opaque flag on the manager, which owns no geometry. Segment descs are
 	// built opaque, so without this alpha-tested segments never run any-hit.
 	const bool alpha = m_Properties.IsAlpha();

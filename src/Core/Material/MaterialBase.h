@@ -4,7 +4,6 @@
 #include "Constants.h"
 
 #include <atomic>
-#include <mutex>
 
 class MaterialManager;
 
@@ -55,18 +54,29 @@ struct MaterialBase
 
 	uint32_t GetHashKey() const { return m_HashKey; }
 
+	// Re-reads data and textures from the game material, once per frame
 	void Update(RE::BSShaderMaterial* shaderMaterial);
 
-#if defined(FALLOUT4)
-	// Re-reads only the textures, once per frame. Texture streaming swaps the D3D11 texture behind an
-	// unchanged NiTexture; MaterialTexture compares it with the one it captured and re-fetches on change.
-	void RefreshTextures(RE::BSShaderMaterial* shaderMaterial);
+	// Type and feature pick the class UpdateData/UpdateTextures cast to
+	void SetSourceClass(RE::BSShaderMaterial* shaderMaterial)
+	{
+		m_SourceType = shaderMaterial->GetType();
+		m_SourceFeature = shaderMaterial->GetFeature();
+	}
 
-	// UpdateTextures casts to the class this was built from; a material of another class at a reused
-	// address (same hash key) must not be read through it.
-	void SetSourceVtable(const RE::BSShaderMaterial* shaderMaterial) { m_SourceVtable = *reinterpret_cast<const void* const*>(shaderMaterial); }
-	bool IsSourceClass(const RE::BSShaderMaterial* shaderMaterial) const { return m_SourceVtable && m_SourceVtable == *reinterpret_cast<const void* const*>(shaderMaterial); }
-#endif
+	// Replaces the game material's feature, kept across updates
+	void OverrideFeature(uint16_t feature)
+	{
+		m_FeatureOverride = feature;
+		GetData()->Feature = feature;
+	}
+
+	// False for another material at a reused address
+	bool IsSource(RE::BSShaderMaterial* shaderMaterial) const
+	{
+		return shaderMaterial && shaderMaterial->hashKey == m_HashKey &&
+		       shaderMaterial->GetType() == m_SourceType && shaderMaterial->GetFeature() == m_SourceFeature;
+	}
 
 	protected:
 	void Initialize(RE::BSShaderMaterial* shaderMaterial, uint64_t offset)
@@ -74,6 +84,7 @@ struct MaterialBase
 		m_Offset = offset;
 		m_HashKey = shaderMaterial->hashKey;
 	}
+
 	eastl::weak_ptr<MaterialManager> m_Manager;
 
 	// Material buffer offset
@@ -87,15 +98,13 @@ struct MaterialBase
 
 	uint32_t m_HashKey = std::numeric_limits<uint32_t>::max();
 
-	uint64_t m_LastUpdate = Constants::INVALID_FRAME_INDEX;
+	// Frame of the last Update; the first mesh to claim a frame does the work
+	std::atomic<uint64_t> m_LastUpdate = Constants::INVALID_FRAME_INDEX;
 
-#if defined(FALLOUT4)
-	// Frame of the last RefreshTextures; meshes sharing this material call it from parallel workers.
-	std::atomic<uint64_t> m_LastTextureRefresh = Constants::INVALID_FRAME_INDEX;
+	// Unaffected by OverrideFeature
+	RE::BSShaderMaterial::Type m_SourceType{};
+	RE::BSShaderMaterial::Feature m_SourceFeature{};
 
-	const void* m_SourceVtable = nullptr;
-#endif
-
-	// Serializes Update() across workers when meshes share this material within a frame.
-	std::mutex m_UpdateMutex;
+	static constexpr uint16_t NO_FEATURE_OVERRIDE = std::numeric_limits<uint16_t>::max();
+	uint16_t m_FeatureOverride = NO_FEATURE_OVERRIDE;
 };
