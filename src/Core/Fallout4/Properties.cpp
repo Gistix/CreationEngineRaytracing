@@ -37,6 +37,8 @@ void Properties::Update(RE::BSTriShape* triShape, bool isEye)
 		}
 	}
 
+	m_FullyTransparent = false;
+
 	auto* shaderProperty = runtimeData.shaderProperty;
 	if (shaderProperty) {
 		const auto& shaderFlags = shaderProperty->flags;
@@ -52,8 +54,13 @@ void Properties::Update(RE::BSTriShape* triShape, bool isEye)
 		else if (materialType == 2) {
 			auto* lightingProperty = reinterpret_cast<RE::BSLightingShaderProperty*>(shaderProperty);
 
-			if (shaderProperty->material)
+			if (shaderProperty->material) {
 				feature = shaderProperty->material->GetFeature();
+
+				const bool isAlpha = (alphaFlags & (AlphaFlags::Blend | AlphaFlags::Test)) != AlphaFlags::None;
+				const float materialAlpha = static_cast<RE::BSLightingShaderMaterialBase*>(shaderProperty->material)->materialAlpha;
+				m_FullyTransparent = isAlpha && shaderProperty->alpha * materialAlpha <= 0.0f;
+			}
 
 			if (feature == Feature::kSnow)
 				m_Data.ShaderFlags |= ShaderFlags::kSnow;

@@ -43,6 +43,8 @@ void Properties::Update(RE::BSTriShape* triShape, bool isEye)
 		}
 	}
 
+	m_FullyTransparent = false;
+
 	auto shaderProperty = runtimeData.shaderProperty;
 	if (shaderProperty) {
 		m_Data.ShaderFlags = MapShaderFlags(shaderProperty);
@@ -79,6 +81,10 @@ void Properties::Update(RE::BSTriShape* triShape, bool isEye)
 
 				if (auto shaderMaterial = lightingShaderProp->material) {
 					feature = shaderMaterial->GetFeature();
+
+					const bool isAlpha = (alphaFlags & (AlphaFlags::Blend | AlphaFlags::Test)) != AlphaFlags::None;
+					const float materialAlpha =static_cast<RE::BSLightingShaderMaterialBase*>(shaderMaterial)->materialAlpha;
+					m_FullyTransparent = isAlpha && shaderProperty->alpha * materialAlpha <= 0.0f;
 
 					if (typeid(*shaderMaterial) == typeid(BSLightingShaderMaterialPBR)) {
 						const auto pbrFlags = Util::Material::Skyrim::GetPBRShaderFlags(static_cast<BSLightingShaderMaterialPBR*>(shaderMaterial));

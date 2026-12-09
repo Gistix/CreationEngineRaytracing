@@ -86,10 +86,15 @@ struct Properties
 
 	bool IsAlpha() const { return m_Data.AlphaFlags != AlphaFlags::None; }
 
+	// Alpha blended or tested with zero shader * material alpha: the game draws nothing
+	bool IsFullyTransparent() const { return m_FullyTransparent; }
+
 	bool IsLOD() const { return (m_Data.ShaderFlags & (ShaderFlags::kLODLandscape | ShaderFlags::kLODObjects)) != 0; }
 
 	auto& GetData() const { return m_Data; }
 private:
+	bool m_FullyTransparent = false;
+
 	static uint32_t MapShaderFlags(RE::BSShaderProperty* shaderProperty);
 	static uint16_t MapWaterShaderFlags(RE::BSWaterShaderProperty* waterShaderProp);
 };

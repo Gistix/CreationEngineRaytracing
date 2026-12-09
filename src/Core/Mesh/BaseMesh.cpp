@@ -404,6 +404,8 @@ void BaseMesh::Update([[ maybe_unused ]] nvrhi::ICommandList* commandList)
 		}
 	}
 
+	SetAlphaHidden(m_Properties.IsFullyTransparent());
+
 	UpdateMaterial();
 }
 
@@ -489,7 +491,17 @@ bool BaseMesh::IsTwoSided()
 
 bool BaseMesh::IsHidden() const
 {
-	return m_State.any(State::Hidden, State::SubIndexHidden);
+	return m_State.any(State::Hidden, State::SubIndexHidden, State::AlphaHidden);
+}
+
+void BaseMesh::SetAlphaHidden(bool alphaHidden)
+{
+	const bool wasAlphaHidden = m_State.any(State::AlphaHidden);
+
+	m_State.set(alphaHidden, State::AlphaHidden);
+
+	if (wasAlphaHidden != alphaHidden)
+		MarkDirty(DirtyFlags::Visibility);
 }
 
 void BaseMesh::OnDestroy() {

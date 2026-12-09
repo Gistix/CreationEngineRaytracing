@@ -127,6 +127,9 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
                 baseTexture.SampleLevel(ClampSampler, texCoord, 0);
             
                 alpha *= diffuse.a;
+
+                if (baseMaterial.Type == Type::Lighting)
+                    alpha *= material.MaterialAlpha;
             }
         }
         
@@ -338,6 +341,9 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
                 baseTexture.SampleLevel(ClampSampler, texCoord, alphaMip);
             
             alpha = diffuse.a;
+
+            if (baseMaterial.Type == Type::Lighting)
+                alpha *= material.MaterialAlpha;
         }
 
         alpha *= props.Alpha * instance.Alpha;

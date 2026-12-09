@@ -39,7 +39,8 @@ public:
 		Detached = 1 << 1,
 		DismemberHidden = 1 << 2,
 		SubIndexHidden = 1 << 3,
-		Destroyed = 1 << 4
+		Destroyed = 1 << 4,
+		AlphaHidden = 1 << 5
 	};
 
 	enum class Type : uint8_t
@@ -71,6 +72,8 @@ public:
 
 	// Returns true if the hidden state changed (which flags the mesh structurally dirty).
 	virtual void SetHidden(bool hidden);
+
+	void SetAlphaHidden(bool alphaHidden);
 
 	bool IsHidden() const;
 	bool IsReady() const { return m_IsReady; }

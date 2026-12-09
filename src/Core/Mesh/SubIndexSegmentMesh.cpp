@@ -95,6 +95,8 @@ void SubIndexSegmentMesh::SyncFrom(const SubIndexMesh* manager)
 		MarkDirty(DirtyFlags::Alpha);
 	}
 
+	SetAlphaHidden(m_Properties.IsFullyTransparent());
+
 	// Inherit flags set in the parent
 	MarkDirty(manager->GetDirtyFlags().get());
 
