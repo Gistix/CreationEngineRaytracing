@@ -13,7 +13,10 @@ set(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY OFF CACHE BOOL "" FORCE)
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
-set(DEPLOY_DIR $ENV{DEPLOY_DIR})
+# Cached so build-triggered re-configures (which lack the preset environment) keep it.
+if(DEFINED ENV{DEPLOY_DIR})
+    set(DEPLOY_DIR "$ENV{DEPLOY_DIR}" CACHE PATH "Mod deploy folder (from env:DEPLOY_DIR)" FORCE)
+endif()
 
 # ########################################################################################################################
 # ## Build options
@@ -121,32 +124,38 @@ if(AUTO_DEPLOYMENT)
 
     message(STATUS "Auto deployment enabled. Build output and addons will be copied to ${DEPLOY_DIR}")
 
-    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${DEPLOY_DIR}/${ScriptExtenderName}/Plugins)
-
-    install(FILES $<TARGET_PDB_FILE:${PROJECT_NAME}> DESTINATION ${DEPLOY_DIR}/${ScriptExtenderName}/Plugins OPTIONAL)
-
-    install(FILES $<TARGET_RUNTIME_DLLS:${PROJECT_NAME}> DESTINATION ${DEPLOY_DIR}/${ScriptExtenderName}/Plugins OPTIONAL)
-
-    install(FILES "$<TARGET_FILE_DIR:${PROJECT_NAME}>/GFSDK_Aftermath_Lib.x64.dll" DESTINATION ${DEPLOY_DIR}/${ScriptExtenderName}/Plugins OPTIONAL)
-
-    install(FILES "$<TARGET_FILE:Microsoft::DirectXShaderCompiler>" DESTINATION ${DEPLOY_DIR}/${ScriptExtenderName}/Plugins OPTIONAL)
-
-    file(GLOB_RECURSE D3D12_CORE_DLL "${CMAKE_BINARY_DIR}/vcpkg_installed/*/bin/D3D12Core.dll")
-    if(D3D12_CORE_DLL)
-        list(GET D3D12_CORE_DLL 0 D3D12_CORE_DLL_FIRST)
-        install(FILES ${D3D12_CORE_DLL_FIRST} DESTINATION "${DEPLOY_DIR}/${ScriptExtenderName}/Plugins")
-    endif()
-
-    file(GLOB_RECURSE D3D12_SDK_LAYERS "${CMAKE_BINARY_DIR}/vcpkg_installed/*/bin/d3d12SDKLayers.dll")
-    if(D3D12_SDK_LAYERS)
-        list(GET D3D12_SDK_LAYERS 0 D3D12_SDK_LAYERS_FIRST)
-        install(FILES ${D3D12_SDK_LAYERS_FIRST} DESTINATION "${DEPLOY_DIR}/${ScriptExtenderName}/Plugins")
-    endif()
-
-    install(DIRECTORY ${CMAKE_SOURCE_DIR}/shaders/ DESTINATION ${DEPLOY_DIR}/Shaders)
-
-    install(DIRECTORY ${CMAKE_SOURCE_DIR}/interop/ DESTINATION ${DEPLOY_DIR}/Shaders/Interop)
+    # Plain `cmake --install` deploys to DEPLOY_DIR; `--prefix <dir>` stages elsewhere (tools/release.ps1).
+    set(CMAKE_INSTALL_PREFIX "${DEPLOY_DIR}" CACHE PATH "Install prefix" FORCE)
 endif()
+
+# Mod layout, relative to the install prefix. Component "Mod" lets packaging skip third-party install rules.
+set(PLUGIN_INSTALL_DIR "${ScriptExtenderName}/Plugins")
+
+install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod)
+
+install(FILES $<TARGET_PDB_FILE:${PROJECT_NAME}> DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod OPTIONAL)
+
+install(FILES $<TARGET_RUNTIME_DLLS:${PROJECT_NAME}> DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod OPTIONAL)
+
+install(FILES "$<TARGET_FILE_DIR:${PROJECT_NAME}>/GFSDK_Aftermath_Lib.x64.dll" DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod OPTIONAL)
+
+install(FILES "$<TARGET_FILE:Microsoft::DirectXShaderCompiler>" DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod OPTIONAL)
+
+file(GLOB_RECURSE D3D12_CORE_DLL "${CMAKE_BINARY_DIR}/vcpkg_installed/*/bin/D3D12Core.dll")
+if(D3D12_CORE_DLL)
+    list(GET D3D12_CORE_DLL 0 D3D12_CORE_DLL_FIRST)
+    install(FILES ${D3D12_CORE_DLL_FIRST} DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod)
+endif()
+
+file(GLOB_RECURSE D3D12_SDK_LAYERS "${CMAKE_BINARY_DIR}/vcpkg_installed/*/bin/d3d12SDKLayers.dll")
+if(D3D12_SDK_LAYERS)
+    list(GET D3D12_SDK_LAYERS 0 D3D12_SDK_LAYERS_FIRST)
+    install(FILES ${D3D12_SDK_LAYERS_FIRST} DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod)
+endif()
+
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/shaders/ DESTINATION Shaders COMPONENT Mod)
+
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/interop/ DESTINATION Shaders/Interop COMPONENT Mod)
 
 option(BUILD_BENCHMARKS "Build microbenchmarks" ON)
 if(BUILD_BENCHMARKS)
