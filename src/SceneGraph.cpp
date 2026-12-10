@@ -735,16 +735,21 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 				validEffect |= isEffectShader && shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kEnvMap);
 #endif
 
-#if defined(SKYRIM)
 				// Exclude procedural and displacement water
 				if (isWaterShader) {
 					auto waterShaderProperty = reinterpret_cast<RE::BSWaterShaderProperty*>(shaderProperty);
+#if defined(SKYRIM)
 					const auto waterFlags = waterShaderProperty->waterFlags.underlying();
 
 					if (waterFlags & WaterFlags::kProcedural || waterFlags & WaterFlags::kDisplacement)
 						continue;
-				}
+#elif defined(FALLOUT4)
+					constexpr std::uint32_t kDisplacement = 0x1;
+
+					if (waterShaderProperty->waterFlags & kDisplacement)
+						continue;
 #endif
+				}
 
 				// Let base pass, we'll filter below
 				if (!isBase && !isLightingShader && !validEffect && !isWaterShader)
