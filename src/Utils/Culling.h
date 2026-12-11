@@ -15,6 +15,9 @@ namespace Util
 
 		// Whether geometry is kept out of the accumulator (main scene and shadow maps), before any render pass is created
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry);
+
+		// Whether the sun shadow casters are still needed by the godray cascades
+		bool KeepsGodrayCasters();
 #endif
 	}
 }

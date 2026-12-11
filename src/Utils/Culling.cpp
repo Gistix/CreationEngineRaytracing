@@ -91,6 +91,11 @@ namespace Util
 		}
 
 		// Sun cascades sampled by NVGodrays ("gr maxcascade", default 2); cascade 0 holds occluders near the camera
+		bool KeepsGodrayCasters()
+		{
+			return Scene::GetSingleton()->m_Settings.ExperimentalSettings.GodrayShadows && RE::NVGodrays::IsEnabled();
+		}
+
 		static bool IsGodrayCascade(const RE::BSShaderAccumulator* accumulator)
 		{
 			static constexpr uint32_t GodrayCascadeCount = 2;

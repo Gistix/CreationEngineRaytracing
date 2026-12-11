@@ -1,6 +1,7 @@
 #include "Hooks.h"
 #include "Renderer.h"
 #include "Util.h"
+#include "Types/RE/RE.h"
 
 namespace Hooks
 {
@@ -773,6 +774,142 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	// Precomputed visibility walks (MultiCellVisibilityData::DoQuery jobs). Like Skyrim's AppendVirtual hook, geometry that
+	// path tracing replaces never reaches the visible list, so it's never accumulated. Nodes are still tested (fade and LOD state).
+	// Walk 0 is the main camera; the bounds of its visible geometry are the receivers of the sun shadow caster query.
+	// Walk 1 collects the dynamic sun shadow casters for BSPreCulledObjects::AddToShadowCullingGroup.
+	// While the godray cascades render, walk 1 is left alone and walk 0 still tests culled geometry, so the shadow casters
+	// match the game's. Otherwise culled geometry skips its test and counts as visible for the node's flag and the bounds.
+	namespace Previs
+	{
+		using VisibleEntry = RE::BSPrecomputedVisibility::VisibleEntry;
+		using FadeGeometryContext = RE::BSPrecomputedVisibility::FadeGeometryContext;
+
+		enum class CullMode
+		{
+			kNone,  // Original behavior
+			kSkip,  // Culled geometry skips the occlusion test, and counts as visible
+			kTest   // Culled geometry is tested for the shadow receiver bounds, but stays out of the visible list
+		};
+
+		static bool ShouldCull(RE::BSGeometry* geometry)
+		{
+			return geometry && Util::Culling::ShouldCull(geometry);
+		}
+
+		template <std::size_t I>
+		static CullMode GetCullMode(bool collectsBounds)
+		{
+			if (!Scene::GetSingleton()->ApplyPathTracingCull())
+				return CullMode::kNone;
+
+			if (!Util::Culling::KeepsGodrayCasters())
+				return CullMode::kSkip;
+
+			if constexpr (I == 1)
+				return CullMode::kNone;
+			else
+				return collectsBounds ? CullMode::kTest : CullMode::kSkip;
+		}
+
+		static void AppendBounds(RE::BSTArray<RE::NiPoint3>* bounds, const RE::NiPoint3& min, const RE::NiPoint3& max)
+		{
+			if (!bounds)
+				return;
+
+			bounds->push_back(min);
+			bounds->push_back(max);
+		}
+
+		// sub_1421ADEA0 (occlusion buffer) and sub_1421AE5C0, the recursive per object walks
+		template <std::size_t I>
+		struct Walk
+		{
+			static std::uint8_t thunk(const RE::NiCamera* camera, RE::NiAVObject* object, void* occlusion, std::uint8_t onVisible, RE::BSTArray<VisibleEntry>* visible, RE::BSTArray<RE::NiPoint3>* bounds)
+			{
+				const auto& bound = object->worldBound;
+				const bool appCulled = (object->flags.flags & std::to_underlying(RE::NiAVObject::Flag::kAppCulled)) != 0;
+				if (!appCulled && bound.fRadius > 0.0f) {
+					const auto mode = GetCullMode<I>(bounds != nullptr);
+					if (auto* geometry = mode != CullMode::kNone ? object->IsGeometry() : nullptr; geometry && ShouldCull(geometry)) {
+						if (mode == CullMode::kTest) {
+							// The original appends visible geometry to both lists, only its bounds are kept
+							thread_local RE::BSTArray<VisibleEntry> scratch;
+							const auto result = func(camera, object, occlusion, onVisible, &scratch, bounds);
+							scratch.clear();
+							return result;
+						}
+
+						const RE::NiPoint3 extent{ bound.fRadius, bound.fRadius, bound.fRadius };
+						AppendBounds(bounds, bound.center - extent, bound.center + extent);
+						return 1;
+					}
+				}
+
+				return func(camera, object, occlusion, onVisible, visible, bounds);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		using TestOcclusionBuffer = std::uint32_t (*)(void*, const RE::NiPoint3*, const RE::NiPoint3*, std::uint32_t, float*);
+		using TestVisibility = std::uint8_t (*)(void*, const RE::NiPoint3*, const RE::NiPoint3*);
+
+		// sub_1421AD530 and sub_1421ADC30, reimplemented to keep culled geometry out of the visible list
+		template <std::size_t I>
+		struct FadeGeometry
+		{
+			static bool Test(void* occlusion, const RE::NiPoint3* min, const RE::NiPoint3* max)
+			{
+				if constexpr (I == 0) {
+					static REL::Relocation<TestOcclusionBuffer> testAABBVisibility{ REL::VariantID{ 0, 2319633 } };
+					return testAABBVisibility(occlusion, min, max, 0, nullptr) != 0;
+				} else {
+					static REL::Relocation<TestVisibility> testVisibility{ REL::VariantID{ 0, 2319607 } };
+					return testVisibility(occlusion, min, max) != 0;
+				}
+			}
+
+			static void thunk(RE::BSFadeNode* node, FadeGeometryContext* context)
+			{
+				auto* bounds = *context->bounds;
+
+				const auto mode = GetCullMode<I>(bounds != nullptr);
+				if (mode == CullMode::kNone) {
+					func(node, context);
+					return;
+				}
+
+				auto* visible = *context->visible;
+				auto& min = *context->min;
+				auto& max = *context->max;
+
+				for (auto& entry : node->geomArray) {
+					auto* geometry = entry.geometry.get();
+					bool isVisible = false;  // Visible for the bounds and the node's flag
+					bool isCulled = false;
+
+					const float radius = entry.bound.fRadius;
+					if ((entry.flags & 1) == 0 && radius > 0.0f) {
+						const RE::NiPoint3 extent{ radius, radius, radius };
+						min = entry.bound.center - extent;
+						max = entry.bound.center + extent;
+
+						isCulled = ShouldCull(geometry);
+						isVisible = isCulled && mode == CullMode::kSkip ? true : Test(*context->occlusion, &min, &max);
+					}
+
+					visible->push_back({ geometry, isVisible && !isCulled ? entry.flags : entry.flags | 1, 0 });
+
+					if (isVisible)
+						AppendBounds(bounds, min, max);
+
+					*context->anyVisible = *context->anyVisible || isVisible;
+				}
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
 #endif
 
 	void InstallEarly()
@@ -900,6 +1037,14 @@ namespace Hooks
 			// BSShaderAccumulator::RegisterObject
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShaderAccumulator[0] };
 			BSShaderAccumulator_RegisterObject::func = vtbl.write_vfunc(0x2D, BSShaderAccumulator_RegisterObject::thunk);
+		}
+
+		// Main camera precomputed visibility, NG/AE only (no OG IDs)
+		if (!REX::FModule::IsRuntimeOG()) {
+			stl::detour_thunk<Previs::Walk<0>>(REL::VariantID{ 0, 2317412 });
+			stl::detour_thunk<Previs::Walk<1>>(REL::VariantID{ 0, 2317414 });
+			stl::detour_thunk<Previs::FadeGeometry<0>>(REL::VariantID{ 0, 2317408 });
+			stl::detour_thunk<Previs::FadeGeometry<1>>(REL::VariantID{ 0, 2317410 });
 		}
 
 		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(RE::ID::BSBatchRenderer::RenderPassImmediately);
