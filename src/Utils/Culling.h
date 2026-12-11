@@ -16,8 +16,31 @@ namespace Util
 		// Whether geometry is kept out of the accumulator (main scene and shadow maps), before any render pass is created
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry);
 
-		// Whether the sun shadow casters are still needed by the godray cascades
-		bool KeepsGodrayCasters();
+		// Precomputed visibility walks: culled geometry never reaches the visible list (like Skyrim's AppendVirtual hook).
+		// While godray cascades render, shadow casters and receivers are kept as the game computes them.
+		namespace Previs
+		{
+			enum class Walk
+			{
+				kMain,
+				kShadowCaster
+			};
+
+			enum class CullMode
+			{
+				kNone,  // Original
+				kSkip,  // Culled geometry skips its test, counts as visible
+				kTest   // Culled geometry is tested, only for the shadow receiver bounds
+			};
+
+			CullMode GetCullMode(Walk walk, bool collectsBounds);
+
+			// std::nullopt when the original walk handles the object
+			std::optional<bool> TestCulledObject(Walk walk, RE::NiAVObject* object, void* occlusion, RE::BSPrecomputedVisibility::VisibleBounds* bounds);
+
+			// One BSFadeNode flattened geometry entry
+			void TestFadeGeometry(Walk walk, CullMode mode, RE::BSPrecomputedVisibility::FadeGeometryContext* context, const RE::BSFadeNode::FlattenedGeometryData& entry);
+		}
 #endif
 	}
 }

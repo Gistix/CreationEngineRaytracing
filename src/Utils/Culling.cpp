@@ -91,7 +91,8 @@ namespace Util
 		}
 
 		// Sun cascades sampled by NVGodrays ("gr maxcascade", default 2); cascade 0 holds occluders near the camera
-		bool KeepsGodrayCasters()
+		// Whether the sun shadow casters are still needed by the godray cascades
+		static bool KeepsGodrayCasters()
 		{
 			return Scene::GetSingleton()->m_Settings.ExperimentalSettings.GodrayShadows && RE::NVGodrays::IsEnabled();
 		}
@@ -142,6 +143,102 @@ namespace Util
 		{
 			return geometry && Scene::GetSingleton()->ApplyPathTracingCull() &&
 			       IsCulledRegistration(accumulator) && ShouldCull(geometry);
+		}
+
+		namespace Previs
+		{
+			using VisibleBounds = RE::BSPrecomputedVisibility::VisibleBounds;
+
+			CullMode GetCullMode(Walk walk, bool collectsBounds)
+			{
+				if (!Scene::GetSingleton()->ApplyPathTracingCull())
+					return CullMode::kNone;
+
+				if (!KeepsGodrayCasters())
+					return CullMode::kSkip;
+
+				if (walk == Walk::kShadowCaster)
+					return CullMode::kNone;
+
+				return collectsBounds ? CullMode::kTest : CullMode::kSkip;
+			}
+
+			static bool ShouldCullGeometry(RE::BSGeometry* geometry)
+			{
+				return geometry && ShouldCull(geometry);
+			}
+
+			static bool Test(Walk walk, void* occlusion, const RE::NiPoint3* min, const RE::NiPoint3* max)
+			{
+				if (walk == Walk::kMain) {
+					using func_t = std::uint32_t (*)(void*, const RE::NiPoint3*, const RE::NiPoint3*, std::uint32_t, float*);
+					static REL::Relocation<func_t> func{ RE::ID::Umbra::OcclusionBuffer::TestAABBVisibility };
+					return func(occlusion, min, max, 0, nullptr) != 0;
+				}
+
+				using func_t = std::uint8_t (*)(void*, const RE::NiPoint3*, const RE::NiPoint3*);
+				static REL::Relocation<func_t> func{ RE::ID::BSPrecomputedVisibility::TestShadowCasterAABB };
+				return func(occlusion, min, max) != 0;
+			}
+
+			static void AppendBounds(VisibleBounds* bounds, const RE::NiPoint3& min, const RE::NiPoint3& max)
+			{
+				if (!bounds)
+					return;
+
+				bounds->push_back(min);
+				bounds->push_back(max);
+			}
+
+			std::optional<bool> TestCulledObject(Walk walk, RE::NiAVObject* object, void* occlusion, VisibleBounds* bounds)
+			{
+				const auto& bound = object->worldBound;
+				const bool appCulled = (object->flags.flags & std::to_underlying(RE::NiAVObject::Flag::kAppCulled)) != 0;
+				if (appCulled || bound.fRadius <= 0.0f)
+					return std::nullopt;
+
+				const auto mode = GetCullMode(walk, bounds != nullptr);
+				if (mode == CullMode::kNone || !ShouldCullGeometry(object->IsGeometry()))
+					return std::nullopt;
+
+				// Same AABB as the original
+				const RE::NiPoint3 extent{ bound.fRadius, bound.fRadius, bound.fRadius };
+				const RE::NiPoint3 min = bound.center - extent;
+				const RE::NiPoint3 max = bound.center + extent;
+
+				const bool isVisible = mode == CullMode::kSkip || Test(walk, occlusion, &min, &max);
+				if (isVisible)
+					AppendBounds(bounds, min, max);
+
+				return isVisible;
+			}
+
+			void TestFadeGeometry(Walk walk, CullMode mode, RE::BSPrecomputedVisibility::FadeGeometryContext* context, const RE::BSFadeNode::FlattenedGeometryData& entry)
+			{
+				auto* geometry = entry.geometry.get();
+				auto& min = *context->min;
+				auto& max = *context->max;
+
+				bool isVisible = false;
+				bool isCulled = false;
+
+				const float radius = entry.bound.fRadius;
+				if ((entry.flags & 1) == 0 && radius > 0.0f) {
+					const RE::NiPoint3 extent{ radius, radius, radius };
+					min = entry.bound.center - extent;
+					max = entry.bound.center + extent;
+
+					isCulled = ShouldCullGeometry(geometry);
+					isVisible = isCulled && mode == CullMode::kSkip ? true : Test(walk, *context->occlusion, &min, &max);
+				}
+
+				(*context->visible)->push_back({ geometry, isVisible && !isCulled ? entry.flags : entry.flags | 1 });
+
+				if (isVisible)
+					AppendBounds(*context->bounds, min, max);
+
+				*context->anyVisible = *context->anyVisible || isVisible;
+			}
 		}
 #endif
 	}

@@ -774,157 +774,56 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	// Precomputed visibility walks (MultiCellVisibilityData::DoQuery jobs). Like Skyrim's AppendVirtual hook, geometry that
-	// path tracing replaces never reaches the visible list, so it's never accumulated. Nodes are still tested (fade and LOD state).
-	// Walk 0 is the main camera; the bounds of its visible geometry are the receivers of the sun shadow caster query.
-	// Walk 1 collects the dynamic sun shadow casters for BSPreCulledObjects::AddToShadowCullingGroup.
-	// While the godray cascades render, walk 1 is left alone and walk 0 still tests culled geometry, so the shadow casters
-	// match the game's. Otherwise culled geometry skips its test and counts as visible for the node's flag and the bounds.
+	// Precomputed visibility walks, see Util::Culling::Previs
 	namespace Previs
 	{
-		using VisibleObjects = RE::BSPrecomputedVisibility::VisibleObjects;
-		using VisibleBounds = RE::BSPrecomputedVisibility::VisibleBounds;
+		using Util::Culling::Previs::CullMode;
+		using Util::Culling::Previs::Walk;
 		using FadeGeometryContext = RE::BSPrecomputedVisibility::FadeGeometryContext;
-		using FlattenedGeometryData = RE::BSFadeNode::FlattenedGeometryData;
 
-		enum class CullMode
+		// Recursive object walk
+		template <Walk W>
+		struct WalkObject
 		{
-			kNone,  // Original behavior
-			kSkip,  // Culled geometry skips the occlusion test, and counts as visible
-			kTest   // Culled geometry is tested for the shadow receiver bounds, but stays out of the visible list
-		};
-
-		static bool ShouldCull(RE::BSGeometry* geometry)
-		{
-			return geometry && Util::Culling::ShouldCull(geometry);
-		}
-
-		template <std::size_t I>
-		static CullMode GetCullMode(bool collectsBounds)
-		{
-			if (!Scene::GetSingleton()->ApplyPathTracingCull())
-				return CullMode::kNone;
-
-			if (!Util::Culling::KeepsGodrayCasters())
-				return CullMode::kSkip;
-
-			if constexpr (I == 1)
-				return CullMode::kNone;
-			else
-				return collectsBounds ? CullMode::kTest : CullMode::kSkip;
-		}
-
-		// The walk's AABB test: the Umbra occlusion buffer for the main camera, the shadow caster query's visibility for walk 1
-		template <std::size_t I>
-		static bool Test(void* occlusion, const RE::NiPoint3* min, const RE::NiPoint3* max)
-		{
-			if constexpr (I == 0) {
-				using func_t = std::uint32_t (*)(void*, const RE::NiPoint3*, const RE::NiPoint3*, std::uint32_t, float*);
-				static REL::Relocation<func_t> func{ RE::ID::Umbra::OcclusionBuffer::TestAABBVisibility };
-				return func(occlusion, min, max, 0, nullptr) != 0;
-			} else {
-				using func_t = std::uint8_t (*)(void*, const RE::NiPoint3*, const RE::NiPoint3*);
-				static REL::Relocation<func_t> func{ RE::ID::BSPrecomputedVisibility::TestShadowCasterAABB };
-				return func(occlusion, min, max) != 0;
-			}
-		}
-
-		static void AppendBounds(VisibleBounds* bounds, const RE::NiPoint3& min, const RE::NiPoint3& max)
-		{
-			if (!bounds)
-				return;
-
-			bounds->push_back(min);
-			bounds->push_back(max);
-		}
-
-		// Recursive per object walks, for the main camera (0) and the sun shadow casters (1)
-		template <std::size_t I>
-		struct Walk
-		{
-			static std::uint8_t thunk(const RE::NiCamera* camera, RE::NiAVObject* object, void* occlusion, std::uint8_t onVisible, VisibleObjects* visible, VisibleBounds* bounds)
+			static std::uint8_t thunk(const RE::NiCamera* camera, RE::NiAVObject* object, void* occlusion, std::uint8_t onVisible, RE::BSPrecomputedVisibility::VisibleObjects* visible, RE::BSPrecomputedVisibility::VisibleBounds* bounds)
 			{
-				const auto& bound = object->worldBound;
-				const bool appCulled = (object->flags.flags & std::to_underlying(RE::NiAVObject::Flag::kAppCulled)) != 0;
-				if (!appCulled && bound.fRadius > 0.0f) {
-					const auto mode = GetCullMode<I>(bounds != nullptr);
-					if (auto* geometry = mode != CullMode::kNone ? object->IsGeometry() : nullptr; geometry && ShouldCull(geometry)) {
-						// Same AABB as the original for a leaf, only the bounds of visible geometry are kept
-						const RE::NiPoint3 extent{ bound.fRadius, bound.fRadius, bound.fRadius };
-						const RE::NiPoint3 min = bound.center - extent;
-						const RE::NiPoint3 max = bound.center + extent;
-
-						const bool isVisible = mode == CullMode::kSkip || Test<I>(occlusion, &min, &max);
-						if (isVisible)
-							AppendBounds(bounds, min, max);
-
-						return isVisible;
-					}
-				}
+				if (const auto isVisible = Util::Culling::Previs::TestCulledObject(W, object, occlusion, bounds))
+					return *isVisible;
 
 				return func(camera, object, occlusion, onVisible, visible, bounds);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// One BSFadeNode flattened geometry entry, matching the original apart from culled geometry staying out of the visible list
-		template <std::size_t I>
-		static void TestFadeGeometry(FadeGeometryContext* context, const FlattenedGeometryData& entry, CullMode mode)
-		{
-			auto* geometry = entry.geometry.get();
-			auto& min = *context->min;
-			auto& max = *context->max;
-
-			bool isVisible = false;  // Visible for the bounds and the node's flag
-			bool isCulled = false;
-
-			const float radius = entry.bound.fRadius;
-			if ((entry.flags & 1) == 0 && radius > 0.0f) {
-				const RE::NiPoint3 extent{ radius, radius, radius };
-				min = entry.bound.center - extent;
-				max = entry.bound.center + extent;
-
-				isCulled = ShouldCull(geometry);
-				isVisible = isCulled && mode == CullMode::kSkip ? true : Test<I>(*context->occlusion, &min, &max);
-			}
-
-			(*context->visible)->push_back({ geometry, isVisible && !isCulled ? entry.flags : entry.flags | 1 });
-
-			if (isVisible)
-				AppendBounds(*context->bounds, min, max);
-
-			*context->anyVisible = *context->anyVisible || isVisible;
-		}
-
-		// NG/AE: loop over the node's flattened geometry
-		template <std::size_t I>
+		// NG/AE: loops over the entries
+		template <Walk W>
 		struct FadeGeometry
 		{
 			static void thunk(RE::BSFadeNode* node, FadeGeometryContext* context)
 			{
-				const auto mode = GetCullMode<I>(*context->bounds != nullptr);
+				const auto mode = Util::Culling::Previs::GetCullMode(W, *context->bounds != nullptr);
 				if (mode == CullMode::kNone) {
 					func(node, context);
 					return;
 				}
 
 				for (auto& entry : node->geomArray)
-					TestFadeGeometry<I>(context, entry, mode);
+					Util::Culling::Previs::TestFadeGeometry(W, mode, context, entry);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// OG: called by the walk for each entry, returning false stops the loop
-		template <std::size_t I>
+		// OG: called per entry
+		template <Walk W>
 		struct FadeGeometryEntry
 		{
-			static bool thunk(FadeGeometryContext* context, const FlattenedGeometryData* entry)
+			static bool thunk(FadeGeometryContext* context, const RE::BSFadeNode::FlattenedGeometryData* entry)
 			{
-				const auto mode = GetCullMode<I>(*context->bounds != nullptr);
+				const auto mode = Util::Culling::Previs::GetCullMode(W, *context->bounds != nullptr);
 				if (mode == CullMode::kNone)
 					return func(context, entry);
 
-				TestFadeGeometry<I>(context, *entry, mode);
+				Util::Culling::Previs::TestFadeGeometry(W, mode, context, *entry);
 				return true;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -1060,14 +959,14 @@ namespace Hooks
 		}
 
 		// Precomputed visibility walks of the dynamic object query jobs
-		stl::detour_thunk<Previs::Walk<0>>(RE::ID::BSPrecomputedVisibility::TestDynamicObject);
-		stl::detour_thunk<Previs::Walk<1>>(RE::ID::BSPrecomputedVisibility::TestDynamicShadowCaster);
+		stl::detour_thunk<Previs::WalkObject<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestDynamicObject);
+		stl::detour_thunk<Previs::WalkObject<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestDynamicShadowCaster);
 		if (REX::FModule::IsRuntimeOG()) {
-			stl::detour_thunk<Previs::FadeGeometryEntry<0>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
-			stl::detour_thunk<Previs::FadeGeometryEntry<1>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
+			stl::detour_thunk<Previs::FadeGeometryEntry<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
+			stl::detour_thunk<Previs::FadeGeometryEntry<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
 		} else {
-			stl::detour_thunk<Previs::FadeGeometry<0>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
-			stl::detour_thunk<Previs::FadeGeometry<1>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
+			stl::detour_thunk<Previs::FadeGeometry<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
+			stl::detour_thunk<Previs::FadeGeometry<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
 		}
 
 		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(RE::ID::BSBatchRenderer::RenderPassImmediately);
