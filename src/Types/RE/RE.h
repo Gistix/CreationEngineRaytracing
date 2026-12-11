@@ -11,6 +11,4 @@
 #	include "GrassTypeKey.h"
 #	include "GrassInstanceData.h"
 #	include "BSTriShape.h"
-#elif defined(FALLOUT4)
-#	include "Fallout4/BSPrecomputedVisibility.h"
 #endif
