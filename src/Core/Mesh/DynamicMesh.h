@@ -23,6 +23,10 @@ class DynamicMesh : public SkinnedMesh
 #if defined(FALLOUT4)
 	// Bytes per vertex of the engine's half-precision dynamic positions.
 	uint32_t m_DynamicStride = 0;
+
+	// Raw half data from the last conversion; most morph data is unchanged between frames, and comparing it
+	// is far cheaper than widening every vertex.
+	eastl::vector<uint8_t> m_SourceData;
 #endif
 public:
 	DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::ICommandList* commandList);

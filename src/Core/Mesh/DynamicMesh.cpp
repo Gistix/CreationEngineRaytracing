@@ -193,6 +193,13 @@ void DynamicMesh::UpdateDynamicData(void* dynamicData, uint32_t dataSize)
 	// Widen half xyz(w) to the float4 layout; w carries tangent.x like the static half4 positions.
 	const uint32_t vertexCount = std::min(m_VertexCount, dataSize / m_DynamicStride);
 	const auto* source = static_cast<const uint8_t*>(dynamicData);
+
+	const size_t sourceSize = static_cast<size_t>(vertexCount) * m_DynamicStride;
+	if (m_SourceData.size() == sourceSize && std::memcmp(m_SourceData.data(), source, sourceSize) == 0)
+		return;
+
+	m_SourceData.assign(source, source + sourceSize);
+
 	auto* destination = reinterpret_cast<float4*>(m_DynamicData.data());
 	const bool hasW = m_DynamicStride >= 8;
 

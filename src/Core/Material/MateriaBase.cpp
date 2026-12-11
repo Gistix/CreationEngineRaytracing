@@ -30,6 +30,7 @@ MaterialBase::~MaterialBase()
 void MaterialBase::SetManager(const eastl::shared_ptr<MaterialManager>& managerPtr)
 {
 	m_Manager = managerPtr;
+	m_ManagerRaw = managerPtr.get();
 }
 
 void MaterialBase::UpdateData(RE::BSShaderMaterial* shaderMaterial)
@@ -62,7 +63,7 @@ void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 	UpdateTextures(shaderMaterial);
 
 	// Write skips unchanged data, so an update that changed nothing uploads nothing.
-	auto manager = m_Manager.lock();
+	auto* manager = m_ManagerRaw;
 	if (!manager) {
 		logger::error("Missing material manager during material update");
 		return;

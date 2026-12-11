@@ -87,6 +87,9 @@ struct MaterialBase
 
 	eastl::weak_ptr<MaterialManager> m_Manager;
 
+	// SceneGraph owns the manager and outlives every per-frame Update; avoids a contended weak_ptr lock per material per frame
+	MaterialManager* m_ManagerRaw = nullptr;
+
 	// Material buffer offset
 	uint64_t m_Offset = 0;
 
