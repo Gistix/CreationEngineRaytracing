@@ -52,7 +52,7 @@ void Main(uint2 idx : SV_DispatchThreadID)
     const float2 giUV = screenUV * Raytracing.ResolutionScale;
 
     // Reconstruct material factors and geometric attributes at render resolution.
-    const float depth = FullResDepth.SampleLevel(PointClampSampler, screenUV, 0);
+    const float depth = GameDepthToClipDepth(FullResDepth.SampleLevel(PointClampSampler, screenUV, 0));
     float depthVS = ScreenToViewDepth(depth, Camera.CameraData);
     float3 positionVS = ScreenToViewPosition(screenUV, depthVS, Camera.NDCToView);
     float3 viewDirection = normalize(-ViewToWorldPosition(positionVS, Camera.ViewInverse));

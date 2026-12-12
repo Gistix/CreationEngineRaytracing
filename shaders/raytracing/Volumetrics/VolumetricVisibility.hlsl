@@ -85,7 +85,11 @@ void TileDepthMain(uint3 DTid : SV_DispatchThreadID)
         for (uint x = 0; x < pixelSize; x += stride)
         {
             const uint2 pixel = min(base + uint2(x, y), maxPixel);
+#if defined(GAME_DEPTH)
+            const float depth = GameDepthToClipDepth(Depth[pixel]);
+#else
             const float depth = Depth[pixel];
+#endif
             const float viewDepth = depth >= SKY_Z ? kSkyViewDepth : ScreenToViewDepth(depth, Camera.CameraData);
             maxDepth = max(maxDepth, viewDepth);
         }

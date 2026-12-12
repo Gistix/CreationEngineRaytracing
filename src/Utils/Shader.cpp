@@ -133,6 +133,10 @@ namespace Util
 			auto instanceMask = InstanceMask::All & ~InstanceMask::Water;
 			defines.emplace_back(L"INSTANCE_MASK", instanceMask);
 
+			// Path tracing binds its own depth instead of the game's
+			if (settings.GeneralSettings.Mode != Mode::PathTracing)
+				defines.emplace_back(L"GAME_DEPTH", L"1");
+
 			return defines;
 		}
 

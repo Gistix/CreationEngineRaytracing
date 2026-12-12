@@ -71,6 +71,17 @@ float Remap(float x, float min, float max)
     return clamp(min + saturate(x) * (max - min), min, max);
 }
 
+// Converts the game's depth buffer to world projection depth. Fallout 4 renders first person in [0, 0.01] and
+// the world in [0.01, 1]; first person clamps to the near plane, which FP_VIEW_Z rejects.
+float GameDepthToClipDepth(const float gameDepth)
+{
+#if defined(FALLOUT4)
+    return saturate((gameDepth - 0.01f) / 0.99f);
+#else
+    return gameDepth;
+#endif
+}
+
 float ScreenToViewDepth(const float screenDepth, float4 cameraData)
 {
 	return (cameraData.w / (-screenDepth * cameraData.z + cameraData.x));
@@ -204,7 +215,7 @@ float3 GetWorldPosition(const int2 id, const float depth)
 
 float GetDepthClamped(const Texture2D<float> depth, in int2 id)
 {
-    return depth[clamp(id, int2(0, 0), (int2)Camera.RenderSize)];
+    return GameDepthToClipDepth(depth[clamp(id, int2(0, 0), (int2)Camera.RenderSize)]);
 }
 
 // https://atyuwen.github.io/posts/normal-reconstruction/

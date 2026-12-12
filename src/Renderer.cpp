@@ -372,12 +372,16 @@ nvrhi::ITexture* Renderer::GetDepthTexture() {
 }
 
 nvrhi::ITexture* Renderer::GetMotionVectorTexture() {
-#if defined(SKYRIM)
 	if (!m_MotionVectorTexture) {
+#if defined(SKYRIM)
 		auto& renderTargets = RE::BSGraphics::Renderer::GetSingleton()->GetRuntimeData().renderTargets;
 		m_MotionVectorTexture = ShareTexture(reinterpret_cast<ID3D11Texture2D*>(renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].texture), "Motion Vector");
-	}
+#elif defined(FALLOUT4)
+		auto& renderTarget = RE::BSGraphics::RenderTargetManager::GetSingleton()->GetRenderTarget(std::to_underlying(RE::BSGraphics::RenderTargetID::kGBufferMotionVectors));
+		m_MotionVectorTexture = ShareTexture(reinterpret_cast<ID3D11Texture2D*>(renderTarget.texture), "Motion Vector");
 #endif
+	}
+
 	return m_MotionVectorTexture;
 }
 
@@ -640,16 +644,14 @@ void Renderer::InitReSTIRGI()
 	logger::info("ReSTIR GI resources created ({}x{})", width, height);
 }
 
-void Renderer::SetRenderTargets(void* albedo, void* normalRoughness, [[maybe_unused]] void* gnmao)
+void Renderer::SetRenderTargets(void* albedo, void* normalRoughness, void* gnmao)
 {
 	if (!m_RenderTargets)
 		m_RenderTargets = eastl::make_unique<RenderTargets>();
 
 	m_RenderTargets->albedo = WrapNativeTexture(albedo, "Albedo RenderTarget");
 	m_RenderTargets->normalRoughness = WrapNativeTexture(normalRoughness, "Normal Roughness RenderTarget");
-#if defined(SKYRIM)
 	m_RenderTargets->gnmao = WrapNativeTexture(gnmao, "GNMAO RenderTarget");
-#endif
 }
 
 void Renderer::SetResolution(uint2 resolution)

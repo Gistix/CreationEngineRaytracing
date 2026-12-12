@@ -62,7 +62,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     OutMotionVectors[pixelPos] = PrimaryMotionVectors.SampleLevel(PointClampSampler, sourceUV, 0);
 
 #if defined(NRD) || defined(DLSS_RR)
-    const float depth = DepthTexture.SampleLevel(PointClampSampler, sourceUV, 0);
+    const float depth = GameDepthToClipDepth(DepthTexture.SampleLevel(PointClampSampler, sourceUV, 0));
     float depthVS = ScreenToViewDepth(depth, Camera.CameraData);
 #endif
 
