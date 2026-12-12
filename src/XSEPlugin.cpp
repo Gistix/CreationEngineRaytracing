@@ -10,6 +10,7 @@ std::list<std::string> errors;
 
 bool Load();
 
+#if defined(SKYRIM)
 void InitializeLog([[maybe_unused]] spdlog::level::level_enum a_level = spdlog::level::info)
 {
 #ifndef NDEBUG
@@ -33,6 +34,7 @@ void InitializeLog([[maybe_unused]] spdlog::level::level_enum a_level = spdlog::
 	spdlog::set_default_logger(std::move(log));
 	spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] [%s:%#] %v");
 }
+#endif
 
 void MessageHandler(CESE::MessagingInterface::Message* message)
 {
@@ -142,10 +144,9 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 #ifndef NDEBUG
 	while (!REX::W32::IsDebuggerPresent()) {};
 #endif
-	InitializeLog();
-	logger::info("Loaded {} {}", Plugin::NAME, Plugin::VERSION.string());
-	AgilitySDK::Initialize();
+	// Creates the log file; must come first, the save folder name in its path is unknown until then
 	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 128 });
+	AgilitySDK::Initialize();
 	return Load();
 }
 
