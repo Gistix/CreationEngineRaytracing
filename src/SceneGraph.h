@@ -263,6 +263,9 @@ public:
 
 	inline const auto& GetDirectMeshes() { return m_Meshes; }
 
+	// CERT holds a visible mesh for this geometry. Read on the render thread outside SceneGraph::Update.
+	bool HasVisibleMesh(RE::BSGeometry* geometry) const;
+
 	inline const auto& GetOwnerClusters() { return m_OwnerClusters; }
 	inline const auto& GetOrphanClusters() { return m_OrphanClusters; }
 	inline const auto& GetSubIndexSegmentClusters() { return m_SubIndexSegmentClusters; }

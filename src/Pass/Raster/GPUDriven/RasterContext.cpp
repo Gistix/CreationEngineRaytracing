@@ -1,0 +1,666 @@
+#include "RasterContext.h"
+#include "Renderer.h"
+#include "Scene.h"
+#include "Pass/Raytracing/Common/SceneTLAS.h"
+#include "Utils/Math.h"
+
+namespace Pass::Raster::GPUDriven
+{
+	namespace
+	{
+		constexpr uint32_t kDrawGranularity = 4096;
+		constexpr uint32_t kOccludedBitsSize = ((Constants::NUM_MESHES_MAX + 31) / 32) * 4;
+
+		struct DrawPushConstants
+		{
+			uint32_t drawIndex;  // overwritten per draw by the indirect command signature
+			uint32_t viewIndex;
+		};
+
+		struct HiZPushConstants
+		{
+			uint2 srcSize;
+			uint2 dstSize;
+		};
+
+		nvrhi::ShaderHandle Compile(nvrhi::IDevice* device, const wchar_t* path, const eastl::vector<DxcDefine>& defines, ShaderStage stage, nvrhi::ShaderType type, const wchar_t* entryPoint, const char* name)
+		{
+			winrt::com_ptr<IDxcBlob> blob;
+			ShaderUtils::CompileShader(blob, path, defines, stage, entryPoint);
+			if (!blob)
+				return nullptr;
+
+			return device->createShader({ type, "", name }, blob->GetBufferPointer(), blob->GetBufferSize());
+		}
+	}
+
+	Context::Context(Renderer* renderer) :
+		m_Renderer(renderer)
+	{
+		auto* device = renderer->GetDevice();
+
+		m_RaytracingData = eastl::make_unique<RaytracingData>();
+		m_RaytracingBuffer = device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
+			sizeof(RaytracingData), "GPU Driven Raytracing Data", Constants::MAX_CB_VERSIONS));
+
+		m_CullConstants = device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
+			sizeof(RasterCullConstants), "GPU Driven Cull Constants", Constants::MAX_CB_VERSIONS));
+
+		m_ViewBuffer = device->createBuffer(nvrhi::BufferDesc()
+			.setByteSize(kMaxViews * sizeof(RasterView))
+			.setStructStride(sizeof(RasterView))
+			.setDebugName("GPU Driven Views")
+			.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource));
+
+		m_OccludedBits = device->createBuffer(nvrhi::BufferDesc()
+			.setByteSize(kOccludedBitsSize)
+			.setCanHaveRawViews(true)
+			.setCanHaveUAVs(true)
+			.setDebugName("GPU Driven Occluded Bits")
+			.enableAutomaticStateTracking(nvrhi::ResourceStates::UnorderedAccess));
+
+		m_LinearWrapSampler = device->createSampler(nvrhi::SamplerDesc().setAllAddressModes(nvrhi::SamplerAddressMode::Wrap).setAllFilters(true));
+		m_LinearClampSampler = device->createSampler(nvrhi::SamplerDesc().setAllAddressModes(nvrhi::SamplerAddressMode::Clamp).setAllFilters(true));
+		m_PointWrapSampler = device->createSampler(nvrhi::SamplerDesc().setAllAddressModes(nvrhi::SamplerAddressMode::Wrap).setAllFilters(false));
+	}
+
+	void Context::SetTargets(const RasterTargets& targets)
+	{
+		m_Targets = targets;
+
+		void* gbuffer[] = { targets.albedo, targets.normal, targets.material, targets.auxA, targets.specTint, targets.motionVectors };
+		const char* names[] = { "GPU Driven Albedo", "GPU Driven Normal", "GPU Driven Material", "GPU Driven AuxA", "GPU Driven SpecTint", "GPU Driven Motion Vectors" };
+
+		// Common: D3D11 reads them after the shared fence, so every command list hands them back in COMMON
+		constexpr auto kShared = nvrhi::ResourceStates::Common;
+
+		for (size_t i = 0; i < std::size(gbuffer); i++)
+			m_GBufferTargets[i] = gbuffer[i] ? Renderer::WrapNativeTexture(gbuffer[i], names[i], kShared) : nullptr;
+
+		m_SharedDepth = targets.depth ? Renderer::WrapNativeTexture(targets.depth, "GPU Driven Depth", kShared) : nullptr;
+		m_SharedShadowDepth = targets.shadowDepth ? Renderer::WrapNativeTexture(targets.shadowDepth, "GPU Driven Shadow Depth", kShared) : nullptr;
+
+		m_GBufferFramebuffer = nullptr;
+		for (auto& pipeline : m_GBufferPipelines)
+			pipeline = nullptr;
+
+		// The shadow depth array follows the caller's size
+		m_ShadowDepth = nullptr;
+		m_ShadowFramebuffers.clear();
+	}
+
+	void Context::ResolutionChanged()
+	{
+		m_MainDepth = nullptr;
+		m_MainDepthFramebuffer = nullptr;
+		m_HiZ = nullptr;
+		m_HiZBindingSets.clear();
+		m_GBufferFramebuffer = nullptr;
+
+		for (auto& pipelines : m_DepthPipelines)
+			for (auto& pipeline : pipelines)
+				pipeline = nullptr;
+
+		for (auto& pipeline : m_GBufferPipelines)
+			pipeline = nullptr;
+	}
+
+	void Context::CreatePipelines()
+	{
+		auto* device = m_Renderer->GetDevice();
+
+		// Culling
+		{
+			m_CullBindingLayout = device->createBindingLayout(nvrhi::BindingLayoutDesc()
+				.setVisibility(nvrhi::ShaderType::Compute)
+				.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0))
+				.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(1))
+				.addItem(nvrhi::BindingLayoutItem::RawBuffer_SRV(0))         // MeshSlotRemap
+				.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1))  // Meshes
+				.addItem(nvrhi::BindingLayoutItem::RawBuffer_SRV(2))         // Properties
+				.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(3))  // InstanceBounds
+				.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(4))  // Views
+				.addItem(nvrhi::BindingLayoutItem::Texture_SRV(5))           // HiZ
+				.addItem(nvrhi::BindingLayoutItem::RawBuffer_SRV(6))         // Materials
+				.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0))  // Args
+				.addItem(nvrhi::BindingLayoutItem::RawBuffer_UAV(1)));       // OccludedBits
+
+			m_CullShader = Compile(device, L"data/shaders/GPUDriven/Cull.hlsl", {}, ShaderStage::Compute, nvrhi::ShaderType::Compute, L"Main", "Main");
+			if (m_CullShader)
+				m_CullPipeline = device->createComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(m_CullShader).addBindingLayout(m_CullBindingLayout));
+
+			m_CullBindingSetDirty.fill(true);
+		}
+
+		// HiZ
+		{
+			m_HiZBindingLayout = device->createBindingLayout(nvrhi::BindingLayoutDesc()
+				.setVisibility(nvrhi::ShaderType::Compute)
+				.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(HiZPushConstants)))
+				.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0))
+				.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0)));
+
+			m_HiZShader = Compile(device, L"data/shaders/GPUDriven/HiZ.hlsl", {}, ShaderStage::Compute, nvrhi::ShaderType::Compute, L"Main", "Main");
+			if (m_HiZShader)
+				m_HiZPipeline = device->createComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(m_HiZShader).addBindingLayout(m_HiZBindingLayout));
+
+			m_HiZBindingSets.clear();
+		}
+
+		// Depth resolve
+		{
+			m_ResolveBindingLayout = device->createBindingLayout(nvrhi::BindingLayoutDesc()
+				.setVisibility(nvrhi::ShaderType::Compute)
+				.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(uint2)))
+				.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0))
+				.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0)));
+
+			m_ResolveShader = Compile(device, L"data/shaders/GPUDriven/DepthResolve.hlsl", {}, ShaderStage::Compute, nvrhi::ShaderType::Compute, L"Main", "Main");
+			if (m_ResolveShader)
+				m_ResolvePipeline = device->createComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(m_ResolveShader).addBindingLayout(m_ResolveBindingLayout));
+		}
+
+		// Raster
+		{
+			nvrhi::BindingLayoutDesc layoutDesc;
+			layoutDesc.visibility = nvrhi::ShaderType::All;
+			layoutDesc.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(1),
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(2),
+				nvrhi::BindingLayoutItem::PushConstants(3, sizeof(DrawPushConstants)),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2),
+				nvrhi::BindingLayoutItem::RawBuffer_SRV(3),
+				nvrhi::BindingLayoutItem::RawBuffer_SRV(4),
+				nvrhi::BindingLayoutItem::Texture_SRV(5),
+				nvrhi::BindingLayoutItem::Texture_SRV(6),
+				nvrhi::BindingLayoutItem::Texture_SRV(7),
+				nvrhi::BindingLayoutItem::Texture_SRV(8),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(9),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(10),
+				nvrhi::BindingLayoutItem::Sampler(0),
+				nvrhi::BindingLayoutItem::Sampler(1),
+				nvrhi::BindingLayoutItem::Sampler(2)
+			};
+			m_GraphicsBindingLayout = device->createBindingLayout(layoutDesc);
+
+			const wchar_t* depthPath = L"data/shaders/GPUDriven/Depth.hlsl";
+			m_DepthVS = Compile(device, depthPath, {}, ShaderStage::Vertex, nvrhi::ShaderType::Vertex, L"MainVS", "MainVS");
+			m_AlphaTestVS = Compile(device, depthPath, { { L"ALPHA_TEST", L"" } }, ShaderStage::Vertex, nvrhi::ShaderType::Vertex, L"MainVS", "MainVS");
+			m_AlphaTestPS = Compile(device, depthPath, { { L"ALPHA_TEST", L"" } }, ShaderStage::Pixel, nvrhi::ShaderType::Pixel, L"AlphaTestPS", "AlphaTestPS");
+
+			const wchar_t* gbufferPath = L"data/shaders/GPUDriven/DeferredGBuffer.hlsl";
+			m_GBufferVS = Compile(device, gbufferPath, { { L"RASTER", L"" } }, ShaderStage::Vertex, nvrhi::ShaderType::Vertex, L"MainVS", "MainVS");
+			m_GBufferPS = Compile(device, gbufferPath, { { L"RASTER", L"" } }, ShaderStage::Pixel, nvrhi::ShaderType::Pixel, L"MainPS", "MainPS");
+
+			m_GraphicsBindingSetDirty.fill(true);
+
+			for (auto& pipelines : m_DepthPipelines)
+				for (auto& pipeline : pipelines)
+					pipeline = nullptr;
+
+			for (auto& pipeline : m_GBufferPipelines)
+				pipeline = nullptr;
+		}
+	}
+
+	void Context::EnsureBuffers(uint32_t numDraws)
+	{
+		const uint32_t maxDraws = Util::Math::DivideRoundUp(eastl::max(numDraws, 1u), kDrawGranularity) * kDrawGranularity;
+		if (m_ArgsBuffer && maxDraws <= m_MaxDraws)
+			return;
+
+		m_MaxDraws = maxDraws;
+
+		// kMaxViews views plus the main view's recovery lists, every class
+		const uint64_t records = uint64_t(kMaxViews + 1) * RasterDrawClass::Count * m_MaxDraws;
+
+		m_ArgsBuffer = m_Renderer->GetDevice()->createBuffer(nvrhi::BufferDesc()
+			.setByteSize(records * sizeof(DrawIndirectCommand))
+			.setStructStride(sizeof(DrawIndirectCommand))
+			.setCanHaveUAVs(true)
+			.setIsDrawIndirectArgs(true)
+			.setDebugName("GPU Driven Indirect Args")
+			.enableAutomaticStateTracking(nvrhi::ResourceStates::IndirectArgument));
+
+		m_CullBindingSetDirty.fill(true);
+
+		logger::info("GPU driven raster: indirect args sized for {} draws ({} MiB)", m_MaxDraws, (records * sizeof(DrawIndirectCommand)) >> 20);
+	}
+
+	void Context::EnsureDepthTargets()
+	{
+		auto* device = m_Renderer->GetDevice();
+
+		if (!m_MainDepth) {
+			const uint2 resolution = m_Renderer->GetResolution();
+
+			m_MainDepth = device->createTexture(nvrhi::TextureDesc()
+				.setWidth(resolution.x)
+				.setHeight(resolution.y)
+				.setFormat(nvrhi::Format::D32)
+				.setIsRenderTarget(true)
+				.setInitialState(nvrhi::ResourceStates::DepthWrite)
+				.setKeepInitialState(true)
+				.setClearValue(nvrhi::Color(1.0f))
+				.setDebugName("GPU Driven Main Depth"));
+
+			m_HiZSize = { eastl::max((resolution.x + 1) / 2, 1u), eastl::max((resolution.y + 1) / 2, 1u) };
+			m_HiZMipCount = static_cast<uint32_t>(std::floor(std::log2(static_cast<float>(eastl::max(m_HiZSize.x, m_HiZSize.y))))) + 1;
+
+			m_HiZ = device->createTexture(nvrhi::TextureDesc()
+				.setWidth(m_HiZSize.x)
+				.setHeight(m_HiZSize.y)
+				.setMipLevels(m_HiZMipCount)
+				.setFormat(nvrhi::Format::R32_FLOAT)
+				.setIsUAV(true)
+				.setInitialState(nvrhi::ResourceStates::ShaderResource)
+				.setKeepInitialState(true)
+				.setDebugName("GPU Driven HiZ"));
+
+			m_HiZNeedsClear = true;
+			m_HiZBindingSets.clear();
+			m_CullBindingSetDirty.fill(true);
+		}
+
+		if (!m_ShadowDepth && m_SharedShadowDepth) {
+			const auto& shared = m_SharedShadowDepth->getDesc();
+
+			m_ShadowDepth = device->createTexture(nvrhi::TextureDesc()
+				.setDimension(nvrhi::TextureDimension::Texture2DArray)
+				.setWidth(shared.width)
+				.setHeight(shared.height)
+				.setArraySize(shared.arraySize)
+				.setFormat(nvrhi::Format::D32)
+				.setIsRenderTarget(true)
+				.setInitialState(nvrhi::ResourceStates::DepthWrite)
+				.setKeepInitialState(true)
+				.setClearValue(nvrhi::Color(1.0f))
+				.setDebugName("GPU Driven Shadow Depth"));
+
+			m_ShadowFramebuffers.clear();
+			m_ShadowFramebuffers.resize(shared.arraySize);
+		}
+
+		if (m_HiZBindingSets.empty() && m_HiZPipeline) {
+			for (uint32_t mip = 0; mip < m_HiZMipCount; mip++) {
+				nvrhi::BindingSetDesc desc;
+				desc.bindings = {
+					nvrhi::BindingSetItem::PushConstants(0, sizeof(HiZPushConstants)),
+					mip == 0 ?
+						nvrhi::BindingSetItem::Texture_SRV(0, m_MainDepth) :
+						nvrhi::BindingSetItem::Texture_SRV(0, m_HiZ, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(mip - 1, 1, 0, 1)),
+					nvrhi::BindingSetItem::Texture_UAV(0, m_HiZ, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(mip, 1, 0, 1))
+				};
+				m_HiZBindingSets.push_back(device->createBindingSet(desc, m_HiZBindingLayout));
+			}
+		}
+	}
+
+	nvrhi::IFramebuffer* Context::GetMainDepthFramebuffer()
+	{
+		if (!m_MainDepthFramebuffer)
+			m_MainDepthFramebuffer = m_Renderer->GetDevice()->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(m_MainDepth));
+
+		return m_MainDepthFramebuffer;
+	}
+
+	nvrhi::IFramebuffer* Context::GetShadowFramebuffer(uint32_t slice)
+	{
+		if (slice >= m_ShadowFramebuffers.size())
+			return nullptr;
+
+		auto& framebuffer = m_ShadowFramebuffers[slice];
+		if (!framebuffer) {
+			framebuffer = m_Renderer->GetDevice()->createFramebuffer(nvrhi::FramebufferDesc()
+				.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(m_ShadowDepth).setArraySlice(slice)));
+		}
+
+		return framebuffer;
+	}
+
+	bool Context::BeginFrame(nvrhi::ICommandList* commandList)
+	{
+		m_FrameActive = false;
+
+		if (!m_CullPipeline || !m_HiZPipeline || !m_DepthVS || !HasTargets())
+			return false;
+
+		auto* scene = Scene::GetSingleton();
+		auto* sceneGraph = scene->GetSceneGraph();
+
+		m_NumDraws = sceneGraph->GetNumMeshesFrame();
+		if (m_NumDraws == 0)
+			return false;
+
+		EnsureBuffers(m_NumDraws);
+		EnsureDepthTargets();
+
+		const uint32_t maxSlices = m_ShadowDepth ? m_ShadowDepth->getDesc().arraySize : 0;
+		GatherViews(*scene->GetCameraData(), m_Settings, m_Renderer->GetDynamicResolution(), maxSlices, m_ViewSet);
+
+		for (uint32_t i = 0; i < m_ViewSet.views.size(); i++)
+			m_ViewSet.views[i].ArgsBase = ViewArgsBase(i);
+
+		commandList->writeBuffer(m_ViewBuffer, m_ViewSet.views.data(), m_ViewSet.views.size() * sizeof(RasterView));
+		commandList->clearBufferUInt(m_OccludedBits, 0);
+
+		if (m_HiZNeedsClear) {
+			// Far everywhere: nothing is occluded until the first pyramid exists
+			commandList->clearTextureFloat(m_HiZ, nvrhi::AllSubresources, nvrhi::Color(1.0f));
+			m_HiZNeedsClear = false;
+		}
+
+		{
+			auto& settings = scene->m_Settings;
+
+			m_RaytracingData->Roughness = settings.MaterialSettings.Roughness;
+			m_RaytracingData->Metalness = settings.MaterialSettings.Metalness;
+			m_RaytracingData->Emissive = settings.LightingSettings.Emissive;
+			m_RaytracingData->Effect = settings.LightingSettings.Effect;
+			m_RaytracingData->Sky = settings.LightingSettings.Sky;
+			m_RaytracingData->WaterAbsorptionScale = settings.WaterSettings.AbsorptionScale;
+
+#if defined(FALLOUT4)
+			SceneTLAS::UpdateMenuScreen(*m_RaytracingData);
+#endif
+
+			commandList->writeBuffer(m_RaytracingBuffer, m_RaytracingData.get(), sizeof(RaytracingData));
+		}
+
+		CheckGraphicsBindings();
+
+		m_FrameActive = true;
+		return true;
+	}
+
+	void Context::Cull(nvrhi::ICommandList* commandList, uint32_t phase)
+	{
+		const uint32_t currentSlot = m_Renderer->GetCurrentSlot();
+		auto* scene = Scene::GetSingleton();
+		auto* sceneGraph = scene->GetSceneGraph();
+
+		if (m_CullBindingSetDirty[currentSlot] || !m_CullBindingSets[currentSlot]) {
+			nvrhi::BindingSetDesc desc;
+			desc.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, scene->GetCameraBuffer()),
+				nvrhi::BindingSetItem::ConstantBuffer(1, m_CullConstants),
+				nvrhi::BindingSetItem::RawBuffer_SRV(0, sceneGraph->GetMeshSlotRemapBuffer()),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(1, sceneGraph->GetMeshBuffer()),
+				nvrhi::BindingSetItem::RawBuffer_SRV(2, sceneGraph->GetPropertiesBuffer()),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(3, sceneGraph->GetInstanceBoundBuffer()),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(4, m_ViewBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(5, m_HiZ),
+				nvrhi::BindingSetItem::RawBuffer_SRV(6, sceneGraph->GetMaterialBuffer()),
+				nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ArgsBuffer),
+				nvrhi::BindingSetItem::RawBuffer_UAV(1, m_OccludedBits)
+			};
+			m_CullBindingSets[currentSlot] = m_Renderer->GetDevice()->createBindingSet(desc, m_CullBindingLayout);
+			m_CullBindingSetDirty[currentSlot] = false;
+		}
+
+		RasterCullConstants constants{};
+		constants.NumDraws = m_NumDraws;
+		constants.NumViews = static_cast<uint32_t>(m_ViewSet.views.size());
+		constants.Phase = phase;
+		constants.MaxDraws = m_MaxDraws;
+		constants.HiZSize = m_HiZSize;
+		constants.HiZMipCount = m_HiZMipCount;
+		constants.RecoveryArgsBase = RecoveryArgsBase();
+		commandList->writeBuffer(m_CullConstants, &constants, sizeof(constants));
+
+		nvrhi::ComputeState state;
+		state.pipeline = m_CullPipeline;
+		state.bindings = { m_CullBindingSets[currentSlot] };
+		commandList->setComputeState(state);
+
+		commandList->dispatch(Util::Math::DivideRoundUp(m_NumDraws, 64u), phase == 0 ? constants.NumViews : 1u, 1);
+	}
+
+	void Context::BuildHiZ(nvrhi::ICommandList* commandList)
+	{
+		const uint2 depthSize = m_Renderer->GetResolution();
+
+		for (uint32_t mip = 0; mip < m_HiZMipCount; mip++) {
+			HiZPushConstants constants{};
+			constants.srcSize = mip == 0 ? depthSize : uint2(eastl::max(m_HiZSize.x >> (mip - 1), 1u), eastl::max(m_HiZSize.y >> (mip - 1), 1u));
+			constants.dstSize = uint2(eastl::max(m_HiZSize.x >> mip, 1u), eastl::max(m_HiZSize.y >> mip, 1u));
+
+			nvrhi::ComputeState state;
+			state.pipeline = m_HiZPipeline;
+			state.bindings = { m_HiZBindingSets[mip] };
+			commandList->setComputeState(state);
+			commandList->setPushConstants(&constants, sizeof(constants));
+
+			commandList->dispatch(Util::Math::DivideRoundUp(constants.dstSize.x, 8u), Util::Math::DivideRoundUp(constants.dstSize.y, 8u), 1);
+		}
+	}
+
+	void Context::ResolveDepth(nvrhi::ICommandList* commandList, nvrhi::ITexture* source, nvrhi::ITexture* destination, uint32_t slices)
+	{
+		if (!source || !destination || !m_ResolvePipeline)
+			return;
+
+		const auto& desc = destination->getDesc();
+
+		nvrhi::BindingSetDesc setDesc;
+		setDesc.bindings = {
+			nvrhi::BindingSetItem::PushConstants(0, sizeof(uint2)),
+			nvrhi::BindingSetItem::Texture_SRV(0, source).setDimension(nvrhi::TextureDimension::Texture2DArray),
+			nvrhi::BindingSetItem::Texture_UAV(0, destination).setDimension(nvrhi::TextureDimension::Texture2DArray)
+		};
+
+		// TODO: cache per (source, destination); they only change with the resolution or the caller's targets
+		auto bindingSet = m_Renderer->GetDevice()->createBindingSet(setDesc, m_ResolveBindingLayout);
+
+		nvrhi::ComputeState state;
+		state.pipeline = m_ResolvePipeline;
+		state.bindings = { bindingSet };
+		commandList->setComputeState(state);
+
+		const uint2 size(desc.width, desc.height);
+		commandList->setPushConstants(&size, sizeof(size));
+
+		commandList->dispatch(Util::Math::DivideRoundUp(size.x, 8u), Util::Math::DivideRoundUp(size.y, 8u), slices);
+	}
+
+	eastl::vector<nvrhi::IBindingLayout*> Context::GetGraphicsLayouts() const
+	{
+		auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+
+		return {
+			m_GraphicsBindingLayout,
+			sceneGraph->GetTriangleDescriptors()->m_Layout,
+			sceneGraph->GetVertexDescriptors()->m_Layout,
+			sceneGraph->GetMaterialDescriptors()->m_Layout,
+			sceneGraph->GetTextureDescriptors()->m_Layout,
+			sceneGraph->GetPrevPositionDescriptors()->m_Layout,
+			sceneGraph->GetCubemapDescriptors()->m_Layout,
+			sceneGraph->GetDynamicVertexDescriptors()->m_Layout
+		};
+	}
+
+	nvrhi::BindingSetVector Context::GetGraphicsBindings() const
+	{
+		auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+
+		return {
+			m_GraphicsBindingSets[m_Renderer->GetCurrentSlot()],
+			sceneGraph->GetTriangleDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetVertexDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetMaterialDescriptors()->m_DescriptorTable,
+			sceneGraph->GetTextureDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetPrevPositionDescriptors()->m_DescriptorTable,
+			sceneGraph->GetCubemapDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetDynamicVertexDescriptors()->m_DescriptorTable
+		};
+	}
+
+	void Context::CheckGraphicsBindings()
+	{
+		const uint32_t currentSlot = m_Renderer->GetCurrentSlot();
+		if (!m_GraphicsBindingSetDirty[currentSlot] && m_GraphicsBindingSets[currentSlot])
+			return;
+
+		auto* scene = Scene::GetSingleton();
+		auto* sceneGraph = scene->GetSceneGraph();
+
+		nvrhi::BindingSetDesc desc;
+		desc.bindings = {
+			nvrhi::BindingSetItem::ConstantBuffer(0, scene->GetCameraBuffer()),
+			nvrhi::BindingSetItem::ConstantBuffer(1, m_RaytracingBuffer),
+			nvrhi::BindingSetItem::ConstantBuffer(2, scene->GetFeatureBuffer()),
+			nvrhi::BindingSetItem::PushConstants(3, sizeof(DrawPushConstants)),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(0, sceneGraph->GetInstanceBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(1, sceneGraph->GetMeshBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(2, sceneGraph->GetTransformBuffer()),
+			nvrhi::BindingSetItem::RawBuffer_SRV(3, sceneGraph->GetPropertiesBuffer()),
+			nvrhi::BindingSetItem::RawBuffer_SRV(4, sceneGraph->GetMeshSlotRemapBuffer()),
+			nvrhi::BindingSetItem::Texture_SRV(5, scene->GetFlowMapTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(6, m_Renderer->GetWaterDisplacementTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(7, scene->GetProjNoiseTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(8, scene->GetSkinDetailNormalTexture()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(9, sceneGraph->GetMeshManager()->GetInstanceTransformBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_ViewBuffer),
+			nvrhi::BindingSetItem::Sampler(0, m_LinearWrapSampler),
+			nvrhi::BindingSetItem::Sampler(1, m_LinearClampSampler),
+			nvrhi::BindingSetItem::Sampler(2, m_PointWrapSampler)
+		};
+
+		m_GraphicsBindingSets[currentSlot] = m_Renderer->GetDevice()->createBindingSet(desc, m_GraphicsBindingLayout);
+		m_GraphicsBindingSetDirty[currentSlot] = false;
+	}
+
+	nvrhi::IGraphicsPipeline* Context::GetDepthPipeline(DepthPipeline pipeline, uint32_t drawClass, nvrhi::IFramebuffer* framebuffer)
+	{
+		auto& handle = m_DepthPipelines[static_cast<uint32_t>(pipeline)][drawClass];
+		if (handle)
+			return handle;
+
+		const bool alphaTest = drawClass == RasterDrawClass::AlphaTest;
+
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.VS = alphaTest ? m_AlphaTestVS : m_DepthVS;
+		desc.PS = alphaTest ? m_AlphaTestPS : nullptr;
+		desc.primType = nvrhi::PrimitiveType::TriangleList;
+		for (auto* layout : GetGraphicsLayouts())
+			desc.bindingLayouts.push_back(layout);
+
+		desc.renderState.depthStencilState.depthTestEnable = true;
+		desc.renderState.depthStencilState.depthWriteEnable = true;
+		desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::LessOrEqual;
+
+		desc.renderState.rasterState.frontCounterClockwise = true;
+		desc.renderState.rasterState.setCullMode(drawClass == RasterDrawClass::Opaque ? nvrhi::RasterCullMode::Back : nvrhi::RasterCullMode::None);
+		desc.renderState.rasterState.depthClipEnable = pipeline != DepthPipeline::SunShadow;
+
+		// TODO: match the engine's shadow bias (BSShadowLight::shadowDepthBias and the shadow rasterizer states)
+		if (pipeline != DepthPipeline::Main) {
+			desc.renderState.rasterState.depthBias = 0;
+			desc.renderState.rasterState.slopeScaledDepthBias = 2.0f;
+			desc.renderState.rasterState.depthBiasClamp = 0.01f;
+		}
+
+		desc.setUseIndirectPushConstant(true);
+
+		handle = m_Renderer->GetDevice()->createGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+		return handle;
+	}
+
+	nvrhi::IGraphicsPipeline* Context::GetGBufferPipeline(uint32_t drawClass)
+	{
+		if (!m_GBufferFramebuffer) {
+			nvrhi::FramebufferDesc desc;
+			for (auto& target : m_GBufferTargets)
+				desc.addColorAttachment(target);
+
+			// Read only: the prepass depth is final, the G-buffer only tests EQUAL against it
+			desc.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(m_MainDepth).setReadOnly(true));
+
+			m_GBufferFramebuffer = m_Renderer->GetDevice()->createFramebuffer(desc);
+		}
+
+		auto& handle = m_GBufferPipelines[drawClass];
+		if (handle)
+			return handle;
+
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.VS = m_GBufferVS;
+		desc.PS = m_GBufferPS;
+		desc.primType = nvrhi::PrimitiveType::TriangleList;
+		for (auto* layout : GetGraphicsLayouts())
+			desc.bindingLayouts.push_back(layout);
+
+		desc.renderState.depthStencilState.depthTestEnable = true;
+		desc.renderState.depthStencilState.depthWriteEnable = false;
+		desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Equal;
+
+		desc.renderState.rasterState.frontCounterClockwise = true;
+		desc.renderState.rasterState.setCullMode(drawClass == RasterDrawClass::Opaque ? nvrhi::RasterCullMode::Back : nvrhi::RasterCullMode::None);
+		desc.renderState.rasterState.depthClipEnable = true;
+
+		desc.setUseIndirectPushConstant(true);
+
+		handle = m_Renderer->GetDevice()->createGraphicsPipeline(desc, m_GBufferFramebuffer->getFramebufferInfo());
+		return handle;
+	}
+
+	void Context::DrawLists(nvrhi::ICommandList* commandList, nvrhi::GraphicsState& state, const eastl::array<nvrhi::IGraphicsPipeline*, RasterDrawClass::Count>& pipelines, uint32_t argsBase, uint32_t viewIndex)
+	{
+		state.setIndirectParams(m_ArgsBuffer);
+		state.bindings = GetGraphicsBindings();
+
+		for (uint32_t drawClass = 0; drawClass < RasterDrawClass::Count; drawClass++) {
+			if (!pipelines[drawClass])
+				continue;
+
+			state.pipeline = pipelines[drawClass];
+			commandList->setGraphicsState(state);
+
+			const DrawPushConstants constants{ 0, viewIndex };
+			commandList->setPushConstants(&constants, sizeof(constants));
+
+			const uint32_t offset = (argsBase + drawClass * m_MaxDraws) * sizeof(DrawIndirectCommand);
+			commandList->drawIndirect(offset, m_NumDraws);
+		}
+	}
+
+	void Context::DrawDepth(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, DepthPipeline pipeline, uint32_t viewIndex, bool recovery)
+	{
+		if (!framebuffer || viewIndex >= m_ViewSet.views.size())
+			return;
+
+		const auto& view = m_ViewSet.views[viewIndex];
+
+		eastl::array<nvrhi::IGraphicsPipeline*, RasterDrawClass::Count> pipelines;
+		for (uint32_t drawClass = 0; drawClass < RasterDrawClass::Count; drawClass++)
+			pipelines[drawClass] = GetDepthPipeline(pipeline, drawClass, framebuffer);
+
+		nvrhi::GraphicsState state;
+		state.framebuffer = framebuffer;
+
+		nvrhi::Viewport viewport(view.ViewportRect.x, view.ViewportRect.x + view.ViewportRect.z, view.ViewportRect.y, view.ViewportRect.y + view.ViewportRect.w, 0.0f, 1.0f);
+		state.viewport.addViewportAndScissorRect(viewport);
+
+		DrawLists(commandList, state, pipelines, recovery ? RecoveryArgsBase() : view.ArgsBase, recovery ? 0u : viewIndex);
+	}
+
+	void Context::DrawGBuffer(nvrhi::ICommandList* commandList, bool recovery)
+	{
+		eastl::array<nvrhi::IGraphicsPipeline*, RasterDrawClass::Count> pipelines;
+		for (uint32_t drawClass = 0; drawClass < RasterDrawClass::Count; drawClass++)
+			pipelines[drawClass] = GetGBufferPipeline(drawClass);
+
+		const auto& view = m_ViewSet.views[0];
+
+		nvrhi::GraphicsState state;
+		state.framebuffer = m_GBufferFramebuffer;
+
+		nvrhi::Viewport viewport(view.ViewportRect.x, view.ViewportRect.x + view.ViewportRect.z, view.ViewportRect.y, view.ViewportRect.y + view.ViewportRect.w, 0.0f, 1.0f);
+		state.viewport.addViewportAndScissorRect(viewport);
+
+		DrawLists(commandList, state, pipelines, recovery ? RecoveryArgsBase() : view.ArgsBase, 0u);
+	}
+}

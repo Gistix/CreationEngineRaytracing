@@ -155,10 +155,60 @@ namespace Util
 			return registerFunc == registerStandard.address() && accumulator->activeShadowSceneNode == Util::Adapter::GetShadowSceneNode(0);
 		}
 
+		static bool IsShadowRegistration(const RE::BSShaderAccumulator* accumulator)
+		{
+			static REL::Relocation<std::uintptr_t*> registerFuncs{ RE::ID::BSShaderAccumulator::RegisterObjectFuncs };
+			static REL::Relocation<std::uintptr_t> registerShadowMapOrMask{ RE::ID::BSShaderAccumulator::RegisterObject_ShadowMapOrMask };
+
+			const auto renderMode = static_cast<uint32_t>(accumulator->renderMode);
+			return renderMode < 40 && registerFuncs.get()[renderMode] == registerShadowMapOrMask.address();
+		}
+
+		bool ShouldCullForRaster(RE::BSGeometry* geometry)
+		{
+			using EShaderPropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
+
+			auto runtimeData = Util::Adapter::GetGeometryRuntimeData(geometry);
+			auto* shaderProperty = runtimeData.shaderProperty;
+
+			// BSLightingShaderProperty only (CERT's Lighting material type)
+			if (!shaderProperty || !shaderProperty->material || shaderProperty->GetMaterialType() != 2)
+				return false;
+
+			if (runtimeData.alphaProperty && runtimeData.alphaProperty->GetAlphaBlending())
+				return false;
+
+			if (shaderProperty->flags.any(EShaderPropertyFlag::kRefraction, EShaderPropertyFlag::kPipboyScreen, EShaderPropertyFlag::kMenuScreen))
+				return false;
+
+			if (shaderProperty->material->GetFeature() == RE::BSShaderMaterial::Feature::kEye)
+				return false;
+
+			return Scene::GetSingleton()->GetSceneGraph()->HasVisibleMesh(geometry);
+		}
+
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry)
 		{
-			return geometry && Scene::GetSingleton()->ApplyPathTracingCull() &&
-			       IsCulledRegistration(accumulator) && ShouldCull(geometry);
+			if (!geometry)
+				return false;
+
+			auto* scene = Scene::GetSingleton();
+
+			if (scene->ApplyPathTracingCull())
+				return IsCulledRegistration(accumulator) && ShouldCull(geometry);
+
+			if (scene->ApplyGPURasterCull()) {
+				if (!IsCulledRegistration(accumulator))
+					return false;
+
+				// Shadow maps CERT did not render (omni lights, disabled kinds, views past the limit) keep the geometry
+				if (IsShadowRegistration(accumulator) && !scene->IsRasterShadowAccumulator(accumulator))
+					return false;
+
+				return ShouldCullForRaster(geometry);
+			}
+
+			return false;
 		}
 
 		namespace Previs

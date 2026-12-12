@@ -21,6 +21,10 @@ namespace Util
 		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light);
 		bool ShouldSkipSunShadowCasters();
 
+		// Whether the GPU driven raster draws the geometry's prepass depth, G-buffer and shadow maps.
+		// Mirrors Classify in shaders/GPUDriven/Cull.hlsl; geometry CERT has no mesh for stays with the game.
+		bool ShouldCullForRaster(RE::BSGeometry* geometry);
+
 		// Precomputed visibility walks: culled geometry never reaches the visible list (like Skyrim's AppendVirtual hook).
 		// While godray cascades render, shadow casters and receivers are kept as the game computes them.
 		namespace Previs

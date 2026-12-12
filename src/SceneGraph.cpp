@@ -1093,6 +1093,13 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	}
 }
 
+bool SceneGraph::HasVisibleMesh(RE::BSGeometry* geometry) const
+{
+	// Key only, never dereferenced as a tri shape
+	const auto it = m_Meshes.find(reinterpret_cast<RE::BSTriShape*>(geometry));
+	return it != m_Meshes.end() && it->second && !it->second->IsHidden();
+}
+
 bool SceneGraph::TryMaintenanceRebuild(uint64_t frameIndex)
 {
 	if (frameIndex != m_LastMaintenanceFrame) {

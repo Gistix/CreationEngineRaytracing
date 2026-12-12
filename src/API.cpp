@@ -176,3 +176,18 @@ bool GetVolumetricVisibility(VolumetricVisibility& output)
 {
 	return Pass::Raytracing::VolumetricVisibility::GetOutput(output);
 }
+
+void UpdateRasterSettings(RasterSettings settings)
+{
+	Scene::GetSingleton()->UpdateRasterSettings(settings);
+}
+
+void SetRasterTargets(const RasterTargets& targets)
+{
+	Scene::GetSingleton()->SetRasterTargets(targets);
+}
+
+void GetRasterOutputs(RasterOutputs& outputs)
+{
+	outputs = Scene::GetSingleton()->GetRasterOutputs();
+}

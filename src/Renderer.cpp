@@ -783,6 +783,12 @@ nvrhi::TextureHandle Renderer::WrapNativeTexture(void* nativeTexture, const char
 			//desc.initialState = nvrhi::ResourceStates::UnorderedAccess;
 		}
 
+		if (targetDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+			desc.isRenderTarget = true;
+
+		if (targetDesc.DepthOrArraySize > 1)
+			desc.dimension = nvrhi::TextureDimension::Texture2DArray;
+
 		if (desc.format == nvrhi::Format::UNKNOWN) {
 			logger::error("Renderer::WrapNativeTexture - Unmapped format {} for {}", magic_enum::enum_name(targetDesc.Format), desc.debugName);
 			return nullptr;

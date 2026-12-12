@@ -32,6 +32,9 @@
 #include "Pass/Raytracing/Debug.h"
 #include "Pass/Raster/GBuffer.h"
 #include "Pass/Raster/WaterNormals.h"
+#include "Pass/Raster/GPUDriven/SceneDepth.h"
+#include "Pass/Raster/GPUDriven/ShadowDepth.h"
+#include "Pass/Raster/GPUDriven/DeferredGBuffer.h"
 #include "Pass/NRD/NRDIntegration.h"
 #include "Pass/Raytracing/Common/Accumulation.h"
 #include "Pass/Raytracing/Common/GIComposite.h"
@@ -97,11 +100,19 @@ void Scene::UpdateMode(Mode mode)
 {
 	auto* renderGraph = Renderer::GetSingleton()->GetRenderGraph();
 	renderGraph->ClearNodes();
-
-	if (mode == Mode::None)
-		return;
+	m_RasterContext = nullptr;
 
 	auto* renderer = Renderer::GetSingleton();
+
+	if (mode == Mode::None) {
+		if (!m_RasterSettings.Enabled)
+			return;
+
+		// GPU driven raster only: geometry updates and transforms, no ray tracing
+		renderGraph->AddNode({ true, "Vertex Animation", eastl::make_unique<Pass::VertexAnimation>(renderer) });
+		renderGraph->AddNode({ true, "Skinning", eastl::make_unique<Pass::Skinning>(renderer) });
+		renderGraph->AddNode({ true, "Transform Composition", eastl::make_unique<Pass::TransformComposition>(renderer) });
+	}
 
 	if (mode == Mode::GlobalIllumination) {
 		auto skinning = eastl::make_unique<Pass::Skinning>(renderer);
@@ -200,6 +211,83 @@ void Scene::UpdateMode(Mode mode)
 		renderGraph->AddNode({ true, "Scene TLAS", eastl::move(sceneTLAS) });
 		renderGraph->AddNode({ true, "Debug", eastl::move(debugPass) });
 	}
+
+	if (m_RasterSettings.Enabled)
+		AddRasterNodes();
+}
+
+void Scene::AddRasterNodes()
+{
+	auto* renderer = Renderer::GetSingleton();
+	auto& nodes = renderer->GetRenderGraph()->GetNodes();
+
+	auto sceneDepth = eastl::make_unique<Pass::Raster::GPUDriven::SceneDepth>(renderer);
+	auto* context = sceneDepth->GetContext();
+	m_RasterContext = context;
+	auto shadowDepth = eastl::make_unique<Pass::Raster::GPUDriven::ShadowDepth>(renderer, context);
+	auto gbuffer = eastl::make_unique<Pass::Raster::GPUDriven::DeferredGBuffer>(renderer, context);
+
+	// Right after the GPU composes this frame's local transforms
+	auto it = eastl::find_if(nodes.begin(), nodes.end(), [](RenderNode& node) { return node.GetPass<Pass::TransformComposition>() != nullptr; });
+	if (it != nodes.end())
+		++it;
+
+	const bool shadows = m_RasterSettings.SunShadows || m_RasterSettings.LocalShadows;
+
+	it = nodes.insert(it, RenderNode{ true, "GPU Driven Scene Depth", eastl::move(sceneDepth) });
+	it = nodes.insert(it + 1, RenderNode{ shadows, "GPU Driven Shadow Depth", eastl::move(shadowDepth) });
+	nodes.insert(it + 1, RenderNode{ true, "GPU Driven Deferred GBuffer", eastl::move(gbuffer) });
+
+	PushRasterState();
+}
+
+void Scene::PushRasterState()
+{
+	auto* renderGraph = Renderer::GetSingleton()->GetRenderGraph();
+
+	auto* sceneDepth = renderGraph->GetPass<Pass::Raster::GPUDriven::SceneDepth>();
+	if (!sceneDepth)
+		return;
+
+	auto* context = sceneDepth->GetContext();
+	context->SetSettings(m_RasterSettings);
+
+	if (m_RasterTargets.albedo)
+		context->SetTargets(m_RasterTargets);
+
+	renderGraph->SetEnabled<Pass::Raster::GPUDriven::ShadowDepth>(m_RasterSettings.SunShadows || m_RasterSettings.LocalShadows);
+}
+
+void Scene::UpdateRasterSettings(const RasterSettings& settings)
+{
+	const bool rebuild = settings.Enabled != m_RasterSettings.Enabled;
+
+	m_RasterSettings = settings;
+
+	if (rebuild)
+		UpdateMode(m_Settings.GeneralSettings.Mode);
+	else
+		PushRasterState();
+}
+
+void Scene::SetRasterTargets(const RasterTargets& targets)
+{
+	m_RasterTargets = targets;
+
+	PushRasterState();
+}
+
+RasterOutputs Scene::GetRasterOutputs()
+{
+	if (!m_RasterContext || !m_RasterContext->IsFrameActive())
+		return {};
+
+	return m_RasterContext->GetOutputs();
+}
+
+bool Scene::IsRasterShadowAccumulator(const void* accumulator) const
+{
+	return m_RasterContext && m_RasterContext->IsShadowAccumulator(accumulator);
 }
 
 void Scene::Initialize() 
@@ -304,7 +392,7 @@ void Scene::CreateSobolBuffer()
 
 void Scene::Execute()
 {
-	if (!m_Settings.Enabled || m_Settings.GeneralSettings.Mode == Mode::None)
+	if (!m_Settings.Enabled || (m_Settings.GeneralSettings.Mode == Mode::None && !m_RasterSettings.Enabled))
 		return;
 
 	auto* sceneGraph = GetSceneGraph();

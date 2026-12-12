@@ -9,9 +9,15 @@
 
 #include "Types/CameraRuntimeData.h"
 #include "Types/MenuState.h"
+#include "Types/RasterSettings.h"
 #include "Types/Settings.h"
 
 #include "INISettings.h"
+
+namespace Pass::Raster::GPUDriven
+{
+	class Context;
+}
 
 struct Scene
 {
@@ -72,6 +78,12 @@ struct Scene
 	uint m_MenuStateUpdateFrame = 0;
 
 	Settings m_Settings;
+
+	// GPU driven raster (depth prepass, deferred G-buffer, shadow maps), set by the caller apart from Settings
+	RasterSettings m_RasterSettings;
+	RasterTargets m_RasterTargets;
+	// Owned by the GPU Driven Scene Depth node, null while the render graph has none
+	Pass::Raster::GPUDriven::Context* m_RasterContext = nullptr;
 
 	bool m_IsDXVK = false;
 
@@ -139,6 +151,14 @@ struct Scene
 
 	inline bool IsPathTracingActive() const { return m_Settings.Enabled && m_Settings.GeneralSettings.Mode == Mode::PathTracing; };
 
+	inline bool IsGPURasterActive() const { return m_Settings.Enabled && m_RasterSettings.Enabled && m_RasterTargets.albedo && m_RasterTargets.depth; }
+
+	// Geometry the GPU driven raster draws is kept out of the game's prepass and shadow map registration
+	inline bool ApplyGPURasterCull() { return IsGPURasterActive() && CanCull(); }
+
+	// The shadow map behind this accumulator is one CERT rendered this frame
+	bool IsRasterShadowAccumulator(const void* accumulator) const;
+
 	inline bool ApplyPathTracingCull() 
 	{ 
 		return IsPathTracingActive() &&
@@ -176,6 +196,14 @@ struct Scene
 	float GetResolutionScale() const;
 
 	void UpdateSettings(Settings settings);
+
+	void UpdateRasterSettings(const RasterSettings& settings);
+	void SetRasterTargets(const RasterTargets& targets);
+	RasterOutputs GetRasterOutputs();
+
+	// Inserts the GPU driven raster passes after Transform Composition
+	void AddRasterNodes();
+	void PushRasterState();
 
 	void ReloadShaders();
 
