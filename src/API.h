@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Types/Settings.h"
+#include "Types/RasterSettings.h"
 #include "Types/PassTiming.h"
 #include "Types/SharedTexture.h"
 #include "Types/VRAMStats.h"
@@ -31,4 +32,9 @@ extern "C" {
 	CERT_API void GetVRAMUsage(eastl::vector<eastl::pair<eastl::string, eastl::vector<eastl::pair<eastl::string, uint64_t>>>>&);
 	CERT_API void ReloadShaders();
 	CERT_API bool GetVolumetricVisibility(VolumetricVisibility& output);
+
+	// GPU driven raster (main depth prepass, deferred G-buffer, shadow maps)
+	CERT_API void UpdateRasterSettings(RasterSettings settings);
+	CERT_API void SetRasterTargets(const RasterTargets& targets);
+	CERT_API void GetRasterOutputs(RasterOutputs& outputs);
 }
