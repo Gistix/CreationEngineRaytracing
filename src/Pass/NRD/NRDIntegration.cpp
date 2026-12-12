@@ -388,17 +388,6 @@ namespace Pass::NRD
 			m_FallbackUavTexture = device->createTexture(desc);
 		}
 
-		uint64_t poolBytes = 0;
-		for (const auto& texture : m_PermanentPool)
-			if (texture)
-				poolBytes += device->getTextureMemoryRequirements(texture).size;
-		for (const auto& texture : m_TransientPool)
-			if (texture)
-				poolBytes += device->getTextureMemoryRequirements(texture).size;
-		if (m_MotionVectorsScratch)
-			poolBytes += device->getTextureMemoryRequirements(m_MotionVectorsScratch).size;
-		logger::info("[VRAM] NRD pools and motion vectors scratch: {:.1f} MiB", poolBytes / 1048576.0);
-
 		m_ResourcesDirty = false;
 	}
 

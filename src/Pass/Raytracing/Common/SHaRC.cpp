@@ -88,8 +88,6 @@ namespace Pass
 			m_LockBuffer = Util::CreateStructuredBuffer<uint>(device, MAX_CAPACITY, "SHaRC Lock Buffer", true);
 			m_AccumulationBuffer = Util::CreateStructuredBuffer<SharcAccumulationData>(device, MAX_CAPACITY, "SHaRC Accumulation Buffer", true);
 			m_ResolveBuffer = Util::CreateStructuredBuffer<SharcPackedData>(device, MAX_CAPACITY, "SHaRC Resolve Buffer", true);
-			const size_t bytes = MAX_CAPACITY * (sizeof(uint64_t) + sizeof(uint) + sizeof(SharcAccumulationData) + sizeof(SharcPackedData));
-			logger::info("[VRAM] SHaRC cache: {:.1f} MiB", bytes / 1048576.0);
 		}
 
 		if (m_Enabled && (!wasEnabled || definesChanged)) {
