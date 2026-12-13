@@ -545,6 +545,23 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 
 	m_LODClipVolume = Util::Adapter::GetShaderManagerLODClipVolume();
 
+	// Raster only runs no SceneTLAS, so nothing calls BuildClusters. Clusters skipped their BLAS work meanwhile: mark
+	// them all for a rebuild once a traced mode comes back.
+	{
+		const bool buildsAccelStructs = settings.GeneralSettings.Mode != Mode::None;
+		if (buildsAccelStructs && !m_BuildsAccelStructs) {
+			auto markDirty = [](auto& clusters) {
+				for (auto& [_, cluster] : clusters)
+					cluster->UpdateDirtyFlags(DirtyFlags::Mesh);
+			};
+			markDirty(m_OwnerClusters);
+			markDirty(m_OrphanClusters);
+			markDirty(m_SubIndexSegmentClusters);
+			markDirty(m_GrassGroupClusters);
+		}
+		m_BuildsAccelStructs = buildsAccelStructs;
+	}
+
 	UpdateLights(commandList);
 
 	const auto timings = settings.DebugSettings.Timings == TimingMode::Extended;

@@ -978,6 +978,42 @@ namespace Hooks
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		// BSShadowDirectionalLight::UpdateCameras (vtable slot 14): fits the cascades to the main camera, once per frame
+		// (it also advances the cascade blend by the frame time). With bCullingBatch off the game calls it in
+		// DeferredLightsImpl right before Render, after the raster built its shadow views from the cascade cameras.
+		struct SunUpdateCameras
+		{
+			static bool thunk(RE::BSShadowLight* a_light, void* a_camera)
+			{
+				// Only the world sun is fitted early
+				auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+				if (!shadowSceneNode || a_light != static_cast<RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight))
+					return func(a_light, a_camera);
+
+				lastCamera = a_camera;
+
+				if (std::exchange(skipNext, false))
+					return lastResult;
+
+				lastResult = func(a_light, a_camera);
+				return lastResult;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+
+			static inline void* lastCamera = nullptr;
+			static inline bool lastResult = false;
+			static inline bool skipNext = false;
+		};
+
+		// CullingJob::QBatchEnabled (bCullingBatch:General): when set, DrawWorld::MainRenderSetup fits the sun's
+		// cascades before the deferred prepass; otherwise DeferredLightsImpl does, after it. Not in CommonLibF4.
+		static bool IsCullingBatchEnabled()
+		{
+			using func_t = bool (*)();
+			static REL::Relocation<func_t> func{ REL::VariantID{ 891082, 2275902 } };
+			return func();
+		}
+
 		// BSShadowLight::Accumulate of the spot and omni lights
 		template <std::size_t I>
 		struct LocalAccumulate
@@ -997,6 +1033,26 @@ namespace Hooks
 				func = vtbl.write_vfunc(0x9, thunk);
 			}
 		};
+	}
+
+	void UpdateSunShadowCamerasEarly()
+	{
+		using Hook = ShadowCasters::SunUpdateCameras;
+
+		// A skip the game never consumed last frame (no sun shadow render) must not eat this frame's fit
+		Hook::skipNext = false;
+
+		// The batched path has already fit them this frame
+		if (ShadowCasters::IsCullingBatchEnabled() || !Hook::func.address() || !Hook::lastCamera)
+			return;
+
+		auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+		auto* sun = shadowSceneNode ? static_cast<RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight) : nullptr;
+		if (!sun)
+			return;
+
+		Hook::lastResult = Hook::func(sun, Hook::lastCamera);
+		Hook::skipNext = true;
 	}
 #endif
 
@@ -1152,6 +1208,10 @@ namespace Hooks
 
 		// Shadow caster walks
 		stl::detour_thunk<ShadowCasters::SunAccumulate>(RE::ID::BSShadowDirectionalLight::AccumulateCascades);
+		{
+			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShadowDirectionalLight[0] };
+			ShadowCasters::SunUpdateCameras::func = vtbl.write_vfunc(0xE, ShadowCasters::SunUpdateCameras::thunk);
+		}
 		ShadowCasters::LocalAccumulate<0>::Install(RE::VTABLE::BSShadowFrustumLight[0]);
 		ShadowCasters::LocalAccumulate<1>::Install(RE::VTABLE::BSShadowParabolicLight[0]);
 

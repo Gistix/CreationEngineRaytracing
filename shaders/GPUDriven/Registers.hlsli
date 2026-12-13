@@ -1,7 +1,7 @@
 #ifndef GPU_DRIVEN_REGISTERS_HLSLI
 #define GPU_DRIVEN_REGISTERS_HLSLI
 
-// One binding layout for every GPU driven raster pipeline (depth, alpha tested depth, deferred G-buffer).
+// One binding layout for every raster pipeline (depth, alpha tested depth, deferred G-buffer).
 // Mirrors GBufferRaster.hlsl so SurfaceMaker's raster path finds its resources, plus the view list.
 
 #include "interop/CameraData.hlsli"
@@ -63,14 +63,25 @@ float2 JitterNDC()
 }
 
 // precise: the depth prepass and the G-buffer pass (depth EQUAL) are separate shaders and must produce the same depth
-float4 ViewClipPosition(RasterView view, float3 worldPosition)
+// relativePosition: RasterVertex::RelativePosition
+float4 ViewClipPosition(RasterView view, float3 relativePosition)
 {
-    precise float4 clip = mul(view.ViewProj, float4(worldPosition - Camera.Position, 1.0f));
+    // Whole-vector writes only: a swizzled write to a precise vector crashes DXC ("non-store/load on precise vector allocas")
+    precise float4 clip = mul(view.ViewProj, float4(relativePosition, 1.0f));
+    const float2 jitter = (view.Flags & RasterViewFlags::Main) ? JitterNDC() : float2(0.0f, 0.0f);
+    precise float4 jittered = float4(clip.xy + jitter * clip.w, clip.zw);
 
-    if (view.Flags & RasterViewFlags::Main)
-        clip.xy += JitterNDC() * clip.w;
+    return jittered;
+}
 
-    return clip;
+// SV_ClipDistance of the engine's CLIP_VOLUME techniques (DFPrepass.hlsl): LOD land and objects inside the
+// LODClipVolume ellipsoid (e.g. Diamond City) are clipped. Per vertex like the engine, so both passes agree.
+float LODClipDistance(Properties props, float3 worldPosition)
+{
+    if (Raytracing.LODClipVolumeActive == 0 || (props.ShaderFlags & (ShaderFlags::kLODLandscape | ShaderFlags::kLODObjects)) == 0)
+        return 1.0f;
+
+    return length((worldPosition - Raytracing.LODClipVolumeCenter) / Raytracing.LODClipVolumeRadii) - 1.0f;
 }
 
 #endif // GPU_DRIVEN_REGISTERS_HLSLI

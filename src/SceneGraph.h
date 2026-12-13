@@ -46,6 +46,9 @@ class SceneGraph
 	RE::NiCamera* m_Camera = nullptr;
 	bool m_DrawFirstPerson = false;
 
+	// False when no pass traces this frame (raster only): clusters keep their mesh data current but skip BLAS work
+	bool m_BuildsAccelStructs = true;
+
 	// Captured once per update so meshes, clusters and the shader constants agree on it
 	Util::Adapter::LODClipVolume m_LODClipVolume;
 	// First person geometry is placed at eye + A * (p - firstPersonCamera), see UpdateCamera
@@ -299,6 +302,7 @@ public:
 	inline auto& GetCamera() const  { return m_Camera; }
 
 	inline const auto& GetDrawFirstPerson() const { return m_DrawFirstPerson; }
+	inline bool BuildsAccelStructs() const { return m_BuildsAccelStructs; }
 
 	inline const auto& GetLODClipVolume() const { return m_LODClipVolume; }
 	// World transform of first person geometry, from its transform in first person space

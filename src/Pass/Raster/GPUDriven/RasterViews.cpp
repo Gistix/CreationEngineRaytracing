@@ -68,14 +68,14 @@ namespace Pass::Raster::GPUDriven
 		// worldToShadow (BSShadowLight::ShadowMapData) maps world positions to shadow map UV and depth, which is what
 		// the lighting shaders compare against, so the raster uses the same transform:
 		//   clip = UVToClip * worldToShadow * translate(cameraPosition) * cameraRelativePosition
-		// TODO: verify against a capture that worldToShadow is in absolute world space (not PosAdjust relative),
-		// column vector, and that its UV spans the cascade viewport (not the whole atlas).
+		// worldToShadow is absolute world space and row vector (the engine stores the translation in row 3), and its
+		// UV spans the whole shadow target (RenderShadowMap widens the frustum from the map's viewport).
 		float4x4 ShadowViewProj(const float (&worldToShadow)[4][4], const float3& cameraPosition)
 		{
 			Mat4 shadow{};
 			for (size_t i = 0; i < 4; i++)
 				for (size_t j = 0; j < 4; j++)
-					shadow[i][j] = worldToShadow[i][j];
+					shadow[i][j] = worldToShadow[j][i];
 
 			const Mat4 cameraTranslation{ {
 				{ 1.0f, 0.0f, 0.0f, cameraPosition.x },
@@ -95,7 +95,47 @@ namespace Pass::Raster::GPUDriven
 			return ToRowVector(Mul(uvToClip, Mul(shadow, cameraTranslation)));
 		}
 
-		void AddShadowLight(RE::BSShadowLight* light, uint32_t flags, const float3& cameraPosition, uint32_t maxSlices, ViewSet& out)
+		// This frame's worldToShadow of a shadow map. ShadowMapData::worldToShadow is only written by
+		// BSShadowLight::RenderShadowMap, during DeferredLights: at Execute (deferred prepass) it still holds last
+		// frame's fit, and the cascades follow the camera. The sun's cameras are this frame's by then (MainRenderSetup,
+		// or Hooks::UpdateSunShadowCamerasEarly without bCullingBatch; spot light cameras are fit in DeferredLights,
+		// a frame behind), so this repeats RenderShadowMap's tail: widen the frustum from the map's viewport to the
+		// whole target, then the engine's matrix build (pure math, writes only the matrix).
+		void CurrentWorldToShadow(RE::BSShadowLight* light, const RE::BSShadowLight::ShadowMapData& data, uint2 targetSize, float (&out)[4][4])
+		{
+			std::memcpy(out, data.worldToShadow, sizeof(out));
+
+			if (!data.camera || !targetSize.x || !targetSize.y)
+				return;
+
+			// BSShadowLight vfunc +0x38, as RenderShadowMap: when set, no viewport widening and no UV bias
+			using OwnMatrixSpace_t = bool (*)(RE::BSShadowLight*);
+			const bool ownMatrixSpace = (*reinterpret_cast<OwnMatrixSpace_t**>(light))[7](light);
+
+			RE::NiFrustum frustum = data.camera->viewFrustum;
+			if (!ownMatrixSpace) {
+				// viewport: left, right, then the vertical bounds as RenderShadowMap reads them (high, low)
+				const float width = static_cast<float>(targetSize.x);
+				const float height = static_cast<float>(targetSize.y);
+				const int32_t vpHeight = data.viewport[2] - data.viewport[3];
+				const int32_t vpWidth = data.viewport[1] - data.viewport[0];
+				if (vpHeight <= 0 || vpWidth <= 0)
+					return;
+
+				const float span = (height / static_cast<float>(vpHeight)) * (frustum.top - frustum.bottom);
+				frustum.bottom -= (static_cast<float>(data.viewport[3]) * span) / height;
+				frustum.top = frustum.bottom + span;
+				frustum.right = (width / static_cast<float>(vpWidth)) * (frustum.right - frustum.left) + frustum.left;
+			}
+
+			using BuildWorldToShadow_t = void (*)(RE::BSShadowLight*, float (*)[4][4], RE::NiCamera*, RE::NiFrustum*, bool);
+			static REL::Relocation<BuildWorldToShadow_t> buildWorldToShadow{ REL::VariantID{ 1204055, 2318435 } };
+			alignas(16) float matrix[4][4];
+			buildWorldToShadow(light, &matrix, data.camera, &frustum, ownMatrixSpace);
+			std::memcpy(out, matrix, sizeof(out));
+		}
+
+		void AddShadowLight(RE::BSShadowLight* light, uint32_t flags, const float3& cameraPosition, uint2 shadowSize, uint32_t maxSlices, ViewSet& out)
 		{
 			if (!light || !light->shadowMapData)
 				return;
@@ -119,13 +159,15 @@ namespace Pass::Raster::GPUDriven
 
 				const uint32_t sliceIndex = static_cast<uint32_t>(slice - out.slices.begin());
 
-				const float4 viewportRect(
-					static_cast<float>(data.viewport[0]),
-					static_cast<float>(data.viewport[2]),
-					static_cast<float>(data.viewport[1] - data.viewport[0]),
-					static_cast<float>(data.viewport[3] - data.viewport[2]));
+				// RenderShadowMap widens the map's frustum from its viewport to the whole target before building
+				// worldToShadow, so the matrix already places the map inside the target: draw and merge the full slice.
+				// (ShadowMapData::viewport holds the vertical bounds swapped, top > bottom.)
+				const float4 viewportRect(0.0f, 0.0f, static_cast<float>(shadowSize.x), static_cast<float>(shadowSize.y));
 
-				out.views.push_back(MakeView(ShadowViewProj(data.worldToShadow, cameraPosition), RasterViewFlags::Shadow | flags, viewportRect, sliceIndex));
+				float worldToShadow[4][4];
+				CurrentWorldToShadow(light, data, shadowSize, worldToShadow);
+
+				out.views.push_back(MakeView(ShadowViewProj(worldToShadow, cameraPosition), RasterViewFlags::Shadow | flags, viewportRect, sliceIndex));
 
 				out.shadowAccumulators.push_back(data.accumulator);
 
@@ -134,13 +176,16 @@ namespace Pass::Raster::GPUDriven
 				shadowView.depthStencilTarget = data.depthStencilTarget;
 				shadowView.arraySlice = data.arraySlice;
 				shadowView.slice = sliceIndex;
-				std::memcpy(shadowView.viewport, data.viewport, sizeof(shadowView.viewport));
+				shadowView.viewport[0] = 0;
+				shadowView.viewport[1] = static_cast<int32_t>(shadowSize.x);
+				shadowView.viewport[2] = 0;
+				shadowView.viewport[3] = static_cast<int32_t>(shadowSize.y);
 			}
 		}
 #endif
 	}
 
-	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, uint32_t maxSlices, ViewSet& out)
+	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, uint2 shadowSize, uint32_t maxSlices, ViewSet& out)
 	{
 		out.views.clear();
 		out.slices.clear();
@@ -163,18 +208,16 @@ namespace Pass::Raster::GPUDriven
 		if (!shadowSceneNode)
 			return;
 
-		if (settings.SunShadows)
-			AddShadowLight(shadowSceneNode->directionalShadowLight, RasterViewFlags::SunShadow, camera.Position, maxSlices, out);
+		AddShadowLight(shadowSceneNode->directionalShadowLight, RasterViewFlags::SunShadow, camera.Position, shadowSize, maxSlices, out);
 
-		if (settings.LocalShadows) {
-			for (auto& light : shadowSceneNode->shadowLights) {
-				// Parabolic (omni) maps need a paraboloid projection in the vertex shader: they stay with the game
-				if (auto* frustumLight = RE::fallout_cast<RE::BSShadowFrustumLight*>(light.get()))
-					AddShadowLight(frustumLight, 0, camera.Position, maxSlices, out);
-			}
+		for (auto& light : shadowSceneNode->shadowLights) {
+			// Parabolic (omni) maps need a paraboloid projection in the vertex shader: not rendered (the game draws none either)
+			if (auto* frustumLight = RE::fallout_cast<RE::BSShadowFrustumLight*>(light.get()))
+				AddShadowLight(frustumLight, 0, camera.Position, shadowSize, maxSlices, out);
 		}
 #else
 		// TODO: Skyrim shadow maps (BSShadowDirectionalLight cascades live in a texture array there)
+		(void)shadowSize;
 		(void)maxSlices;
 #endif
 	}

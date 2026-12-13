@@ -17,11 +17,11 @@ namespace Util
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry);
 
 		// Whether a light's shadow caster walk is skipped, leaving its shadow maps empty: every light while the path
-		// tracing cull applies, except the sun while godrays need its casters.
+		// tracing or raster cull applies, except the sun while path traced godrays need its casters.
 		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light);
 		bool ShouldSkipSunShadowCasters();
 
-		// Whether the GPU driven raster draws the geometry's prepass depth, G-buffer and shadow maps.
+		// Whether the raster draws the geometry's prepass depth, G-buffer and shadow maps.
 		// Mirrors Classify in shaders/GPUDriven/Cull.hlsl; geometry CERT has no mesh for stays with the game.
 		bool ShouldCullForRaster(RE::BSGeometry* geometry);
 

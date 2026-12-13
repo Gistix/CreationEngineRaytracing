@@ -148,13 +148,14 @@ uint32_t BLASCluster::Update()
 	}
 
 	auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+	const bool buildsAccelStructs = sceneGraph->BuildsAccelStructs();
 
 	// LOD in the clip volume goes through the hit test, which discards what raster's clip distance removes
 	{
 		bool lodClipped = false;
 
 		const auto& clipVolume = sceneGraph->GetLODClipVolume();
-		if (clipVolume.active) {
+		if (buildsAccelStructs && clipVolume.active) {
 			for (const auto& mesh : m_Members) {
 				if (!mesh->IsHidden() && mesh->TouchesLODClipVolume(clipVolume)) {
 					lodClipped = true;
@@ -258,7 +259,11 @@ uint32_t BLASCluster::Update()
 		}
 
 		auto* blasManager = sceneGraph->GetBLASManager().get();
-		if (m_GeometryDescs.empty()) {
+		if (!buildsAccelStructs) {
+			// Raster only reads the mesh data written above. The BLAS (if any) goes stale until SceneGraph marks the
+			// cluster dirty again for a traced mode.
+		}
+		else if (m_GeometryDescs.empty()) {
 			m_BLASResource = nullptr;
 			m_BLAS = nullptr;
 		}
@@ -362,8 +367,15 @@ uint32_t BLASCluster::Update()
 			m_GeometryDescs = m_BLASResource->m_GeometryDescs;
 		}
 	}
-	else if (m_DirtyFlags.any(DirtyFlags::Transform) && m_BLASResource && m_BLASResource->m_IsShared) {
+	else if (buildsAccelStructs && m_DirtyFlags.any(DirtyFlags::Transform) && m_BLASResource && m_BLASResource->m_IsShared) {
 		PromoteToDynamic(sceneGraph);
+	}
+
+	// BuildUpdate clears the flags in traced modes; raster only never calls it, so consume them here or every cluster
+	// redoes the full rebuild above each frame
+	if (!buildsAccelStructs) {
+		std::scoped_lock lock(m_DirtyMutex);
+		m_DirtyFlags.reset();
 	}
 
 	const uint32_t meshCount = static_cast<uint32_t>(m_GeometrySlots.size());

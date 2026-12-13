@@ -1,4 +1,4 @@
-// Farthest-depth pyramid for the GPU driven occlusion culling. One dispatch per mip:
+// Farthest-depth pyramid for the raster occlusion culling. One dispatch per mip:
 // mip 0 reduces the main depth to half resolution, every other mip reduces the previous one.
 
 #include "include/Vulkan.hlsli"

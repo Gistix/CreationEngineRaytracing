@@ -1,7 +1,7 @@
 #ifndef RASTER_GEOMETRY_HLSLI
 #define RASTER_GEOMETRY_HLSLI
 
-// Vertex pulling shared by the raster passes (GBufferRaster, the GPU driven depth and deferred G-buffer passes).
+// Vertex pulling shared by the raster passes (GBufferRaster, the raster depth and deferred G-buffer passes).
 // The including shader declares the scene resources first:
 //   Instances, Meshes, Transforms, InstanceTransforms, PropertiesBuffer, MeshSlotRemap,
 //   Indices[], Vertices[], PrevPositions[], DynamicPositions[]
@@ -177,10 +177,30 @@ struct RasterVertex
     // Mesh-local attributes, Position holds the live (skinned, animated or wind swayed) position
     Vertex Vertex;
 
+    // Relative to CameraData::Position (PositionPrev for the previous one). Clip positions start from these: the
+    // camera is taken off the object's translation once, so far from the world origin the float rounding is one
+    // shift of the whole object rather than per vertex noise (thin geometry z-fights otherwise).
+    float3 RelativePosition;
+    float3 PrevRelativePosition;
+
+    // Absolute, for shading
     float3 WorldPosition;
     float3 PrevWorldPosition;
     float3x3 ObjectToWorld;
 };
+
+// Rotation part, then the translation relative to `origin`, of instance * mesh applied to a mesh-local position
+float3 RelativeTransform(float3x4 instanceTransform, float3x4 meshTransform, float3 position, float3 origin)
+{
+    const float3x3 rotation = mul((float3x3) instanceTransform, (float3x3) meshTransform);
+    const float3 meshTranslation = float3(meshTransform[0].w, meshTransform[1].w, meshTransform[2].w);
+    const float3 instanceTranslation = float3(instanceTransform[0].w, instanceTransform[1].w, instanceTransform[2].w);
+    const float3 translation = mul((float3x3) instanceTransform, meshTranslation) + instanceTranslation;
+
+    // precise: the depth prepass and the G-buffer pass (depth EQUAL) must agree bit for bit
+    precise float3 relative = mul(rotation, position) + (translation - origin);
+    return relative;
+}
 
 // One vertex of draw record `drawIndex` (a MeshSlotRemap entry), non-indexed: vertexID = triangle * 3 + corner
 RasterVertex FetchRasterVertex(uint drawIndex, uint vertexID, uint instanceID)
@@ -240,16 +260,15 @@ RasterVertex FetchRasterVertex(uint drawIndex, uint vertexID, uint instanceID)
     else if (mesh.HasPrevPositions())
         prevVertexPosition = PrevPositions[NonUniformResourceIndex(mesh.VertexID)][triVertex];
 
-    float3 rootSpacePosition = mul(meshTransform.Transform, float4(vertex.Position, 1.0f));
-    float3 prevRootSpacePosition = mul(meshTransform.PrevTransform, float4(prevVertexPosition, 1.0f));
-
     o.GeometrySlot = geometrySlot;
     o.MeshSlot = meshSlot;
     o.Mesh = mesh;
     o.Props = props;
     o.Vertex = vertex;
-    o.WorldPosition = mul(instance.Transform, float4(rootSpacePosition, 1.0f));
-    o.PrevWorldPosition = mul(instance.PrevTransform, float4(prevRootSpacePosition, 1.0f));
+    o.RelativePosition = RelativeTransform(instance.Transform, meshTransform.Transform, vertex.Position, Camera.Position);
+    o.PrevRelativePosition = RelativeTransform(instance.PrevTransform, meshTransform.PrevTransform, prevVertexPosition, Camera.PositionPrev);
+    o.WorldPosition = o.RelativePosition + Camera.Position;
+    o.PrevWorldPosition = o.PrevRelativePosition + Camera.PositionPrev;
     o.ObjectToWorld = mul((float3x3) instance.Transform, (float3x3) meshTransform.Transform);
 
     return o;

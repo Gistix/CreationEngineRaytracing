@@ -7,7 +7,7 @@
 
 namespace Pass::Raster::GPUDriven
 {
-	// Main camera depth prepass with two phase occlusion culling; owns the GPU driven raster context.
+	// Main camera depth prepass with two phase occlusion culling; owns the raster context.
 	// Runs after TransformComposition (GPU local transforms) and before ShadowDepth / DeferredGBuffer.
 	class SceneDepth : public RenderPass
 	{

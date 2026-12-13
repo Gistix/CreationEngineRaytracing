@@ -28,6 +28,7 @@ namespace Pass::Raster::GPUDriven
 	};
 
 	// Main camera from CameraData; Fallout 4 sun cascades and spot light maps from the world ShadowSceneNode.
-	// The engine has already fit this frame's cascades when the caller runs Execute (before the deferred prepass).
-	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, uint32_t maxSlices, ViewSet& out);
+	// The caller fits the sun's cascades first (Hooks::UpdateSunShadowCamerasEarly); spot light maps are a frame behind.
+	// shadowSize: extent of the shadow depth slices, the engine's shadow map target size.
+	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, uint2 shadowSize, uint32_t maxSlices, ViewSet& out);
 }
