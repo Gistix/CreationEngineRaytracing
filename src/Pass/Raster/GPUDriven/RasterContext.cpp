@@ -1,4 +1,5 @@
 #include "RasterContext.h"
+#include "Hooks.h"
 #include "Renderer.h"
 #include "Scene.h"
 #include "Pass/Raytracing/Common/SceneTLAS.h"
@@ -41,22 +42,22 @@ namespace Pass::Raster::GPUDriven
 
 		m_RaytracingData = eastl::make_unique<RaytracingData>();
 		m_RaytracingBuffer = device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
-			sizeof(RaytracingData), "GPU Driven Raytracing Data", Constants::MAX_CB_VERSIONS));
+			sizeof(RaytracingData), "Raster Raytracing Data", Constants::MAX_CB_VERSIONS));
 
 		m_CullConstants = device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
-			sizeof(RasterCullConstants), "GPU Driven Cull Constants", Constants::MAX_CB_VERSIONS));
+			sizeof(RasterCullConstants), "Raster Cull Constants", Constants::MAX_CB_VERSIONS));
 
 		m_ViewBuffer = device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(kMaxViews * sizeof(RasterView))
 			.setStructStride(sizeof(RasterView))
-			.setDebugName("GPU Driven Views")
+			.setDebugName("Raster Views")
 			.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource));
 
 		m_OccludedBits = device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(kOccludedBitsSize)
 			.setCanHaveRawViews(true)
 			.setCanHaveUAVs(true)
-			.setDebugName("GPU Driven Occluded Bits")
+			.setDebugName("Raster Occluded Bits")
 			.enableAutomaticStateTracking(nvrhi::ResourceStates::UnorderedAccess));
 
 		m_LinearWrapSampler = device->createSampler(nvrhi::SamplerDesc().setAllAddressModes(nvrhi::SamplerAddressMode::Wrap).setAllFilters(true));
@@ -69,7 +70,7 @@ namespace Pass::Raster::GPUDriven
 		m_Targets = targets;
 
 		void* gbuffer[] = { targets.albedo, targets.normal, targets.material, targets.auxA, targets.specTint, targets.motionVectors };
-		const char* names[] = { "GPU Driven Albedo", "GPU Driven Normal", "GPU Driven Material", "GPU Driven AuxA", "GPU Driven SpecTint", "GPU Driven Motion Vectors" };
+		const char* names[] = { "Raster Albedo", "Raster Normal", "Raster Material", "Raster AuxA", "Raster SpecTint", "Raster Motion Vectors" };
 
 		// Common: D3D11 reads them after the shared fence, so every command list hands them back in COMMON
 		constexpr auto kShared = nvrhi::ResourceStates::Common;
@@ -77,8 +78,8 @@ namespace Pass::Raster::GPUDriven
 		for (size_t i = 0; i < std::size(gbuffer); i++)
 			m_GBufferTargets[i] = gbuffer[i] ? Renderer::WrapNativeTexture(gbuffer[i], names[i], kShared) : nullptr;
 
-		m_SharedDepth = targets.depth ? Renderer::WrapNativeTexture(targets.depth, "GPU Driven Depth", kShared) : nullptr;
-		m_SharedShadowDepth = targets.shadowDepth ? Renderer::WrapNativeTexture(targets.shadowDepth, "GPU Driven Shadow Depth", kShared) : nullptr;
+		m_SharedDepth = targets.depth ? Renderer::WrapNativeTexture(targets.depth, "Raster Depth", kShared) : nullptr;
+		m_SharedShadowDepth = targets.shadowDepth ? Renderer::WrapNativeTexture(targets.shadowDepth, "Raster Shadow Depth", kShared) : nullptr;
 
 		m_GBufferFramebuffer = nullptr;
 		for (auto& pipeline : m_GBufferPipelines)
@@ -222,12 +223,12 @@ namespace Pass::Raster::GPUDriven
 			.setStructStride(sizeof(DrawIndirectCommand))
 			.setCanHaveUAVs(true)
 			.setIsDrawIndirectArgs(true)
-			.setDebugName("GPU Driven Indirect Args")
+			.setDebugName("Raster Indirect Args")
 			.enableAutomaticStateTracking(nvrhi::ResourceStates::IndirectArgument));
 
 		m_CullBindingSetDirty.fill(true);
 
-		logger::info("GPU driven raster: indirect args sized for {} draws ({} MiB)", m_MaxDraws, (records * sizeof(DrawIndirectCommand)) >> 20);
+		logger::info("Raster: indirect args sized for {} draws ({} MiB)", m_MaxDraws, (records * sizeof(DrawIndirectCommand)) >> 20);
 	}
 
 	void Context::EnsureDepthTargets()
@@ -245,7 +246,7 @@ namespace Pass::Raster::GPUDriven
 				.setInitialState(nvrhi::ResourceStates::DepthWrite)
 				.setKeepInitialState(true)
 				.setClearValue(nvrhi::Color(1.0f))
-				.setDebugName("GPU Driven Main Depth"));
+				.setDebugName("Raster Main Depth"));
 
 			m_HiZSize = { eastl::max((resolution.x + 1) / 2, 1u), eastl::max((resolution.y + 1) / 2, 1u) };
 			m_HiZMipCount = static_cast<uint32_t>(std::floor(std::log2(static_cast<float>(eastl::max(m_HiZSize.x, m_HiZSize.y))))) + 1;
@@ -258,7 +259,7 @@ namespace Pass::Raster::GPUDriven
 				.setIsUAV(true)
 				.setInitialState(nvrhi::ResourceStates::ShaderResource)
 				.setKeepInitialState(true)
-				.setDebugName("GPU Driven HiZ"));
+				.setDebugName("Raster HiZ"));
 
 			m_HiZNeedsClear = true;
 			m_HiZBindingSets.clear();
@@ -278,7 +279,7 @@ namespace Pass::Raster::GPUDriven
 				.setInitialState(nvrhi::ResourceStates::DepthWrite)
 				.setKeepInitialState(true)
 				.setClearValue(nvrhi::Color(1.0f))
-				.setDebugName("GPU Driven Shadow Depth"));
+				.setDebugName("Raster Shadow Depth"));
 
 			m_ShadowFramebuffers.clear();
 			m_ShadowFramebuffers.resize(shared.arraySize);
@@ -339,7 +340,13 @@ namespace Pass::Raster::GPUDriven
 		EnsureDepthTargets();
 
 		const uint32_t maxSlices = m_ShadowDepth ? m_ShadowDepth->getDesc().arraySize : 0;
-		GatherViews(*scene->GetCameraData(), m_Settings, m_Renderer->GetDynamicResolution(), maxSlices, m_ViewSet);
+#if defined(FALLOUT4)
+		// The cascade cameras the shadow views are built from must be this frame's
+		Hooks::UpdateSunShadowCamerasEarly();
+#endif
+
+		const uint2 shadowSize = m_ShadowDepth ? uint2(m_ShadowDepth->getDesc().width, m_ShadowDepth->getDesc().height) : uint2(0, 0);
+		GatherViews(*scene->GetCameraData(), m_Settings, m_Renderer->GetDynamicResolution(), shadowSize, maxSlices, m_ViewSet);
 
 		for (uint32_t i = 0; i < m_ViewSet.views.size(); i++)
 			m_ViewSet.views[i].ArgsBase = ViewArgsBase(i);
@@ -366,6 +373,12 @@ namespace Pass::Raster::GPUDriven
 #if defined(FALLOUT4)
 			SceneTLAS::UpdateMenuScreen(*m_RaytracingData);
 #endif
+
+			// LOD land and objects are clipped against it in the vertex shaders, as the engine's CLIP_VOLUME techniques do
+			const auto& clipVolume = scene->GetSceneGraph()->GetLODClipVolume();
+			m_RaytracingData->LODClipVolumeCenter = clipVolume.center;
+			m_RaytracingData->LODClipVolumeRadii = clipVolume.radii;
+			m_RaytracingData->LODClipVolumeActive = clipVolume.active ? 1u : 0u;
 
 			commandList->writeBuffer(m_RaytracingBuffer, m_RaytracingData.get(), sizeof(RaytracingData));
 		}

@@ -107,7 +107,7 @@ void Scene::UpdateMode(Mode mode)
 		if (!m_RasterSettings.Enabled)
 			return;
 
-		// GPU driven raster only: geometry updates and transforms, no ray tracing
+		// Raster only: geometry updates and transforms, no ray tracing
 		renderGraph->AddNode({ true, "Vertex Animation", eastl::make_unique<Pass::VertexAnimation>(renderer) });
 		renderGraph->AddNode({ true, "Skinning", eastl::make_unique<Pass::Skinning>(renderer) });
 		renderGraph->AddNode({ true, "Transform Composition", eastl::make_unique<Pass::TransformComposition>(renderer) });
@@ -229,11 +229,9 @@ void Scene::AddRasterNodes()
 	if (it != nodes.end())
 		++it;
 
-	const bool shadows = m_RasterSettings.SunShadows || m_RasterSettings.LocalShadows;
-
-	it = nodes.insert(it, RenderNode{ true, "GPU Driven Scene Depth", eastl::move(sceneDepth) });
-	it = nodes.insert(it + 1, RenderNode{ shadows, "GPU Driven Shadow Depth", eastl::move(shadowDepth) });
-	nodes.insert(it + 1, RenderNode{ true, "GPU Driven Deferred GBuffer", eastl::move(gbuffer) });
+	it = nodes.insert(it, RenderNode{ true, "Raster Scene Depth", eastl::move(sceneDepth) });
+	it = nodes.insert(it + 1, RenderNode{ true, "Raster Shadow Depth", eastl::move(shadowDepth) });
+	nodes.insert(it + 1, RenderNode{ true, "Raster Deferred GBuffer", eastl::move(gbuffer) });
 
 	PushRasterState();
 }
@@ -251,8 +249,6 @@ void Scene::PushRasterState()
 
 	if (m_RasterTargets.albedo)
 		context->SetTargets(m_RasterTargets);
-
-	renderGraph->SetEnabled<Pass::Raster::GPUDriven::ShadowDepth>(m_RasterSettings.SunShadows || m_RasterSettings.LocalShadows);
 }
 
 void Scene::UpdateRasterSettings(const RasterSettings& settings)

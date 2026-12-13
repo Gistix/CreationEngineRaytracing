@@ -33,7 +33,7 @@ extern "C" {
 	CERT_API void ReloadShaders();
 	CERT_API bool GetVolumetricVisibility(VolumetricVisibility& output);
 
-	// GPU driven raster (main depth prepass, deferred G-buffer, shadow maps)
+	// Raster (main depth prepass, deferred G-buffer, shadow maps)
 	CERT_API void UpdateRasterSettings(RasterSettings settings);
 	CERT_API void SetRasterTargets(const RasterTargets& targets);
 	CERT_API void GetRasterOutputs(RasterOutputs& outputs);

@@ -97,6 +97,19 @@ namespace Util
 			return Scene::GetSingleton()->m_Settings.ExperimentalSettings.GodrayShadows && RE::NVGodrays::IsEnabled();
 		}
 
+		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light)
+		{
+			auto* scene = Scene::GetSingleton();
+
+			if (scene->ApplyPathTracingCull()) {
+				auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+				const bool isSun = shadowSceneNode && light == static_cast<const RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight);
+				return !(isSun && KeepsGodrayCasters());
+			}
+
+			return scene->ApplyRasterCull();
+		}
+
 		static bool IsGodrayCascade(const RE::BSShaderAccumulator* accumulator)
 		{
 			static constexpr uint32_t GodrayCascadeCount = 2;
@@ -181,11 +194,12 @@ namespace Util
 			if (scene->ApplyPathTracingCull())
 				return IsCulledRegistration(accumulator) && ShouldCull(geometry);
 
-			if (scene->ApplyGPURasterCull()) {
+			if (scene->ApplyRasterCull()) {
 				if (!IsCulledRegistration(accumulator))
 					return false;
 
-				// Shadow maps CERT did not render (omni lights, disabled kinds, views past the limit) keep the geometry
+				// Shadow walks are skipped while the raster cull applies (ShouldSkipShadowCasters); should one register,
+				// maps CERT did not render keep the geometry
 				if (IsShadowRegistration(accumulator) && !scene->IsRasterShadowAccumulator(accumulator))
 					return false;
 
@@ -201,21 +215,38 @@ namespace Util
 
 			CullMode GetCullMode(Walk walk, bool collectsBounds)
 			{
-				if (!Scene::GetSingleton()->ApplyPathTracingCull())
-					return CullMode::kNone;
+				auto* scene = Scene::GetSingleton();
 
-				if (!KeepsGodrayCasters())
-					return CullMode::kSkip;
+				if (scene->ApplyPathTracingCull()) {
+					if (!KeepsGodrayCasters())
+						return CullMode::kSkip;
 
-				if (walk == Walk::kShadowCaster)
-					return CullMode::kNone;
+					if (walk == Walk::kShadowCaster)
+						return CullMode::kNone;
 
-				return collectsBounds ? CullMode::kTest : CullMode::kSkip;
+					return collectsBounds ? CullMode::kTest : CullMode::kSkip;
+				}
+
+				if (scene->ApplyRasterCull()) {
+					// DoQuery's shadow caster walk feeds only the sun's caster walk, skipped (ShouldSkipShadowCasters)
+					if (walk == Walk::kShadowCaster)
+						return CullMode::kSkip;
+
+					// The sun cascades CERT renders are still fitted to the game's shadow receiver bounds
+					return collectsBounds ? CullMode::kTest : CullMode::kSkip;
+				}
+
+				return CullMode::kNone;
 			}
 
+			// Geometry CERT draws in place of the game: everything it replaces when path tracing, the
+			// the raster's own draws otherwise
 			static bool ShouldCullGeometry(RE::BSGeometry* geometry)
 			{
-				return geometry && ShouldCull(geometry);
+				if (!geometry)
+					return false;
+
+				return Scene::GetSingleton()->ApplyPathTracingCull() ? ShouldCull(geometry) : ShouldCullForRaster(geometry);
 			}
 
 			static bool Test(Walk walk, void* occlusion, const RE::NiPoint3* min, const RE::NiPoint3* max)

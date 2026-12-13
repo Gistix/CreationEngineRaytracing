@@ -73,8 +73,8 @@ VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_Instanc
     const RasterVertex rv = FetchRasterVertex(Draw.DrawIndex, vertexID, instanceID);
     const RasterAttributes attributes = GetRasterAttributes(rv);
 
-    float4 clipSpacePosition = mul(Camera.ViewProj, float4(rv.WorldPosition - Camera.Position, 1.0));
-    float4 prevClipSpacePosition = mul(Camera.PrevViewProj, float4(rv.PrevWorldPosition - Camera.PositionPrev, 1.0));
+    float4 clipSpacePosition = mul(Camera.ViewProj, float4(rv.RelativePosition, 1.0));
+    float4 prevClipSpacePosition = mul(Camera.PrevViewProj, float4(rv.PrevRelativePosition, 1.0));
 
     o.Position = clipSpacePosition;
     o.WorldPosition = rv.WorldPosition;

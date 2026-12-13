@@ -1,4 +1,4 @@
-// GPU driven raster culling: one thread per (draw record, view).
+// Raster culling: one thread per (draw record, view).
 // Writes one DrawIndirectCommand per (view, class, draw); culled or other class records draw zero instances.
 //
 // Phase 0, every view: frustum test, plus for the main view a HiZ test against last frame's pyramid
@@ -29,7 +29,7 @@ ByteAddressBuffer                   MaterialBuffer  : register(t6);
 RWStructuredBuffer<DrawIndirectCommand> Args        : register(u0);
 RWByteAddressBuffer                 OccludedBits    : register(u1);
 
-// Draw class, or ~0u when the GPU driven raster doesn't own the draw (it stays with the game)
+// Draw class, or ~0u when the raster doesn't own the draw (it stays with the game)
 // Must agree with Util::Culling::ShouldCullForRaster, which removes the same geometry from the game's passes.
 uint Classify(Mesh mesh, Properties props)
 {

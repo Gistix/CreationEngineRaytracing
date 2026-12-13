@@ -1,4 +1,4 @@
-// Fallout 4 deferred G-buffer from the GPU driven raster, in the engine's own prepass layout
+// Fallout 4 deferred G-buffer from the raster, in the engine's own prepass layout
 // (Community Shaders package/Shaders/DFPrepass.hlsl, opaque permutations: !BLEND):
 //   SV_Target0 albedo    rgb albedo, a SpecularParam.z
 //   SV_Target1 normal    view space sphere map XY
@@ -22,6 +22,7 @@
 struct VertexOut
 {
     float4 Position      : SV_POSITION;
+    float  ClipDistance  : SV_ClipDistance0;
     float3 WorldPosition : POSITION;
     float2 TexCoord      : TEXCOORD;
     float3 Normal        : NORMAL;
@@ -44,7 +45,8 @@ VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_Instanc
     const RasterAttributes attributes = GetRasterAttributes(rv);
 
     // Same position math as Depth.hlsl's MainVS: the EQUAL depth test relies on it (ViewClipPosition is precise)
-    o.Position = ViewClipPosition(Views[Draw.ViewIndex], rv.WorldPosition);
+    o.Position = ViewClipPosition(Views[Draw.ViewIndex], rv.RelativePosition);
+    o.ClipDistance = LODClipDistance(rv.Props, rv.WorldPosition);
     o.WorldPosition = rv.WorldPosition;
     o.TexCoord = rv.Vertex.Texcoord0;
     o.Normal = attributes.Normal;
@@ -56,8 +58,8 @@ VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_Instanc
     o.GeometrySlot = rv.GeometrySlot;
     o.MeshIndex = rv.MeshSlot;
 
-    o.CurrentClip = mul(Camera.ViewProj, float4(rv.WorldPosition - Camera.Position, 1.0f));
-    o.PreviousClip = mul(Camera.PrevViewProj, float4(rv.PrevWorldPosition - Camera.PositionPrev, 1.0f));
+    o.CurrentClip = mul(Camera.ViewProj, float4(rv.RelativePosition, 1.0f));
+    o.PreviousClip = mul(Camera.PrevViewProj, float4(rv.PrevRelativePosition, 1.0f));
 
     return o;
 }
@@ -120,15 +122,20 @@ VanillaPrepassParams GetVanillaPrepassParams(Mesh mesh, Properties props, float2
     return p;
 }
 
-PixelOut MainPS(in VertexOut i)
+PixelOut MainPS(in VertexOut i, in bool isFrontFace : SV_IsFrontFace)
 {
     PixelOut o;
 
     const Mesh mesh = Meshes[NonUniformResourceIndex(i.GeometrySlot)];
     const Properties props = PropertiesBuffer.Load<Properties>(i.MeshIndex * sizeof(Properties));
 
+    // Back faces (two sided geometry) negate the tangent space normal's z like the stock prepass (isFrontFace), the
+    // same as flipping the vertex normal. Two sided meshes often carry flipped copies of their faces, and either copy
+    // may win the depth EQUAL test per pixel: both must write the same normal.
+    const float3 vertexNormal = isFrontFace ? i.Normal : -i.Normal;
+
     // Albedo and the shading normal come from the shared material code (palette, skin tint, landscape blending, MSN)
-    const Surface surface = SurfaceMaker::make(i.WorldPosition, i.TexCoord, i.Normal, i.Tangent, i.Bitangent, i.Color, i.LandBlend0, i.LandBlend1, mesh, props);
+    const Surface surface = SurfaceMaker::make(i.WorldPosition, i.TexCoord, vertexNormal, i.Tangent, i.Bitangent, i.Color, i.LandBlend0, i.LandBlend1, mesh, props);
 
     if (props.AlphaFlags & AlphaFlags::Test && surface.Alpha < props.AlphaThreshold)
         discard;

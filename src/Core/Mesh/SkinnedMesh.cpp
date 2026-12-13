@@ -450,8 +450,12 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 		const bool isPathTracing = scene->IsPathTracingActive();
 		const bool isForceCulled = isPathTracing; // Should also check for kEye and kEnvMap materials
 
-		bool isVisible = false;
-		if (isForceCulled)
+		// The skin frame only advances when the game draws the skin. The raster keeps it out of the game's
+		// prepass and the shadow maps CERT renders, so it may never advance; off screen skins still cast sun shadows.
+		const bool isRasterCulled = scene->ApplyRasterCull();
+
+		bool isVisible = isRasterCulled;
+		if (isForceCulled && !isVisible)
 			isVisible = m_Flags.all(Flags::FirstPerson) || scene->GetSceneGraph()->GetCamera()->NodeInFrustum(m_BSTriShape);
 
 		// Only recompute when the game advanced the animation this frame.

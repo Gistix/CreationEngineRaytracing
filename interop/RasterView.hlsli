@@ -3,7 +3,7 @@
 
 #include "Interop.h"
 
-// GPU driven raster: one view per rendered depth target region (main camera, sun cascade, local shadow map).
+// Raster: one view per rendered depth target region (main camera, sun cascade, local shadow map).
 // Matrices follow CameraData::ViewProj: mul(ViewProj, float4(worldPosition - CameraData::Position, 1)).
 
 namespace RasterViewFlags

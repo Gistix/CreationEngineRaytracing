@@ -16,9 +16,14 @@ namespace Util
 		// Whether geometry is kept out of the accumulator (main scene and shadow maps), before any render pass is created
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry);
 
-		// Whether the GPU driven raster draws the geometry's prepass depth, G-buffer and shadow maps.
+		// Whether the raster draws the geometry's prepass depth, G-buffer and shadow maps.
 		// Mirrors Classify in shaders/GPUDriven/Cull.hlsl; geometry CERT has no mesh for stays with the game.
 		bool ShouldCullForRaster(RE::BSGeometry* geometry);
+
+		// Whether a shadow light's caster walk (scene culling and registration) is skipped entirely: the game then
+		// renders the light's shadow maps empty (clear and matrices only). Every shadow light while the path tracing or
+		// raster cull applies, except the sun while its godray cascades still need the game's casters.
+		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light);
 
 		// Precomputed visibility walks: culled geometry never reaches the visible list (like Skyrim's AppendVirtual hook).
 		// While godray cascades render, shadow casters and receivers are kept as the game computes them.

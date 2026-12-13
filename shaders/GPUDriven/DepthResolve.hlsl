@@ -1,4 +1,4 @@
-// Copies the GPU driven depth targets (D32) into the R32 float textures shared with D3D11.
+// Copies the raster depth targets (D32) into the R32 float textures shared with D3D11.
 // The caller writes them back into the engine's depth-stencil targets with a depth-tested SV_Depth pass.
 
 #include "include/Vulkan.hlsli"

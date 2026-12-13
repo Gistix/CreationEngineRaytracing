@@ -14,6 +14,7 @@
 struct VertexOut
 {
     float4 Position : SV_POSITION;
+    float ClipDistance : SV_ClipDistance0;
 #if defined(ALPHA_TEST)
     float2 TexCoord : TEXCOORD0;
     float VertexAlpha : TEXCOORD1;
@@ -28,7 +29,8 @@ VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_Instanc
     const RasterView view = Views[Draw.ViewIndex];
 
     VertexOut o;
-    o.Position = ViewClipPosition(view, rv.WorldPosition);
+    o.Position = ViewClipPosition(view, rv.RelativePosition);
+    o.ClipDistance = LODClipDistance(rv.Props, rv.WorldPosition);
 
 #if defined(ALPHA_TEST)
     o.TexCoord = rv.Vertex.Texcoord0;

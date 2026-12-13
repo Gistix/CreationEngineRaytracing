@@ -11,7 +11,7 @@ class Renderer;
 
 namespace Pass::Raster::GPUDriven
 {
-	// State shared by the GPU driven raster passes (SceneDepth, ShadowDepth, DeferredGBuffer), owned by Scene
+	// State shared by the raster passes (SceneDepth, ShadowDepth, DeferredGBuffer), owned by Scene
 	// like the TLAS pass is: views, culling output, depth targets, the HiZ and the pipelines.
 	//
 	// Indirect arguments are not compacted: every (view, class) list holds one record per draw and culled records
