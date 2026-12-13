@@ -773,6 +773,62 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	// Precomputed visibility walks, see Util::Culling::Previs
+	namespace Previs
+	{
+		using Util::Culling::Previs::CullMode;
+		using Util::Culling::Previs::Walk;
+		using FadeGeometryContext = RE::BSPrecomputedVisibility::FadeGeometryContext;
+
+		// Recursive object walk
+		template <Walk W>
+		struct WalkObject
+		{
+			static std::uint8_t thunk(const RE::NiCamera* camera, RE::NiAVObject* object, void* occlusion, std::uint8_t onVisible, RE::BSPrecomputedVisibility::VisibleObjects* visible, RE::BSPrecomputedVisibility::VisibleBounds* bounds)
+			{
+				if (const auto isVisible = Util::Culling::Previs::TestCulledObject(W, object, occlusion, bounds))
+					return *isVisible;
+
+				return func(camera, object, occlusion, onVisible, visible, bounds);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// NG/AE: loops over the entries
+		template <Walk W>
+		struct FadeGeometry
+		{
+			static void thunk(RE::BSFadeNode* node, FadeGeometryContext* context)
+			{
+				const auto mode = Util::Culling::Previs::GetCullMode(W, *context->bounds != nullptr);
+				if (mode == CullMode::kNone) {
+					func(node, context);
+					return;
+				}
+
+				for (auto& entry : node->geomArray)
+					Util::Culling::Previs::TestFadeGeometry(W, mode, context, entry);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// OG: called per entry
+		template <Walk W>
+		struct FadeGeometryEntry
+		{
+			static bool thunk(FadeGeometryContext* context, const RE::BSFadeNode::FlattenedGeometryData* entry)
+			{
+				const auto mode = Util::Culling::Previs::GetCullMode(W, *context->bounds != nullptr);
+				if (mode == CullMode::kNone)
+					return func(context, entry);
+
+				Util::Culling::Previs::TestFadeGeometry(W, mode, context, *entry);
+				return true;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
 #endif
 
 	void InstallEarly()
@@ -900,6 +956,17 @@ namespace Hooks
 			// BSShaderAccumulator::RegisterObject
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShaderAccumulator[0] };
 			BSShaderAccumulator_RegisterObject::func = vtbl.write_vfunc(0x2D, BSShaderAccumulator_RegisterObject::thunk);
+		}
+
+		// Precomputed visibility walks of the dynamic object query jobs
+		stl::detour_thunk<Previs::WalkObject<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestDynamicObject);
+		stl::detour_thunk<Previs::WalkObject<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestDynamicShadowCaster);
+		if (REX::FModule::IsRuntimeOG()) {
+			stl::detour_thunk<Previs::FadeGeometryEntry<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
+			stl::detour_thunk<Previs::FadeGeometryEntry<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
+		} else {
+			stl::detour_thunk<Previs::FadeGeometry<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
+			stl::detour_thunk<Previs::FadeGeometry<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
 		}
 
 		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(RE::ID::BSBatchRenderer::RenderPassImmediately);
