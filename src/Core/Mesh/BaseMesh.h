@@ -262,6 +262,9 @@ protected:
 		const char* resourceKind,
 		DescriptorTableManager* descriptorTable);
 
+	// Records the resource behind an index descriptor for the raster's indexed draws (IndexPools)
+	static void RegisterIndexPool(const BufferDescriptor& buffer, ID3D12Resource* resource);
+
 	// Wraps a native D3D12 resource, validating it against the D3D11 description.
 	static BufferDescriptor CreateDX12Buffer(
 		ID3D12Resource* resourceDX12,

@@ -202,7 +202,9 @@ float3 RelativeTransform(float3x4 instanceTransform, float3x4 meshTransform, flo
     return relative;
 }
 
-// One vertex of draw record `drawIndex` (a MeshSlotRemap entry), non-indexed: vertexID = triangle * 3 + corner
+// One vertex of draw record `drawIndex` (a MeshSlotRemap entry).
+// Non-indexed: vertexID = triangle * 3 + corner, the index is pulled here.
+// RASTER_INDEXED: drawn from the mesh's index pool with base vertex 0, vertexID is the mesh-local vertex index.
 RasterVertex FetchRasterVertex(uint drawIndex, uint vertexID, uint instanceID)
 {
     RasterVertex o;
@@ -223,6 +225,9 @@ RasterVertex FetchRasterVertex(uint drawIndex, uint vertexID, uint instanceID)
 
     Properties props = PropertiesBuffer.Load<Properties>(meshSlot * sizeof(Properties));
 
+#if defined(RASTER_INDEXED)
+    const uint16_t triVertex = (uint16_t)vertexID;
+#else
     const uint triangleID = vertexID / 3;
     const uint vertexInTriangle = vertexID % 3;
 
@@ -230,6 +235,7 @@ RasterVertex FetchRasterVertex(uint drawIndex, uint vertexID, uint instanceID)
     Triangle tri = GetTriangle(mesh.IndexID, mesh.IndexOffset, safePrimitiveIndex);
     const uint16_t triVerts[3] = { tri.x, tri.y, tri.z };
     uint16_t triVertex = triVerts[vertexInTriangle];
+#endif
 
     const bool isMSN = (props.ShaderFlags & ShaderFlags::kModelSpaceNormals) != 0;
     ByteAddressBuffer vertices = Vertices[NonUniformResourceIndex(mesh.VertexID)];

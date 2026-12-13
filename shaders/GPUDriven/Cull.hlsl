@@ -1,5 +1,7 @@
 // Raster culling: one thread per (draw record, view).
-// Writes one DrawIndirectCommand per (view, class, draw); culled or other class records draw zero instances.
+// Appends the visible draws of each (view, class) list and counts them in DrawCounts (one uint per list, at the
+// list's first record / MaxDraws), drawn with drawIndirectCount. Draws whose indices sit in the bound index pool
+// go to the indexed lists instead (IndexedArgs, counts from IndexedCountBase), drawn with drawIndexedIndirectCount.
 //
 // Phase 0, every view: frustum test, plus for the main view a HiZ test against last frame's pyramid
 // (reprojected with last frame's camera). Draws rejected only by the HiZ set their bit in OccludedBits.
@@ -25,9 +27,12 @@ StructuredBuffer<float4>            InstanceBounds  : register(t3);
 StructuredBuffer<RasterView>        Views           : register(t4);
 Texture2D<float>                    HiZ             : register(t5);
 ByteAddressBuffer                   MaterialBuffer  : register(t6);
+ByteAddressBuffer                   IndexPoolTable  : register(t7);
 
 RWStructuredBuffer<DrawIndirectCommand> Args        : register(u0);
 RWByteAddressBuffer                 OccludedBits    : register(u1);
+RWByteAddressBuffer                 DrawCounts      : register(u2);
+RWStructuredBuffer<DrawIndexedIndirectCommand> IndexedArgs : register(u3);
 
 // Draw class, or ~0u when the raster doesn't own the draw (it stays with the game)
 // Must agree with Util::Culling::ShouldCullForRaster, which removes the same geometry from the game's passes.
@@ -63,6 +68,20 @@ bool FrustumTest(RasterView view, float3 center, float radius)
     for (uint i = 0; i < 6; i++)
     {
         if (dot(view.FrustumPlanes[i].xyz, center) + view.FrustumPlanes[i].w < -radius)
+            return false;
+    }
+    return true;
+}
+
+// False when no shadow of the sphere can reach the view's receivers: the sphere lies outside a receiver plane and the
+// light carries its shadow further out (or along the plane). The sweep is unbounded, so nothing that lands is lost.
+bool ReceiverTest(RasterView view, float3 center, float radius)
+{
+    [unroll]
+    for (uint i = 0; i < 6; i++)
+    {
+        const float4 plane = view.ReceiverPlanes[i];
+        if (dot(plane.xyz, center) + plane.w < -radius && dot(plane.xyz, view.LightDirection.xyz) <= 0.0f)
             return false;
     }
     return true;
@@ -113,31 +132,80 @@ bool HiZOccluded(float4x4 viewProj, float3 center, float radius)
     return nearestDepth > farthest;
 }
 
-void WriteArgs(uint argsBase, uint drawIndex, uint drawClass, uint vertexCount, uint instanceCount)
+// Appends the draw to its class list (indexed or not). Every lane of a wave shares the view (dispatch y), so one
+// atomic per list and wave reserves the wave's records. Must be reached by the whole wave (no early returns before it).
+void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint instanceCount, bool indexed, bool visible)
 {
     [unroll]
     for (uint c = 0; c < RasterDrawClass::Count; c++)
     {
-        DrawIndirectCommand cmd;
-        cmd.DrawIndex = drawIndex;
-        cmd.VertexCount = vertexCount;
-        cmd.InstanceCount = (c == drawClass) ? instanceCount : 0u;
-        cmd.StartVertexLocation = 0u;
-        cmd.StartInstanceLocation = 0u;
+        const uint listBase = argsBase + c * Cull.MaxDraws;
+        const uint listIndex = listBase / Cull.MaxDraws;
 
-        Args[argsBase + c * Cull.MaxDraws + drawIndex] = cmd;
+        [unroll]
+        for (uint k = 0; k < 2; k++)
+        {
+            const bool listIndexed = k == 1;
+            const bool append = visible && drawClass == c && indexed == listIndexed;
+            const uint waveCount = WaveActiveCountBits(append);
+            if (waveCount == 0)
+                continue;
+
+            uint waveFirst = 0;
+            if (WaveIsFirstLane())
+                DrawCounts.InterlockedAdd((listIndex + (listIndexed ? Cull.IndexedCountBase : 0u)) * 4u, waveCount, waveFirst);
+            waveFirst = WaveReadLaneFirst(waveFirst);
+
+            if (!append)
+                continue;
+
+            const uint record = listBase + waveFirst + WavePrefixCountBits(append);
+
+            if (listIndexed)
+            {
+                DrawIndexedIndirectCommand cmd;
+                cmd.DrawIndex = drawIndex;
+                cmd.IndexCountPerInstance = (uint)mesh.NumTriangles * 3u;
+                cmd.InstanceCount = instanceCount;
+                cmd.StartIndexLocation = mesh.IndexOffset / 2u;
+                cmd.BaseVertexLocation = 0;
+                cmd.StartInstanceLocation = 0u;
+                IndexedArgs[record] = cmd;
+            }
+            else
+            {
+                DrawIndirectCommand cmd;
+                cmd.DrawIndex = drawIndex;
+                cmd.VertexCount = (uint)mesh.NumTriangles * 3u;
+                cmd.InstanceCount = instanceCount;
+                cmd.StartVertexLocation = 0u;
+                cmd.StartInstanceLocation = 0u;
+                Args[record] = cmd;
+            }
+        }
     }
+}
+
+// True when the mesh's indices sit in the index pool the raster binds
+bool IsIndexed(Mesh mesh)
+{
+    if (Cull.IndexPoolId == 0)
+        return false;
+
+    const uint indexID = mesh.IndexID;
+    const uint pool = (IndexPoolTable.Load(indexID & ~3u) >> ((indexID & 3u) * 8u)) & 0xFFu;
+    return pool == Cull.IndexPoolId && (mesh.IndexOffset & 1u) == 0;
 }
 
 WAVE_SIZE(32)
 [numthreads(64, 1, 1)]
 void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
 {
-    const uint drawIndex = dispatchThreadID.x;
+    const uint drawIndex = min(dispatchThreadID.x, Cull.NumDraws - 1u);
     const uint viewIndex = dispatchThreadID.y;
 
-    if (drawIndex >= Cull.NumDraws)
-        return;
+    // Lanes past the last draw stay for AppendArgs' wave ops and append nothing
+    const bool inRange = dispatchThreadID.x < Cull.NumDraws;
 
     const uint packed = MeshSlotRemap.Load(drawIndex * 4u);
     const uint geometrySlot = packed & 0xFFFFu;
@@ -147,7 +215,7 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
     const Properties props = PropertiesBuffer.Load<Properties>(mesh.MeshID * sizeof(Properties));
 
     const uint drawClass = Classify(mesh, props);
-    const uint vertexCount = (uint)mesh.NumTriangles * 3u;
+    const bool indexed = IsIndexed(mesh);
     const uint instanceCount = (mesh.Type == MeshType::MergedInstance) ? max(mesh.InstanceCount, 1u) : 1u;
 
     // Instance (cluster) bound: every draw of the cluster shares it.
@@ -161,10 +229,13 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
     {
         const RasterView view = Views[viewIndex];
 
-        bool visible = drawClass != ~0u;
+        bool visible = inRange && drawClass != ~0u;
 
         // TODO: shadow views should also skip non casters; Properties carries no cast shadow flag yet
         visible = visible && FrustumTest(view, bound.xyz - Camera.Position, bound.w);
+
+        if (visible && (view.Flags & RasterViewFlags::ReceiverCull) != 0)
+            visible = ReceiverTest(view, bound.xyz - Camera.Position, bound.w);
 
         if (visible && (view.Flags & RasterViewFlags::OcclusionCull) != 0)
         {
@@ -175,16 +246,16 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
             }
         }
 
-        WriteArgs(view.ArgsBase, drawIndex, drawClass, vertexCount, visible ? instanceCount : 0u);
+        AppendArgs(view.ArgsBase, drawIndex, drawClass, mesh, instanceCount, indexed, visible);
     }
     else
     {
         // Recovery: only the main view (view 0) runs this phase
         const RasterView view = Views[0];
 
-        bool visible = (OccludedBits.Load(bitWord) & bitMask) != 0;
+        bool visible = inRange && (OccludedBits.Load(bitWord) & bitMask) != 0;
         visible = visible && !HiZOccluded(view.ViewProj, bound.xyz - Camera.Position, bound.w);
 
-        WriteArgs(Cull.RecoveryArgsBase, drawIndex, drawClass, vertexCount, visible ? instanceCount : 0u);
+        AppendArgs(Cull.RecoveryArgsBase, drawIndex, drawClass, mesh, instanceCount, indexed, visible);
     }
 }

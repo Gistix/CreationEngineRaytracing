@@ -10,6 +10,7 @@
 #include "core/Light.h"
 #include "core/MaterialManager.h"
 #include "Core/TextureManager.h"
+#include "Core/IndexPools.h"
 
 #include "Light.hlsli"
 #include "Mesh.hlsli"
@@ -122,6 +123,7 @@ class SceneGraph
 	eastl::unique_ptr<TextureManager> m_TextureManager;
 
 	eastl::unique_ptr<BindlessTableManager> m_TriangleDescriptors;
+	eastl::unique_ptr<IndexPools> m_IndexPools;
 	eastl::unique_ptr<BindlessTableManager> m_VertexDescriptors;
 
 	eastl::unique_ptr<BindlessTableManager> m_DynamicVertexReadDescriptors;
@@ -228,6 +230,7 @@ public:
 	void Initialize();
 
 	inline auto& GetTriangleDescriptors() const { return m_TriangleDescriptors; }
+	IndexPools* GetIndexPools() const { return m_IndexPools.get(); }
 	inline auto& GetVertexDescriptors() const { return m_VertexDescriptors; }
 	inline auto& GetTextureDescriptors() const { return m_TextureManager->m_TextureDescriptors; }
 	inline auto& GetCubemapDescriptors() const { return m_TextureManager->m_CubemapDescriptors; }

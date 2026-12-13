@@ -14,9 +14,10 @@ namespace Pass::Raster::GPUDriven
 	// State shared by the raster passes (SceneDepth, ShadowDepth, DeferredGBuffer), owned by Scene
 	// like the TLAS pass is: views, culling output, depth targets, the HiZ and the pipelines.
 	//
-	// Indirect arguments are not compacted: every (view, class) list holds one record per draw and culled records
-	// draw zero instances, because the indirect push constant (DrawIndex) path has no draw count buffer.
-	// TODO: drawIndirectCount on the NVRHI fork (ExecuteIndirect with a count buffer) and a compacting cull.
+	// Indirect arguments are compacted: the cull appends the visible records of every (view, class) list and counts
+	// them in m_DrawCountBuffer, and the lists are drawn with drawIndirectCount, so culled draws cost no commands.
+	// Each list has an indexed twin (m_IndexedArgsBuffer, counts after the non-indexed ones) for the draws whose indices
+	// sit in the primary index pool (IndexPools), drawn with drawIndexedIndirectCount from that pool.
 	class Context
 	{
 	public:
@@ -99,6 +100,12 @@ namespace Pass::Raster::GPUDriven
 		nvrhi::BufferHandle m_ViewBuffer;
 		nvrhi::BufferHandle m_CullConstants;
 		nvrhi::BufferHandle m_ArgsBuffer;
+		nvrhi::BufferHandle m_IndexedArgsBuffer;
+		nvrhi::BufferHandle m_DrawCountBuffer;
+		// The bound index pool this frame (null: every draw is non-indexed)
+		nvrhi::IBuffer* m_IndexPoolBuffer = nullptr;
+		uint32_t m_IndexPoolId = 0;
+		nvrhi::IBuffer* m_LastIndexPoolBuffer = nullptr;
 		nvrhi::BufferHandle m_OccludedBits;
 
 		eastl::unique_ptr<RaytracingData> m_RaytracingData;
@@ -129,15 +136,17 @@ namespace Pass::Raster::GPUDriven
 		eastl::array<nvrhi::BindingSetHandle, Constants::MAX_FRAMES_IN_FLIGHT> m_GraphicsBindingSets;
 		eastl::array<bool, Constants::MAX_FRAMES_IN_FLIGHT> m_GraphicsBindingSetDirty{};
 
-		nvrhi::ShaderHandle m_DepthVS;
-		nvrhi::ShaderHandle m_AlphaTestVS;
+		// [indexed]
+		nvrhi::ShaderHandle m_DepthVS[2];
+		nvrhi::ShaderHandle m_AlphaTestVS[2];
 		nvrhi::ShaderHandle m_AlphaTestPS;
-		nvrhi::ShaderHandle m_GBufferVS;
+		nvrhi::ShaderHandle m_GBufferVS[2];
 		nvrhi::ShaderHandle m_GBufferPS;
 
 		// [pipeline][class], created against the first framebuffer they draw into
-		nvrhi::GraphicsPipelineHandle m_DepthPipelines[static_cast<uint32_t>(DepthPipeline::Count)][RasterDrawClass::Count];
-		nvrhi::GraphicsPipelineHandle m_GBufferPipelines[RasterDrawClass::Count];
+		// [pipeline][class][indexed]
+		nvrhi::GraphicsPipelineHandle m_DepthPipelines[static_cast<uint32_t>(DepthPipeline::Count)][RasterDrawClass::Count][2];
+		nvrhi::GraphicsPipelineHandle m_GBufferPipelines[RasterDrawClass::Count][2];
 
 		nvrhi::FramebufferHandle m_MainDepthFramebuffer;
 		eastl::vector<nvrhi::FramebufferHandle> m_ShadowFramebuffers;
@@ -149,14 +158,20 @@ namespace Pass::Raster::GPUDriven
 		eastl::vector<nvrhi::IBindingLayout*> GetGraphicsLayouts() const;
 		nvrhi::BindingSetVector GetGraphicsBindings() const;
 
-		nvrhi::IGraphicsPipeline* GetDepthPipeline(DepthPipeline pipeline, uint32_t drawClass, nvrhi::IFramebuffer* framebuffer);
-		nvrhi::IGraphicsPipeline* GetGBufferPipeline(uint32_t drawClass);
+		nvrhi::IGraphicsPipeline* GetDepthPipeline(DepthPipeline pipeline, uint32_t drawClass, bool indexed, nvrhi::IFramebuffer* framebuffer);
+		nvrhi::IGraphicsPipeline* GetGBufferPipeline(uint32_t drawClass, bool indexed);
+		void ResetPipelines(bool depth);
 
-		void DrawLists(nvrhi::ICommandList* commandList, nvrhi::GraphicsState& state, const eastl::array<nvrhi::IGraphicsPipeline*, RasterDrawClass::Count>& pipelines, uint32_t argsBase, uint32_t viewIndex);
+		// [class][indexed]
+		using ClassPipelines = eastl::array<eastl::array<nvrhi::IGraphicsPipeline*, 2>, RasterDrawClass::Count>;
+
+		void DrawLists(nvrhi::ICommandList* commandList, nvrhi::GraphicsState& state, const ClassPipelines& pipelines, uint32_t argsBase, uint32_t viewIndex);
 
 		// Args layout: [view][class][draw] for kMaxViews views, then the main view's recovery [class][draw]
 		uint32_t ViewArgsBase(uint32_t viewIndex) const { return viewIndex * RasterDrawClass::Count * m_MaxDraws; }
 		uint32_t RecoveryArgsBase() const { return ViewArgsBase(kMaxViews); }
+		// One record count per list, at the list's index: argsBase / m_MaxDraws + class
+		static constexpr uint32_t kNumDrawLists = (kMaxViews + 1) * RasterDrawClass::Count;
 
 		eastl::array<nvrhi::BindingSetHandle, Constants::MAX_FRAMES_IN_FLIGHT> m_CullBindingSets;
 		eastl::array<bool, Constants::MAX_FRAMES_IN_FLIGHT> m_CullBindingSetDirty{};
