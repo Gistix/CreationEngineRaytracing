@@ -16,6 +16,8 @@ namespace RasterViewFlags
     static const uint32_t Shadow = (1 << 2);
     // Directional (orthographic) shadow cascade
     static const uint32_t SunShadow = (1 << 3);
+    // Casters are also culled against ReceiverPlanes swept along LightDirection
+    static const uint32_t ReceiverCull = (1 << 4);
 }
 
 // Each view has one indirect argument list per class, the class picks the pipeline
@@ -42,9 +44,14 @@ INTEROP_STRUCT(RasterView, 16)
     // Depth target slice (0 for the main view, the shadow array slice for shadow views)
     uint Slice;
     uint Pad0;
+    // ReceiverCull: the region whose shadows the view holds (a sun cascade: the main camera's side planes and the
+    // cascade's camera depth slab), camera relative, normals pointing inwards
+    float4 ReceiverPlanes[6];
+    // ReceiverCull: direction the light travels (xyz), toward larger shadow depth
+    float4 LightDirection;
 };
 VALIDATE_CBUFFER(RasterView, 16);
-VALIDATE_SIZE(RasterView, 256);
+VALIDATE_SIZE(RasterView, 368);
 
 INTEROP_STRUCT(RasterCullConstants, 16)
 {
@@ -57,6 +64,10 @@ INTEROP_STRUCT(RasterCullConstants, 16)
     uint HiZMipCount;
     // Records of the main view recovery pass start here
     uint RecoveryArgsBase;
+    // IndexPools id the raster draws indexed (0: none), and where the indexed lists' counts start in DrawCounts
+    uint IndexPoolId;
+    uint IndexedCountBase;
+    uint2 Pad0;
 };
 VALIDATE_CBUFFER(RasterCullConstants, 16);
 
@@ -70,5 +81,17 @@ INTEROP_STRUCT(DrawIndirectCommand, 4)
     uint StartInstanceLocation;
 };
 VALIDATE_SIZE(DrawIndirectCommand, 20);
+
+// Indexed lists: root constant (DrawIndex) + D3D12_DRAW_INDEXED_ARGUMENTS, from the bound index pool
+INTEROP_STRUCT(DrawIndexedIndirectCommand, 4)
+{
+    uint DrawIndex;
+    uint IndexCountPerInstance;
+    uint InstanceCount;
+    uint StartIndexLocation;
+    int BaseVertexLocation;
+    uint StartInstanceLocation;
+};
+VALIDATE_SIZE(DrawIndexedIndirectCommand, 24);
 
 #endif // RASTER_VIEW_HLSLI

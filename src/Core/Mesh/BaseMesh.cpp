@@ -236,10 +236,12 @@ BaseMesh::BufferDescriptor BaseMesh::CreateDX12Buffer(
 		return buffer;
 	}
 
+	// Read only: Fallout 4 packs indices and vertices into shared buffers the raster binds as its index buffer while
+	// its vertex shaders read them through SRVs, so every handle tracks the combined read state (no barriers between)
 	auto bufferDesc = nvrhi::BufferDesc()
 		.setByteSize(resourceDesc.Width)
 		.setCanHaveRawViews(true)
-		.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource)
+		.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource | nvrhi::ResourceStates::IndexBuffer | nvrhi::ResourceStates::AccelStructBuildInput)
 		.setIsAccelStructBuildInput(true)
 		.setDebugName(debugName);
 
@@ -278,14 +280,17 @@ BaseMesh::BufferDescriptor BaseMesh::CreateIndexBuffer(RE::BSGraphics::TriShape*
 			descriptorTable);
 	}
 
-	return CreateDX12Buffer(
-		Util::Adapter::GetIndexBufferDX12(triShape),
+	auto* resource = Util::Adapter::GetIndexBufferDX12(triShape);
+	auto buffer = CreateDX12Buffer(
+		resource,
 		Util::Adapter::GetD3D11IndexBuffer(triShape),
 		"Index Buffer",
 		"BaseMesh::CreateIndexBuffer",
 		"index",
 		descriptorTable,
 		0);
+	RegisterIndexPool(buffer, resource);
+	return buffer;
 #endif
 }
 
@@ -304,16 +309,28 @@ BaseMesh::BufferDescriptor BaseMesh::CreateIndexBuffer(RE::BSGraphics::IndexBuff
 			descriptorTable);
 	}
 
-	return CreateDX12Buffer(
-		buffer11 ? Scene::GetSingleton()->GetSharedBuffer(indexBuffer->buffer) : nullptr,
+	auto* resource = buffer11 ? Scene::GetSingleton()->GetSharedBuffer(indexBuffer->buffer) : nullptr;
+	auto buffer = CreateDX12Buffer(
+		resource,
 		buffer11,
 		"Index Buffer",
 		"BaseMesh::CreateIndexBuffer",
 		"index",
 		descriptorTable,
 		indexBuffer ? indexBuffer->dataOffset : 0);
+	RegisterIndexPool(buffer, resource);
+	return buffer;
 }
 #endif
+
+void BaseMesh::RegisterIndexPool(const BufferDescriptor& buffer, ID3D12Resource* resource)
+{
+	if (!buffer.m_Descriptor.IsValid())
+		return;
+
+	if (auto* pools = Scene::GetSingleton()->GetSceneGraph()->GetIndexPools())
+		pools->Register(static_cast<uint32_t>(buffer.m_Descriptor.Get()), resource, buffer.m_Buffer);
+}
 
 BaseMesh::BufferDescriptor BaseMesh::CreateVertexBuffer(RE::BSGraphics::TriShape* triShape)
 {

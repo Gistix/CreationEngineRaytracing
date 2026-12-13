@@ -74,6 +74,7 @@ void SceneGraph::Initialize()
 		};
 
 		m_TriangleDescriptors = eastl::make_unique<BindlessTableManager>(device, bindlessLayoutDesc, true);
+		m_IndexPools = eastl::make_unique<IndexPools>();
 	}
 
 	// Vertex bindless descriptor table

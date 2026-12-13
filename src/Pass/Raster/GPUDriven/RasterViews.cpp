@@ -135,6 +135,38 @@ namespace Pass::Raster::GPUDriven
 			std::memcpy(out, matrix, sizeof(out));
 		}
 
+		// A sun cascade only holds the shadows of what the main camera sees within the cascade's camera depth slab:
+		// ShadowMapData::clipPlanes near and far, which UpdateCamerasI places at the previous split minus the blend band
+		// and the cascade's split plus the blend band, along the camera's forward axis (absolute world space, inside
+		// where dot(normal, p) >= constant). The receivers are the main camera's side planes and that slab; the cull
+		// sweeps each caster along the light (the cascade's shadow depth axis) against them.
+		void SetSunReceivers(RasterView& view, const RE::BSShadowLight::ShadowMapData& data, const RasterView& mainView, const float3& cameraPosition)
+		{
+			// Left, right, bottom, top of the main camera, camera relative already
+			for (uint32_t i = 0; i < 4; i++)
+				view.ReceiverPlanes[i] = mainView.FrustumPlanes[i];
+
+			for (uint32_t i = 0; i < 2; i++) {
+				const auto& plane = data.clipPlanes.cullingPlanes[i];
+				const float length = std::sqrt(plane.normal.x * plane.normal.x + plane.normal.y * plane.normal.y + plane.normal.z * plane.normal.z);
+				if (length < 1e-4f)
+					return;
+
+				const float3 normal(plane.normal.x / length, plane.normal.y / length, plane.normal.z / length);
+				const float w = (normal.x * cameraPosition.x + normal.y * cameraPosition.y + normal.z * cameraPosition.z) - plane.constant / length;
+				view.ReceiverPlanes[4 + i] = float4(normal.x, normal.y, normal.z, w);
+			}
+
+			// Shadow depth row of the view projection: larger depth is farther along the light
+			const float3 depthAxis(view.ViewProj.m[0][2], view.ViewProj.m[1][2], view.ViewProj.m[2][2]);
+			const float length = std::sqrt(depthAxis.x * depthAxis.x + depthAxis.y * depthAxis.y + depthAxis.z * depthAxis.z);
+			if (length < 1e-8f)
+				return;
+
+			view.LightDirection = float4(depthAxis.x / length, depthAxis.y / length, depthAxis.z / length, 0.0f);
+			view.Flags |= RasterViewFlags::ReceiverCull;
+		}
+
 		void AddShadowLight(RE::BSShadowLight* light, uint32_t flags, const float3& cameraPosition, uint2 shadowSize, uint32_t maxSlices, ViewSet& out)
 		{
 			if (!light || !light->shadowMapData)
@@ -167,7 +199,10 @@ namespace Pass::Raster::GPUDriven
 				float worldToShadow[4][4];
 				CurrentWorldToShadow(light, data, shadowSize, worldToShadow);
 
-				out.views.push_back(MakeView(ShadowViewProj(worldToShadow, cameraPosition), RasterViewFlags::Shadow | flags, viewportRect, sliceIndex));
+				auto view = MakeView(ShadowViewProj(worldToShadow, cameraPosition), RasterViewFlags::Shadow | flags, viewportRect, sliceIndex);
+				if (flags & RasterViewFlags::SunShadow)
+					SetSunReceivers(view, data, out.views[0], cameraPosition);
+				out.views.push_back(view);
 
 				out.shadowAccumulators.push_back(data.accumulator);
 
