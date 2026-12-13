@@ -61,7 +61,8 @@ void Scene::PostPostLoad()
 	Hooks::Install();
 
 #if defined(FALLOUT4)
-	if (auto* setting = RE::GetINISetting("bUseCombinedObjects:General"))
+	// Merge instancing transforms instances in the vertex shader; the BLAS would see them untransformed.
+	if (auto* setting = RE::GetINISetting("bAllowMergeInstancing:Display"))
 		setting->SetBinary(false);
 #endif
 }
