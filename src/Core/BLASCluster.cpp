@@ -216,8 +216,8 @@ uint32_t BLASCluster::Update()
 					mesh->GetIndexID(0),
 					vertexID,
 					vertexDesc,
-					static_cast<uint16_t>(shading.vertexCount),
-					static_cast<uint16_t>(shading.triangleCount),
+					shading.vertexCount,
+					shading.triangleCount,
 					meshType,
 					dynamicIndex,
 					meshIndex,
@@ -226,8 +226,7 @@ uint32_t BLASCluster::Update()
 					shading.vertexOffset,
 					materialIndex,
 					mesh->GetInstanceTransformBase(),
-					mesh->GetInstanceCount(),
-					0);
+					mesh->GetInstanceCount());
 
 				meshManager->WriteMeshData(entry.geometryIndex, md);
 			}
@@ -242,8 +241,8 @@ uint32_t BLASCluster::Update()
 						mesh->GetIndexID(i),
 						vertexID,
 						vertexDesc,
-						static_cast<uint16_t>(geomTris.vertexCount),
-						static_cast<uint16_t>(geomTris.indexCount / 3),
+						geomTris.vertexCount,
+						geomTris.indexCount / 3,
 						meshType,
 						dynamicIndex,
 						meshIndex,

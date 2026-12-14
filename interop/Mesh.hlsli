@@ -35,8 +35,8 @@ INTEROP_DATA_STRUCT(Mesh, 4)
     uint16_t IndexID;
     uint16_t VertexID;
     VertexDesc VertexDesc;
-    uint16_t NumVertices;
-    uint16_t NumTriangles;
+    uint NumVertices;
+    uint NumTriangles; // precombines exceed 65535
     uint16_t Type;
     uint16_t DynamicID;
     uint16_t MeshID;
@@ -46,7 +46,6 @@ INTEROP_DATA_STRUCT(Mesh, 4)
     uint MaterialOffset;
     uint InstanceTransformBase;
     uint InstanceCount;
-    uint Pad2;
 
     uint GetIndexOffset()
     {
