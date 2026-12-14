@@ -6,6 +6,10 @@ add_executable(cert_benchmarks
     ThreadPoolBench.cpp
     WalkerBench.h
     WalkerBench.cpp
+    SceneTraversalBench.h
+    SceneTraversalBench.cpp
+    PhaseBUpdateBench.h
+    PhaseBUpdateBench.cpp
 )
 
 target_compile_features(cert_benchmarks PRIVATE cxx_std_23)
