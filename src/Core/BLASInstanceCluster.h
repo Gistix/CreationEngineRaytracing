@@ -12,7 +12,7 @@ public:
 
 	uint32_t Update() override;
 
-	void AppendInstanceDescs(eastl::vector<nvrhi::rt::InstanceDesc>& outDescs) const override;
+	void WriteInstanceDescs(nvrhi::rt::InstanceDesc* outDescs, nvrhi::rt::AccelStructHandle* outBLAS, uint32_t count) const override;
 
 	void WriteInstanceData(uint32_t firstMesh, uint32_t meshCount, InstanceData* outInstances, float4* outBounds) const override;
 };

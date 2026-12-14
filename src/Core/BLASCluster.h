@@ -116,9 +116,13 @@ public:
 
 	virtual uint32_t GetInstanceCount() const { return Valid() ? 1u : 0u; }
 
-	virtual void AppendInstanceDescs(eastl::vector<nvrhi::rt::InstanceDesc>& outDescs) const;
+	// Writes `count` (GetInstanceCount()) TLAS instances for buildTopLevelAccelStructFromBuffer: the BLAS is given
+	// by device address, and outBLAS keeps each referenced BLAS alive while the TLAS is in flight. Called
+	// concurrently for distinct clusters after BuildClusters; reads cluster-local state only.
+	virtual void WriteInstanceDescs(nvrhi::rt::InstanceDesc* outDescs, nvrhi::rt::AccelStructHandle* outBLAS, uint32_t count) const;
 
 	void SetInstanceIndex(uint32_t index) { m_InstanceIndex = index; }
+	uint32_t GetInstanceIndex() const { return m_InstanceIndex; }
 
 	// Updates the cluster and returns the number of visible geometry entries.
 	//

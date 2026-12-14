@@ -379,9 +379,16 @@ uint32_t BLASCluster::Update()
 	return meshCount;
 }
 
-void BLASCluster::AppendInstanceDescs(eastl::vector<nvrhi::rt::InstanceDesc>& outDescs) const
+void BLASCluster::WriteInstanceDescs(nvrhi::rt::InstanceDesc* outDescs, nvrhi::rt::AccelStructHandle* outBLAS, uint32_t count) const
 {
-	outDescs.push_back(MakeInstanceDesc());
+	if (count == 0)
+		return;
+
+	auto* blas = GetBLAS();
+
+	outDescs[0] = MakeInstanceDesc();
+	outDescs[0].blasDeviceAddress = blas ? blas->getDeviceAddress() : 0;
+	outBLAS[0] = blas;
 }
 
 void BLASCluster::WriteInstanceData(uint32_t firstMesh, uint32_t meshCount, InstanceData* outInstances, float4* outBounds) const

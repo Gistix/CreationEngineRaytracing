@@ -252,6 +252,7 @@ public:
 	inline const auto& GetGrassGroupClusters() { return m_GrassGroupClusters; }
 	inline const auto& GetGrassGroupMeshes() { return m_GrassGroupMeshes; }
 	inline const auto& GetAllClusters() { return m_AllClusters; }
+	inline ThreadPool* GetThreadPool() const { return m_ThreadPool.get(); }
 	
 	// Per-segment cluster helper, called by SubIndexMesh when it creates a SubIndexSegmentMesh child
 	// The segment is the unique key into m_SubIndexSegmentClusters

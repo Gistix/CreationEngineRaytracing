@@ -38,24 +38,28 @@ uint32_t BLASInstanceCluster::Update()
 	return meshCount;
 }
 
-void BLASInstanceCluster::AppendInstanceDescs(eastl::vector<nvrhi::rt::InstanceDesc>& outDescs) const
+void BLASInstanceCluster::WriteInstanceDescs(nvrhi::rt::InstanceDesc* outDescs, nvrhi::rt::AccelStructHandle* outBLAS, uint32_t count) const
 {
 	auto* blas = GetBLAS();
-	if (!m_IsValid || !blas)
-		return;
+	const uint64_t blasAddress = blas ? blas->getDeviceAddress() : 0;
 
 	const auto& instances = m_Members.front()->AsInstancedMesh()->GetInstances();
-	const uint32_t instCount = static_cast<uint32_t>(instances.size());
+	const uint32_t instCount = std::min(count, static_cast<uint32_t>(instances.size()));
 
 	for (uint32_t i = 0; i < instCount; i++) {
-		auto instanceDesc = nvrhi::rt::InstanceDesc()
+		outDescs[i] = nvrhi::rt::InstanceDesc()
 			.setInstanceID(m_InstanceIndex + i)
 			.setInstanceMask(InstanceMask::Default)
 			.setTransform(instances[i].transform.f)
-			.setFlags(nvrhi::rt::InstanceFlags::TriangleCullDisable)
-			.setBLAS(blas);
+			.setFlags(nvrhi::rt::InstanceFlags::TriangleCullDisable);
+		outDescs[i].blasDeviceAddress = blasAddress;
+		outBLAS[i] = blas;
+	}
 
-		outDescs.push_back(instanceDesc);
+	// Reserved slots without an instance (or without a BLAS) stay in the TLAS as inactive instances
+	for (uint32_t i = instCount; i < count; i++) {
+		outDescs[i] = nvrhi::rt::InstanceDesc();
+		outBLAS[i] = nullptr;
 	}
 }
 
