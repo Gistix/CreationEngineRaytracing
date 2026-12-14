@@ -372,6 +372,10 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 			}
 		}
 
+#if defined(FALLOUT4)
+		isSpotLight = bsLight->shape == static_cast<std::uint32_t>(RE::BSLight::Shape::kCone);
+#endif
+
 
 		if (Util::Adapter::IsNiAVObjectHidden(niLight))
 			light.m_Active = false;
@@ -432,7 +436,11 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 			if (isSpotLight) {
 				lightData.Type = LightType::Spot;
 				lightData.Direction = Util::Math::Normalize(Util::Math::GetMatrixColumn(niLight->world.rotate, 0));
+#if defined(FALLOUT4)
+				lightData.CosOuterAngle = bsLight->cone.cosineCutoff;
+#else
 				lightData.CosOuterAngle = std::cosf(ligh->data.fov * std::numbers::pi_v<float> / 180.0f);
+#endif
 				lightData.CosInnerAngle = 1.0f;
 			} else {
 				lightData.Type = LightType::Point;
