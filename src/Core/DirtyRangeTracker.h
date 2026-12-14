@@ -1,20 +1,25 @@
 #pragma once
 
-#include <eastl/sort.h>
+#include <atomic>
+#include <bit>
 #include <eastl/vector.h>
 #include <mutex>
 
+// CPU mirror of a GPU buffer with lock-free dirty bits, one per granule
 class DirtyRangeTracker
 {
 public:
 	using OffsetType = uint64_t;
 	using SizeType = uint64_t;
 
-	DirtyRangeTracker(size_t slotSize, size_t slotCount)
+	// granuleSize: bytes per dirty bit, the slot size by default
+	DirtyRangeTracker(size_t slotSize, size_t slotCount, size_t granuleSize = 0)
 		: m_SlotSize(slotSize)
 		, m_Size(slotSize * slotCount)
+		, m_GranuleSize(granuleSize ? granuleSize : slotSize)
 	{
 		m_Data.resize(m_Size);
+		ResizeDirtyBits();
 	}
 
 	void Write(OffsetType offset, const void* data, size_t size)
@@ -30,15 +35,14 @@ public:
 			return;
 		}
 
-		if (std::memcmp(m_Data.data() + offset, data, size) == 0)
+		if (size == 0 || std::memcmp(m_Data.data() + offset, data, size) == 0)
 			return;
 
 		std::memcpy(m_Data.data() + offset, data, size);
 
-		{
-			std::scoped_lock lock(m_Mutex);
-			m_DirtyRanges.push_back({ offset, size });
-		}
+		const size_t lastGranule = (offset + size - 1) / m_GranuleSize;
+		for (size_t granule = offset / m_GranuleSize; granule <= lastGranule; ++granule)
+			MarkGranule(granule);
 	}
 
 	void* GetMirror() { return m_Data.data(); }
@@ -54,51 +58,86 @@ public:
 
 	void MarkAllDirty()
 	{
-		std::scoped_lock lock(m_Mutex);
-		m_DirtyRanges.push_back({ 0, m_Size });
+		m_AllDirty.store(true, std::memory_order_relaxed);
 	}
 
+	// Returns and clears the merged dirty ranges
 	eastl::vector<eastl::pair<OffsetType, OffsetType>> ConsumeDirtyRanges()
 	{
-		std::scoped_lock lock(m_Mutex);
-
 		m_ConsumedRanges.clear();
 
-		if (m_DirtyRanges.empty())
-			return {};
+		OffsetType rangeStart = 0;
+		OffsetType rangeEnd = 0;
 
-		// Swap (not move-construct) so m_DirtyRanges retains its capacity for next frame's
-		// Write() push_backs — avoids re-growing from zero every frame.
-		m_ConsumedRanges.swap(m_DirtyRanges);
+		for (size_t summaryIndex = 0; summaryIndex < m_SummaryWords.size(); ++summaryIndex) {
+			uint64_t summary = std::atomic_ref(m_SummaryWords[summaryIndex]).exchange(0, std::memory_order_relaxed);
 
-		// Sort by offset, then merge adjacent/overlapping ranges
-		eastl::sort(m_ConsumedRanges.begin(), m_ConsumedRanges.end(),
-			[](const auto& a, const auto& b) { return a.first < b.first; });
+			while (summary) {
+				const size_t wordIndex = summaryIndex * 64 + std::countr_zero(summary);
+				summary &= summary - 1;
 
-		size_t dst = 0;
-		for (size_t src = 1; src < m_ConsumedRanges.size(); ++src) {
-			auto& last = m_ConsumedRanges[dst];
-			const auto& cur = m_ConsumedRanges[src];
-			OffsetType lastEnd = last.first + last.second;
-			if (cur.first <= lastEnd) {
-				OffsetType newEnd = cur.first + cur.second > lastEnd ? cur.first + cur.second : lastEnd;
-				last.second = newEnd - last.first;
-			} else {
-				++dst;
-				if (dst != src)
-					m_ConsumedRanges[dst] = cur;
+				uint64_t bits = std::atomic_ref(m_DirtyWords[wordIndex]).exchange(0, std::memory_order_relaxed);
+
+				while (bits) {
+					const size_t granule = wordIndex * 64 + std::countr_zero(bits);
+					bits &= bits - 1;
+
+					const OffsetType begin = granule * m_GranuleSize;
+					const OffsetType end = std::min<OffsetType>(begin + m_GranuleSize, m_Size);
+
+					if (rangeEnd != 0 && begin == rangeEnd) {
+						rangeEnd = end;
+					} else {
+						if (rangeEnd != 0)
+							m_ConsumedRanges.push_back({ rangeStart, rangeEnd - rangeStart });
+						rangeStart = begin;
+						rangeEnd = end;
+					}
+				}
 			}
 		}
-		m_ConsumedRanges.resize(dst + 1);
+
+		if (rangeEnd != 0)
+			m_ConsumedRanges.push_back({ rangeStart, rangeEnd - rangeStart });
+
+		if (m_AllDirty.exchange(false, std::memory_order_relaxed)) {
+			m_ConsumedRanges.clear();
+			m_ConsumedRanges.push_back({ 0, m_Size });
+		}
 
 		return m_ConsumedRanges;
 	}
 
 protected:
+	// Call under m_Mutex after growing m_Size
+	void ResizeDirtyBits()
+	{
+		const size_t granuleCount = (m_Size + m_GranuleSize - 1) / m_GranuleSize;
+		const size_t wordCount = (granuleCount + 63) / 64;
+		m_DirtyWords.resize(wordCount, 0);
+		m_SummaryWords.resize((wordCount + 63) / 64, 0);
+	}
+
 	size_t m_SlotSize;
 	size_t m_Size;
 	eastl::vector<uint8_t> m_Data;
-	eastl::vector<eastl::pair<OffsetType, OffsetType>> m_DirtyRanges;
-	eastl::vector<eastl::pair<OffsetType, OffsetType>> m_ConsumedRanges;
 	mutable std::mutex m_Mutex;
+
+private:
+	void MarkGranule(size_t granule)
+	{
+		const size_t wordIndex = granule / 64;
+		const uint64_t bit = 1ull << (granule % 64);
+
+		// First bit in a word flags it in the summary
+		const uint64_t previous = std::atomic_ref(m_DirtyWords[wordIndex]).fetch_or(bit, std::memory_order_relaxed);
+		if (previous == 0)
+			std::atomic_ref(m_SummaryWords[wordIndex / 64]).fetch_or(1ull << (wordIndex % 64), std::memory_order_relaxed);
+	}
+
+	size_t m_GranuleSize;
+	eastl::vector<uint64_t> m_DirtyWords;
+	eastl::vector<uint64_t> m_SummaryWords;
+	std::atomic<bool> m_AllDirty = false;
+	eastl::vector<eastl::pair<OffsetType, OffsetType>> m_ConsumedRanges;
 };

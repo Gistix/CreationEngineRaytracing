@@ -35,6 +35,7 @@ public:
 			}
 			m_Size += m_SlotSize * m_GrowStepSlots;
 			m_Data.resize(m_Size);
+			ResizeDirtyBits();
 			m_DidGrow = true;
 		}
 

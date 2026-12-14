@@ -10,6 +10,9 @@ public:
 	using OffsetType = DirtyRangeTracker::OffsetType;
 	static constexpr OffsetType INVALID_OFFSET = UINT64_MAX;
 
+	// Blocks are not slot aligned
+	static constexpr size_t kDirtyGranule = 16;
+
 	struct Allocation
 	{
 		OffsetType offset = INVALID_OFFSET;
@@ -17,7 +20,7 @@ public:
 	};
 
 	MaterialAllocator(size_t maxMaterialSize, size_t capacityBytes)
-		: DirtyRangeTracker(maxMaterialSize, capacityBytes / maxMaterialSize)
+		: DirtyRangeTracker(maxMaterialSize, capacityBytes / maxMaterialSize, kDirtyGranule)
 	{
 		m_Classes[0].size = 48;
 		m_Classes[1].size = 72;
