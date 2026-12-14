@@ -31,8 +31,8 @@
 
 void SceneGraph::Initialize()
 {
-	const auto maxThreads = std::thread::hardware_concurrency() - 1u;
-	const auto numWorkerThreads = std::min(maxThreads, Scene::GetSingleton()->m_Settings.AdvancedSettings.NumWorkerThreads);
+	// One worker per hardware thread, minus the calling thread
+	const auto numWorkerThreads = std::max(1u, std::thread::hardware_concurrency() - 1u);
 
 	m_ThreadPool = eastl::make_unique<ThreadPool>(numWorkerThreads);
 
