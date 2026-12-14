@@ -149,11 +149,19 @@ class SceneGraph
 	eastl::vector<eastl::pair<RE::BSTriShape*, RE::TESObjectREFR*>> m_CreateList;
 
 	// Per-worker output buffers used by the parallel Phase A traversal. Each worker accumulates into its
-	// own vector; SceneGraph::Update concatenates them serially after WaitAll() (mirrors the existing
-	// m_PerWorkerCreateCandidates pattern used by Phase B).
-	eastl::vector<eastl::vector<eastl::pair<BaseMesh*, RE::TESObjectREFR*>>> m_PerWorkerUpdateList;
-	eastl::vector<eastl::vector<eastl::pair<RE::BSTriShape*, RE::TESObjectREFR*>>> m_PerWorkerCreateList;
-	eastl::vector<eastl::vector<BaseMesh*>> m_PerWorkerCurrentVisible;
+	// own slot; SceneGraph::Update concatenates them serially after WaitAll().
+	//
+	// Every push_back writes the vector's end pointer, so the slots are padded: with the vector headers
+	// packed in one array, neighbouring workers wrote the same cache line on every leaf. The leading pad
+	// keeps a slot's vectors at least a line away from its neighbours' whatever the array's alignment.
+	struct WorkerSlot
+	{
+		char padFront[64];
+		eastl::vector<eastl::pair<BaseMesh*, RE::TESObjectREFR*>> updateList;
+		eastl::vector<eastl::pair<RE::BSTriShape*, RE::TESObjectREFR*>> createList;
+		eastl::vector<BaseMesh*> currentVisible;
+	};
+	std::vector<WorkerSlot> m_WorkerSlots;  // std::vector: our EASTL allocator ignores alignment
 	eastl::vector<eastl::pair<RE::NiAVObject*, RE::TESObjectREFR*>> m_ForkedChildren;
 
 	struct MeshCreateCandidate {

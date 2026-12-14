@@ -40,10 +40,11 @@ void ParallelTriShapeWalker::VisitLeaf(RE::BSTriShape* bsTriShape, RE::TESObject
 
 	if (it != m_SceneGraph->m_Meshes.end()) {
 		auto mesh = it->second.get();
-		m_SceneGraph->m_PerWorkerUpdateList[workerIdx].push_back({ mesh, refr });
-		m_SceneGraph->m_PerWorkerCurrentVisible[workerIdx].push_back(mesh);
+		auto& slot = m_SceneGraph->m_WorkerSlots[workerIdx];
+		slot.updateList.push_back({ mesh, refr });
+		slot.currentVisible.push_back(mesh);
 	} else {
-		m_SceneGraph->m_PerWorkerCreateList[workerIdx].push_back({ bsTriShape, refr });
+		m_SceneGraph->m_WorkerSlots[workerIdx].createList.push_back({ bsTriShape, refr });
 	}
 }
 

@@ -602,7 +602,11 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	// slot, so there is no push_back race.
 	//
 	// Slot ownership: slot 0 is permanently owned by the serial descent above; ParallelFor tasks use
-	// slots taskIdx + 1 (1..numWorkers). One slot == one writer for the whole phase.
+	// slots taskIdx + 1 (1..numWorkers). One slot == one writer for the whole phase. Slots are padded
+	// (see WorkerSlot) so that writers do not share cache lines.
+	//
+	// Overlapping the descent with the workers (a queue they consume while the walk runs) was tried on
+	// FO4 and lost: the descent ran ~1.5x slower beside 23 busy workers and Phase A got slower overall.
 	//
 	// Safety: Phase A only reads the scene tree and m_Meshes (m_Meshes.find() concurrent-read; the map
 	// is mutated before A by DestroyMeshes and after A by Phase C). No SceneGraph registry is mutated
@@ -611,21 +615,16 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	// All per-worker output vectors have a single writer.
 	{
 		const size_t numWorkers = std::max<size_t>(1, m_ThreadPool->GetThreadCount());
-		// One slot per ParallelFor task (slots 1..numWorkers) plus slot 0 reserved for the main-thread
-		// serial descent. Total slots = numWorkers + 1.
+		// Slots 1..numWorkers for the workers plus slot 0 for the main thread.
 		const size_t numSlots = numWorkers + 1;
 
-		if (m_PerWorkerUpdateList.size() != numSlots) {
-			m_PerWorkerUpdateList.resize(numSlots);
-			for (auto& v : m_PerWorkerUpdateList) v.reserve(256);
-		}
-		if (m_PerWorkerCreateList.size() != numSlots) {
-			m_PerWorkerCreateList.resize(numSlots);
-			for (auto& v : m_PerWorkerCreateList) v.reserve(64);
-		}
-		if (m_PerWorkerCurrentVisible.size() != numSlots) {
-			m_PerWorkerCurrentVisible.resize(numSlots);
-			for (auto& v : m_PerWorkerCurrentVisible) v.reserve(256);
+		if (m_WorkerSlots.size() != numSlots) {
+			m_WorkerSlots.resize(numSlots);
+			for (auto& slot : m_WorkerSlots) {
+				slot.updateList.reserve(256);
+				slot.createList.reserve(64);
+				slot.currentVisible.reserve(256);
+			}
 		}
 
 		auto worldRootNode = Util::Adapter::GetWorldRootNode();
@@ -651,17 +650,13 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 
 		// Serial concat into the final flat lists, preserving within-worker DFS order. Phase B/D/G are all
 		// order-independent so worker concatenation order does not affect correctness.
-		for (auto& w : m_PerWorkerUpdateList) {
-			m_UpdateList.insert(m_UpdateList.end(), w.begin(), w.end());
-			w.clear();
-		}
-		for (auto& w : m_PerWorkerCreateList) {
-			m_CreateList.insert(m_CreateList.end(), w.begin(), w.end());
-			w.clear();
-		}
-		for (auto& w : m_PerWorkerCurrentVisible) {
-			m_CurrentVisible.insert(m_CurrentVisible.end(), w.begin(), w.end());
-			w.clear();
+		for (auto& slot : m_WorkerSlots) {
+			m_UpdateList.insert(m_UpdateList.end(), slot.updateList.begin(), slot.updateList.end());
+			m_CreateList.insert(m_CreateList.end(), slot.createList.begin(), slot.createList.end());
+			m_CurrentVisible.insert(m_CurrentVisible.end(), slot.currentVisible.begin(), slot.currentVisible.end());
+			slot.updateList.clear();
+			slot.createList.clear();
+			slot.currentVisible.clear();
 		}
 	}
 
