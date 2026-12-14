@@ -429,6 +429,9 @@ bool BaseMesh::TouchesLODClipVolume(const Util::Adapter::LODClipVolume& volume) 
 
 void BaseMesh::CommitDirtyFlags()
 {
+	if (m_DirtyFlags.get() == DirtyFlags::None)
+		return;
+
 	// SubIndexMesh has no cluster
 	if (m_Cluster)
 		m_Cluster->UpdateDirtyFlags(m_DirtyFlags.get());

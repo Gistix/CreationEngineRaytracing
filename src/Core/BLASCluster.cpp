@@ -133,6 +133,9 @@ nvrhi::rt::IAccelStruct* BLASCluster::GetBLAS() const
 
 void BLASCluster::UpdateDirtyFlags(const DirtyFlags& meshDirtyFlags)
 {
+	if (meshDirtyFlags == DirtyFlags::None)
+		return;
+
 	std::scoped_lock lock(m_DirtyMutex);
 	m_DirtyFlags.set(meshDirtyFlags);
 }
