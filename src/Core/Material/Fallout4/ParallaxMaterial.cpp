@@ -23,7 +23,7 @@ void ParallaxMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* renderer = Renderer::GetSingleton();
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialParallax*>(shaderMaterial);
-	if (m_HeightTexture.Update(mat->heightTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_HeightTexture.Update(this, mat->heightTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->HeightTexture = m_HeightTexture.texture.GetDescriptorIndex();
 }
 

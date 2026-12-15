@@ -24,7 +24,7 @@ void GlowmapMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialGlowmap*>(shaderMaterial);
     
-	if (m_GlowTexture.Update(mat->glowTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_GlowTexture.Update(this, mat->glowTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->GlowTexture = m_GlowTexture.texture.GetDescriptorIndex();
 }
 

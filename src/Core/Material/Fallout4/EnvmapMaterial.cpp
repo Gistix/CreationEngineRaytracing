@@ -26,10 +26,10 @@ void EnvmapMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialEnvmap*>(shaderMaterial);
     
-	if (m_EnvironmentTexture.Update(mat->envTexture.get(), renderer->GetBlackCubemapDescriptor(), TextureType::CubeMap))
+	if (m_EnvironmentTexture.Update(this, mat->envTexture.get(), renderer->GetBlackCubemapDescriptor(), TextureType::CubeMap))
 		data->EnvironmentTexture = m_EnvironmentTexture.texture.GetDescriptorIndex();
 
-	if (m_EnvironmentMaskTexture.Update(mat->envMaskTexture.get(), renderer->GetWhiteTextureDescriptor()))
+	if (m_EnvironmentMaskTexture.Update(this, mat->envMaskTexture.get(), renderer->GetWhiteTextureDescriptor()))
 		data->EnvironmentMaskTexture = m_EnvironmentMaskTexture.texture.GetDescriptorIndex();
 }
 

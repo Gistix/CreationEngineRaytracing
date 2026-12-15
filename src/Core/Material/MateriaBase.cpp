@@ -53,13 +53,23 @@ void MaterialBase::UpdateTextures([[ maybe_unused ]] RE::BSShaderMaterial* shade
 
 void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 {
+	// Checked by every mesh every frame; most materials stop here
+	// Water animates its normals: data and textures every frame
+	const bool isWater = m_SourceType == RE::BSShaderMaterial::Type::kWater;
+	if (!isWater && !m_TexturesDirty.load(std::memory_order_relaxed))
+		return;
+
 	// One of the meshes sharing this material does the work; the others skip it for this frame.
 	const uint64_t frameIndex = Renderer::GetSingleton()->GetFrameIndex();
 	uint64_t lastUpdate = m_LastUpdate.load(std::memory_order_relaxed);
 	if (lastUpdate == frameIndex || !m_LastUpdate.compare_exchange_strong(lastUpdate, frameIndex, std::memory_order_relaxed))
 		return;
 
-	UpdateData(shaderMaterial);
+	if (isWater)
+		UpdateData(shaderMaterial);
+
+	// Cleared first, so a signal during the read is not lost
+	m_TexturesDirty.store(false, std::memory_order_relaxed);
 	UpdateTextures(shaderMaterial);
 
 	// Write skips unchanged data, so an update that changed nothing uploads nothing.

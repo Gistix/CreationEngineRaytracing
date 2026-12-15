@@ -774,10 +774,49 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	// The game loaded new textures into a material
+	inline void OnMaterialTexturesLoaded(RE::BSShaderMaterial* a_material)
+	{
+		if (auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph(); sceneGraph && a_material)
+			sceneGraph->OnMaterialTexturesLoaded(a_material);
+	}
+
+	// All lighting material texture set loads
+	struct BSLightingShaderMaterialBase_LoadTextureSet
+	{
+		static void thunk(RE::BSLightingShaderMaterialBase* a_material, const char* a_name, RE::BSTextureSet* a_textureSet, bool a_arg)
+		{
+			func(a_material, a_name, a_textureSet, a_arg);
+			OnMaterialTexturesLoaded(a_material);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	struct BSEffectShaderMaterial_LoadTextures
+	{
+		static void thunk(RE::BSEffectShaderMaterial* a_material, bool a_arg)
+		{
+			func(a_material, a_arg);
+			OnMaterialTexturesLoaded(a_material);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// Sets landscape slots directly, not through LoadTextureSet
+	struct BSLightingShaderProperty_SetLandscapeTextureSet
+	{
+		static void thunk(RE::BSLightingShaderProperty* a_property, std::uint32_t a_index, RE::BSTextureSet* a_textureSet, void* a_shaderData)
+		{
+			func(a_property, a_index, a_textureSet, a_shaderData);
+			OnMaterialTexturesLoaded(a_property->material);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	// Runs right before the game releases a D3D11 texture: a destroyed texture, or the old one after a texture
 	// streaming swap (BSD3DResourceCreator::ProcessDeferredTextureCopies keeps the BSGraphics::Texture and
 	// NiTexture, so NiTexture_Dtor never sees it). The release is fenced, so frames in flight keep sampling the
-	// old texture; materials switch to the new one through their per-frame pointer check before its slot is reused.
+	// old texture. Materials that read it are marked dirty.
 	struct BSGraphics_RemoveTextureMemory
 	{
 		static uint64_t thunk(ID3D11Texture2D* a_texture)
@@ -1014,6 +1053,11 @@ namespace Hooks
 		}
 
 		stl::detour_thunk<BSGraphics_RemoveTextureMemory>(RE::ID::BSGraphics::UnregisterD3DTexture);
+
+		// Material texture loads
+		stl::detour_thunk<BSLightingShaderMaterialBase_LoadTextureSet>(RE::ID::BSLightingShaderMaterialBase::LoadTextureSet);
+		stl::detour_thunk<BSEffectShaderMaterial_LoadTextures>(RE::ID::BSEffectShaderMaterial::LoadTextures);
+		stl::detour_thunk<BSLightingShaderProperty_SetLandscapeTextureSet>(RE::ID::BSLightingShaderProperty::SetLandscapeTextureSet);
 
 		// Dynamic vertex data writes
 		stl::detour_thunk<BSDynamicTriShape_UpdateDynamicPositions>(RE::ID::BSDynamicTriShape::UpdateDynamicPositions);

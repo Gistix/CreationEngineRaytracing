@@ -586,7 +586,7 @@ void BaseMesh::UpdateMaterial()
 		m_SourceMaterial = shaderProperty->material;
 	}
 
-	// Once per frame per material: animated data (UV offset, effect colors) and streamed textures
+	// No-op unless water or marked dirty
 	m_Material->Update(m_SourceMaterial);
 }
 

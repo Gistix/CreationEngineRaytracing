@@ -66,6 +66,9 @@ public:
 	void Update(MaterialBase* material);
 	void Flush(nvrhi::ICommandList* commandList);
 
+	// The game loaded new textures into the material (hooks, any thread)
+	void OnTexturesLoaded(RE::BSShaderMaterial* shaderMaterial);
+
 #if defined(SKYRIM)
 	static Texture GetTexture(const RE::NiPointer<RE::NiSourceTexture>& niPointer, eastl::shared_ptr<DescriptorHandle> defaultDescHandle, TextureType textureType = TextureType::Standard);
 #endif	

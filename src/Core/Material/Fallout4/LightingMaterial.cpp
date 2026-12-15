@@ -41,19 +41,19 @@ void LightingMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* renderer = Renderer::GetSingleton();
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
 
-	if (m_DiffuseTexture.Update(lighting->diffuseTexture.get(), renderer->GetGrayTextureDescriptor())) {
+	if (m_DiffuseTexture.Update(this, lighting->diffuseTexture.get(), renderer->GetGrayTextureDescriptor())) {
 		data->DiffuseTexture = m_DiffuseTexture.texture.GetDescriptorIndex();
 		data->TexLODBias = m_DiffuseTexture.texture.GetLODBias();
 	}
 
-	if (m_NormalTexture.Update(lighting->normalTexture.get(), renderer->GetNormalTextureDescriptor()))
+	if (m_NormalTexture.Update(this, lighting->normalTexture.get(), renderer->GetNormalTextureDescriptor()))
 		data->NormalTexture = m_NormalTexture.texture.GetDescriptorIndex();
 
-	if (m_RimSoftLightingTexture.Update(lighting->rimSoftLightingTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_RimSoftLightingTexture.Update(this, lighting->rimSoftLightingTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->RimSoftLightingTexture = m_RimSoftLightingTexture.texture.GetDescriptorIndex();
 
 	auto* specMask = lighting->smoothnessSpecMaskTexture.get();
-	if (m_SmoothnessSpecMaskTexture.Update(specMask, renderer->GetBlackTextureDescriptor())) {
+	if (m_SmoothnessSpecMaskTexture.Update(this, specMask, renderer->GetBlackTextureDescriptor())) {
 		// The engine binds its white default when a material has no spec map (land LOD, for one). Its blue
 		// channel would read as fully metallic (see the metallic-from-specMask.z path), turning the albedo into
 		// the specular color; use spec and smoothness 1 with metallic 0 instead.
@@ -63,7 +63,7 @@ void LightingMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 			m_SmoothnessSpecMaskTexture.texture.GetDescriptorIndex();
 	}
 
-	if (m_LookupTexture.Update(lighting->lookupTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_LookupTexture.Update(this, lighting->lookupTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->LookupTexture = m_LookupTexture.texture.GetDescriptorIndex();
 }
 

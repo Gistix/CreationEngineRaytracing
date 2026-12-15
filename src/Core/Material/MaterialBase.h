@@ -54,8 +54,11 @@ struct MaterialBase
 
 	uint32_t GetHashKey() const { return m_HashKey; }
 
-	// Re-reads data and textures from the game material, once per frame
+	// Water re-reads data and textures every frame; others re-read textures only when marked dirty
 	void Update(RE::BSShaderMaterial* shaderMaterial);
+
+	// New textures loaded, a texture resource released, or one still loading
+	void MarkTexturesDirty() { m_TexturesDirty.store(true, std::memory_order_relaxed); }
 
 	// Type and feature pick the class UpdateData/UpdateTextures cast to
 	void SetSourceClass(RE::BSShaderMaterial* shaderMaterial)
@@ -103,6 +106,9 @@ struct MaterialBase
 
 	// Frame of the last Update; the first mesh to claim a frame does the work
 	std::atomic<uint64_t> m_LastUpdate = Constants::INVALID_FRAME_INDEX;
+
+	// Set from any thread, cleared by Update
+	std::atomic<bool> m_TexturesDirty = false;
 
 	// Unaffected by OverrideFeature
 	RE::BSShaderMaterial::Type m_SourceType{};

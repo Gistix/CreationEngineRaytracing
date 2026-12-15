@@ -312,6 +312,9 @@ public:
 	void ReleaseTexture(RE::BSGraphics::Texture* texture);
 	void ReleaseTexture(ID3D11Resource* d3d11Resource);
 
+	// The game loaded new textures into the material (hooks, any thread)
+	void OnMaterialTexturesLoaded(RE::BSShaderMaterial* shaderMaterial);
+
 	uint32_t AllocateMeshIndex();
 	uint32_t AllocateGeometryIndex();
 

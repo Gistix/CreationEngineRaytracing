@@ -24,11 +24,11 @@ void LODLandscapeMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialLODLandscape*>(shaderMaterial);
 
-	if (m_ParentDiffuseTexture.Update(mat->parentDiffuseTexture.get(), renderer->GetGrayTextureDescriptor()))
+	if (m_ParentDiffuseTexture.Update(this, mat->parentDiffuseTexture.get(), renderer->GetGrayTextureDescriptor()))
 		data->ParentDiffuseTexture = m_ParentDiffuseTexture.texture.GetDescriptorIndex();
-	if (m_ParentNormalTexture.Update(mat->parentNormalTexture.get(), renderer->GetNormalTextureDescriptor()))
+	if (m_ParentNormalTexture.Update(this, mat->parentNormalTexture.get(), renderer->GetNormalTextureDescriptor()))
 		data->ParentNormalTexture = m_ParentNormalTexture.texture.GetDescriptorIndex();
-	if (m_NoiseTexture.Update(mat->landscapeNoiseTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_NoiseTexture.Update(this, mat->landscapeNoiseTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->NoiseTexture = m_NoiseTexture.texture.GetDescriptorIndex();
 }
 

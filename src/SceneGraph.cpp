@@ -24,6 +24,7 @@
 #include "Core/Mesh/MergedInstanceMesh.h"
 #include "Core/BLASInstanceCluster.h"
 #include "Core/ParallelTriShapeWalker.h"
+#include "Core/MaterialTexture.h"
 
 #include <cassert>
 #include <chrono>
@@ -1191,6 +1192,16 @@ void SceneGraph::ReleaseTexture(ID3D11Resource* d3d11Resource)
 		return;
 
 	m_TextureManager->ReleaseTexture(d3d11Resource);
+
+#if defined(FALLOUT4)
+	MaterialTexture::OnResourceReleased(static_cast<ID3D11Texture2D*>(d3d11Resource));
+#endif
+}
+
+void SceneGraph::OnMaterialTexturesLoaded(RE::BSShaderMaterial* shaderMaterial)
+{
+	if (m_MaterialManager)
+		m_MaterialManager->OnTexturesLoaded(shaderMaterial);
 }
 
 void SceneGraph::ProcessPendingMeshDestroys(uint64_t completedFence)

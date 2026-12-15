@@ -31,11 +31,11 @@ void MultiLayerParallaxMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMate
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialMultiLayerParallax*>(shaderMaterial);
 
-	if (m_LayerTexture.Update(mat->layerTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_LayerTexture.Update(this, mat->layerTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->LayerTexture = m_LayerTexture.texture.GetDescriptorIndex();
-	if (m_EnvironmentTexture.Update(mat->envTexture.get(), renderer->GetBlackCubemapDescriptor(), TextureType::CubeMap))
+	if (m_EnvironmentTexture.Update(this, mat->envTexture.get(), renderer->GetBlackCubemapDescriptor(), TextureType::CubeMap))
 		data->EnvironmentTexture = m_EnvironmentTexture.texture.GetDescriptorIndex();
-	if (m_EnvironmentMaskTexture.Update(mat->envMaskTexture.get(), renderer->GetWhiteTextureDescriptor()))
+	if (m_EnvironmentMaskTexture.Update(this, mat->envMaskTexture.get(), renderer->GetWhiteTextureDescriptor()))
 		data->EnvironmentMaskTexture = m_EnvironmentMaskTexture.texture.GetDescriptorIndex();
 }
 

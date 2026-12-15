@@ -30,23 +30,23 @@ void LandscapeMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
     uint32_t landscapeTextureCount = std::min(mat->textureCount, 3u);
 
 	for (uint32_t i = 0; i < landscapeTextureCount; ++i) {
-		if (m_DiffuseTextures[i].Update(mat->landscapeDiffuseTexture[i].get(), renderer->GetGrayTextureDescriptor())) {
+		if (m_DiffuseTextures[i].Update(this, mat->landscapeDiffuseTexture[i].get(), renderer->GetGrayTextureDescriptor())) {
 			(&data->DiffuseTexture1)[i] = m_DiffuseTextures[i].texture.GetDescriptorIndex();
 			if (i == 0)
 				data->TexLODBias = m_DiffuseTextures[0].texture.GetLODBias();
 		}
 
-		if (m_NormalTextures[i].Update(mat->landscapeNormalTexture[i].get(), renderer->GetNormalTextureDescriptor()))
+		if (m_NormalTextures[i].Update(this, mat->landscapeNormalTexture[i].get(), renderer->GetNormalTextureDescriptor()))
 			(&data->NormalTexture1)[i] = m_NormalTextures[i].texture.GetDescriptorIndex();
 
-		if (m_SmoothSpecTextures[i].Update(mat->landscapeSpecularTexture[i].get(), renderer->GetBlackTextureDescriptor()))
+		if (m_SmoothSpecTextures[i].Update(this, mat->landscapeSpecularTexture[i].get(), renderer->GetBlackTextureDescriptor()))
 			(&data->SmoothSpecTexture1)[i] = m_SmoothSpecTextures[i].texture.GetDescriptorIndex();
 	}
 
-	if (m_OverlayTexture.Update(mat->terrainOverlayTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_OverlayTexture.Update(this, mat->terrainOverlayTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->OverlayTexture = m_OverlayTexture.texture.GetDescriptorIndex();
 
-	if (m_NoiseTexture.Update(mat->terrainNoiseTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_NoiseTexture.Update(this, mat->terrainNoiseTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->NoiseTexture = m_NoiseTexture.texture.GetDescriptorIndex();
 }
 

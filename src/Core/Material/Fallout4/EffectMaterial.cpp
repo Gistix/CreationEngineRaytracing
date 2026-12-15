@@ -28,18 +28,18 @@ void EffectMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSEffectShaderMaterial*>(shaderMaterial);
 
-	if (m_SourceTexture.Update(mat->baseTexture.get(), renderer->GetWhiteTextureDescriptor())) {
+	if (m_SourceTexture.Update(this, mat->baseTexture.get(), renderer->GetWhiteTextureDescriptor())) {
 		data->SourceTexture = m_SourceTexture.texture.GetDescriptorIndex();
 		data->TexLODBias = m_SourceTexture.texture.GetLODBias();
 	}
 
-	if (m_EffectTexture.Update(mat->greyscaleTexture.get(), renderer->GetWhiteTextureDescriptor()))
+	if (m_EffectTexture.Update(this, mat->greyscaleTexture.get(), renderer->GetWhiteTextureDescriptor()))
 		data->EffectTexture = m_EffectTexture.texture.GetDescriptorIndex();
 
-	if (m_NormalTexture.Update(mat->normalTexture.get(), renderer->GetNormalTextureDescriptor()))
+	if (m_NormalTexture.Update(this, mat->normalTexture.get(), renderer->GetNormalTextureDescriptor()))
 		data->NormalTexture = m_NormalTexture.texture.GetDescriptorIndex();
 
-	if (m_EnvMaskTexture.Update(mat->environmentMaskTexture.get(), renderer->GetBlackTextureDescriptor()))
+	if (m_EnvMaskTexture.Update(this, mat->environmentMaskTexture.get(), renderer->GetBlackTextureDescriptor()))
 		data->EnvMaskTexture = m_EnvMaskTexture.texture.GetDescriptorIndex();
 }
 

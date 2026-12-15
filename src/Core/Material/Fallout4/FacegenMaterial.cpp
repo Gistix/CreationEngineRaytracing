@@ -23,7 +23,7 @@ void FacegenMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	auto* renderer = Renderer::GetSingleton();
 	auto* data = reinterpret_cast<Data*>(m_Data.get());
     auto* mat = static_cast<RE::BSLightingShaderMaterialFace*>(shaderMaterial);
-	if (m_FaceTexture.Update(mat->faceTexture.get(), renderer->GetWhiteTextureDescriptor()))
+	if (m_FaceTexture.Update(this, mat->faceTexture.get(), renderer->GetWhiteTextureDescriptor()))
 		data->FaceTexture = m_FaceTexture.texture.GetDescriptorIndex();
 }
 

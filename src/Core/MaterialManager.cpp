@@ -263,6 +263,17 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 	return material;
 }
 
+void MaterialManager::OnTexturesLoaded(RE::BSShaderMaterial* shaderMaterial)
+{
+	std::scoped_lock lock(m_MaterialMutex);
+
+	// A reused address may mark another material; it only re-reads once
+	if (auto it = m_Material.find(shaderMaterial); it != m_Material.end()) {
+		if (auto material = it->second.lock())
+			material->MarkTexturesDirty();
+	}
+}
+
 void MaterialManager::Update(MaterialBase* material)
 {
 	const uint64_t offset = material->GetOffset();
