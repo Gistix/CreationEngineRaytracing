@@ -500,19 +500,22 @@ void SceneGraph::RetireMesh(decltype(m_Meshes)::iterator it, uint64_t fence)
 		cluster->RemoveMember(mesh);
 	}
 
+	std::unique_lock lock(m_MeshMapMutex);
 	m_PendingMeshDestroy.push_back({ eastl::move(it->second), fence });
 	m_Meshes.erase(it);
 }
 
 void SceneGraph::UpdateDynamicData(RE::BSDynamicTriShape* bsDynamicTriShape)
 {
+	// Write hooks, any thread; the shared lock keeps the mesh alive
+	std::shared_lock lock(m_MeshMapMutex);
+
 	auto it = m_Meshes.find(bsDynamicTriShape);
 	if (it == m_Meshes.end())
 		return;
 
 	if (auto dynamicMesh = it->second->AsDynamicMesh()) {
-		// Function is called through a hook thats already between lock
-		// Acessing without locking here is safe and correct
+		// The data lock is held by the hook or taken by the adapter
 		Util::Adapter::UpdateDynamicData(dynamicMesh, bsDynamicTriShape);
 	}
 }
@@ -828,9 +831,18 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	for (auto& [bsTriShape, refr] : m_CreateCandidates) {
 		if (auto created = BaseMesh::Create(bsTriShape, commandList)) {
 			created->SetOwner(refr);
-			auto [it2, inserted] = m_Meshes.emplace(bsTriShape, eastl::move(created));
+			auto* createdMesh = created.get();
+			bool inserted;
+			{
+				std::unique_lock lock(m_MeshMapMutex);
+				inserted = m_Meshes.emplace(bsTriShape, eastl::move(created)).second;
+			}
 			if (inserted) {
-				auto mesh = it2->second.get();
+				auto mesh = createdMesh;
+
+				// Catch a write between the constructor's copy and the insert
+				if (auto* dynamicMesh = mesh->AsDynamicMesh())
+					Util::Adapter::UpdateDynamicData(dynamicMesh, static_cast<RE::BSDynamicTriShape*>(bsTriShape));
 
 				// SubIndexMesh: not a member of any cluster itself; the K SubIndexSegmentMesh
 				// children will be added to their own clusters by SubIndexMesh::Update.

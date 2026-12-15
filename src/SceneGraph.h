@@ -85,6 +85,9 @@ class SceneGraph
 	eastl::vector<RE::BSTriShape*> m_DestroyedMeshesSwap;
 	mutable std::mutex m_MeshDestroyMutex;
 
+	// Guards m_Meshes inserts/erases against lookups from the write hooks
+	std::shared_mutex m_MeshMapMutex;
+
 	// Material manager
 	eastl::shared_ptr<MaterialManager> m_MaterialManager;
 
@@ -170,7 +173,7 @@ class SceneGraph
 	};
 	eastl::vector<MeshCreateCandidate> m_CreateCandidates;
 	eastl::vector<eastl::vector<MeshCreateCandidate>> m_PerWorkerCreateCandidates;
-	
+
 	// Mesh helpers: route meshes into per-owner BLAS clusters (owner pointer used as key only).
 
 	BLASCluster* GetOrCreateCluster(RE::TESObjectREFR* owner, RE::BSTriShape* bsTriShape);

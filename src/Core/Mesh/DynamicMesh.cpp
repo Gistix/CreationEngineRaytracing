@@ -179,6 +179,8 @@ DynamicMesh::DynamicMesh(RE::BSDynamicTriShape* bsDynamicTriShape, nvrhi::IComma
 
 void DynamicMesh::UpdateDynamicData(void* dynamicData, uint32_t dataSize)
 {
+	std::scoped_lock lock(m_DataMutex);
+
 #if defined(SKYRIM)
 	if (std::memcmp(m_DynamicData.data(), dynamicData, dataSize) == 0)
 		return;
@@ -223,15 +225,6 @@ void DynamicMesh::UpdateDynamicData(void* dynamicData, uint32_t dataSize)
 #endif
 }
 
-#if defined(FALLOUT4)
-void DynamicMesh::Update(nvrhi::ICommandList* commandList)
-{
-	Util::Adapter::UpdateDynamicData(this, static_cast<RE::BSDynamicTriShape*>(m_BSTriShape));
-
-	SkinnedMesh::Update(commandList);
-}
-#endif
-
 void DynamicMesh::SetSkinningBufferStates(nvrhi::ICommandList* commandList, bool writing)
 {
 	SkinnedMesh::SetSkinningBufferStates(commandList, writing);
@@ -245,6 +238,8 @@ void DynamicMesh::SetSkinningBufferStates(nvrhi::ICommandList* commandList, bool
 
 bool DynamicMesh::UpdateAnimationSource(nvrhi::ICommandList* commandList)
 {
+	std::scoped_lock dataLock(m_DataMutex);
+
 	if (!m_NeedsUpload)
 		return false;
 

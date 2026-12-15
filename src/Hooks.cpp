@@ -710,6 +710,70 @@ namespace Hooks
 	};
 
 #if defined(FALLOUT4)
+	// Copy dynamic vertex data right after the game writes it, as on Skyrim. FaceGen writes through
+	// UpdateDynamicPositions(EyeData); cloth and new shapes between LockDynamicData and UnlockDynamicData.
+	inline void OnDynamicDataWritten(RE::BSDynamicTriShape* a_shape)
+	{
+		if (auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph(); sceneGraph && a_shape)
+			sceneGraph->UpdateDynamicData(a_shape);
+	}
+
+	// Write-locked shapes on this thread, copied at the outermost unlock
+	inline thread_local RE::BSDynamicTriShape* t_DynamicWriteLocks[4]{};
+	inline thread_local uint32_t t_DynamicWriteLockCount = 0;
+
+	struct BSDynamicTriShape_UpdateDynamicPositions
+	{
+		static void thunk(RE::BSDynamicTriShape* a_shape, RE::NiPoint3* a_positions, bool a_updateBound)
+		{
+			func(a_shape, a_positions, a_updateBound);
+			OnDynamicDataWritten(a_shape);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	struct BSDynamicTriShape_UpdateDynamicPositionsEyeData
+	{
+		static void thunk(RE::BSDynamicTriShape* a_shape, RE::NiPoint3* a_positions, float* a_eyeData, bool a_updateBound)
+		{
+			func(a_shape, a_positions, a_eyeData, a_updateBound);
+			OnDynamicDataWritten(a_shape);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// All write-lock callers unlock through UnlockDynamicData
+	struct BSDynamicTriShape_LockDynamicData
+	{
+		static void* thunk(RE::BSDynamicTriShape* a_shape)
+		{
+			void* data = func(a_shape);
+			if (t_DynamicWriteLockCount < std::size(t_DynamicWriteLocks))
+				t_DynamicWriteLocks[t_DynamicWriteLockCount++] = a_shape;
+			return data;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// Copies before the outermost unlock; read unlocks return on the empty stack
+	struct BSDynamicTriShape_UnlockDynamicData
+	{
+		static void thunk(RE::BSDynamicTriShape* a_shape)
+		{
+			if (t_DynamicWriteLockCount > 0 && t_DynamicWriteLocks[t_DynamicWriteLockCount - 1] == a_shape) {
+				// BSSpinLock::_lockCount (private), after the owner thread id
+				const auto lockCount = *reinterpret_cast<const volatile uint32_t*>(reinterpret_cast<const std::byte*>(&a_shape->dataLock) + 4);
+				if (lockCount == 1) {
+					t_DynamicWriteLockCount--;
+					OnDynamicDataWritten(a_shape);
+				}
+			}
+
+			func(a_shape);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	// Runs right before the game releases a D3D11 texture: a destroyed texture, or the old one after a texture
 	// streaming swap (BSD3DResourceCreator::ProcessDeferredTextureCopies keeps the BSGraphics::Texture and
 	// NiTexture, so NiTexture_Dtor never sees it). The release is fenced, so frames in flight keep sampling the
@@ -950,6 +1014,12 @@ namespace Hooks
 		}
 
 		stl::detour_thunk<BSGraphics_RemoveTextureMemory>(RE::ID::BSGraphics::UnregisterD3DTexture);
+
+		// Dynamic vertex data writes
+		stl::detour_thunk<BSDynamicTriShape_UpdateDynamicPositions>(RE::ID::BSDynamicTriShape::UpdateDynamicPositions);
+		stl::detour_thunk<BSDynamicTriShape_UpdateDynamicPositionsEyeData>(RE::ID::BSDynamicTriShape::UpdateDynamicPositionsEyeData);
+		stl::detour_thunk<BSDynamicTriShape_LockDynamicData>(RE::ID::BSDynamicTriShape::LockDynamicData);
+		stl::detour_thunk<BSDynamicTriShape_UnlockDynamicData>(RE::ID::BSDynamicTriShape::UnlockDynamicData);
 
 		// Path tracing culling
 		{

@@ -20,6 +20,9 @@ class DynamicMesh : public SkinnedMesh
 
 	bool m_NeedsUpload = false;
 
+	// Guards the copy (write hooks, any thread) against the Phase B upload
+	std::mutex m_DataMutex;
+
 #if defined(FALLOUT4)
 	// Bytes per vertex of the engine's half-precision dynamic positions.
 	uint32_t m_DynamicStride = 0;
@@ -44,13 +47,8 @@ public:
 		return VertexDesc(GetVertexDescRaw()).HasFlag(VertexFlags::Vertex) ? 0 : static_cast<uint16_t>(MeshDataFlags::FloatPositions);
 	}
 
-	// Called by hook (Skyrim) or Update (Fallout 4)
+	// From the write hooks, and once at creation
 	void UpdateDynamicData(void* dynamicData, uint32_t dataSize);
-
-#if defined(FALLOUT4)
-	// Fallout 4 has no dynamic data hook; re-read the morphs while the shape is visited.
-	void Update(nvrhi::ICommandList* commandList) override;
-#endif
 
 	void SetSkinningBufferStates(nvrhi::ICommandList* commandList, bool writing) override;
 	void CollectOwnedBuffers(OwnedBufferStats& stats) const override;

@@ -128,7 +128,8 @@ namespace Util
 			a_dynamicTriShape->GetDynamicTrishapeRuntimeData().lock.Lock();
 			return a_dynamicTriShape->GetDynamicTrishapeRuntimeData().dynamicData;
 #elif defined(FALLOUT4)
-			return a_dynamicTriShape->LockDynamicData();
+			// Read lock: the write lock is hooked
+			return const_cast<void*>(a_dynamicTriShape->LockDynamicDataForRead());
 #endif
 		}
 
