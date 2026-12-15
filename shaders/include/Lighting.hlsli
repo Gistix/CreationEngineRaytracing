@@ -697,11 +697,12 @@ bool ComputeTangentSpace(inout Surface surface, const bool ignoreTangent)
     return valid;
 }
 
-void AdjustShadingNormal(inout Surface surface, BRDFContext brdfContext, uniform bool recomputeTangentSpace, const bool ignoreTangent)
+void AdjustShadingNormal(inout Surface surface, inout BRDFContext brdfContext, uniform bool recomputeTangentSpace, const bool ignoreTangent)
 {
-    float3 Ng = dot(brdfContext.ViewDirection, surface.FaceNormal) >= 0.f ? surface.FaceNormal : -surface.FaceNormal;
-    float signN = dot(surface.Normal, Ng) >= 0.f ? 1.f : -1.f;
-    float3 Ns = signN * surface.Normal;
+    float3 Ng = SafeNormalize(FlipIfOpposite(surface.FaceNormal, brdfContext.ViewDirection));
+    // Mirror only the inward component so normal-map detail keeps its direction.
+    float NdotNg = dot(surface.Normal, Ng);
+    float3 Ns = surface.Normal - 2.f * min(NdotNg, 0.f) * Ng;
 
     // Blend the shading normal towards the geometric normal at grazing angles.
     // This is to avoid the view vector from becoming back-facing.
@@ -710,9 +711,11 @@ void AdjustShadingNormal(inout Surface surface, BRDFContext brdfContext, uniform
     if (cosTheta <= kCosThetaThreshold)
     {
         float t = saturate(cosTheta * (1.f / kCosThetaThreshold));
-        surface.Normal = signN * normalize(lerp(Ng, Ns, t));
+        Ns = SafeNormalize(lerp(Ng, Ns, t));
     }
-    if (cosTheta <= kCosThetaThreshold || recomputeTangentSpace)
+    surface.Normal = Ns;
+    brdfContext.NdotV = saturate(dot(Ns, brdfContext.ViewDirection));
+    if (NdotNg < 0.f || cosTheta <= kCosThetaThreshold || recomputeTangentSpace)
         ComputeTangentSpace(surface, ignoreTangent);
 }
 
