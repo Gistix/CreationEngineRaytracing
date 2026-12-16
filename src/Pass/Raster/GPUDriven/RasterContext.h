@@ -62,9 +62,15 @@ namespace Pass::Raster::GPUDriven
 		nvrhi::ITexture* GetMainDepth() const { return m_MainDepth; }
 		nvrhi::ITexture* GetShadowDepth() const { return m_ShadowDepth; }
 		nvrhi::ITexture* GetSharedShadowDepth() const { return m_SharedShadowDepth; }
+		// The sun's cascades in the engine's format, copied slice by slice into the engine's own shadow array opened on
+		// D3D12. Both null when that failed. Not drawn into the engine's array directly: D3D11 sharing costs it the
+		// depth compression, which makes the draws several times slower.
+		nvrhi::ITexture* GetSunShadowDepth() const { return m_SunShadowDepth; }
+		nvrhi::ITexture* GetEngineShadowDepth() const { return m_EngineShadowDepth; }
 		nvrhi::ITexture* GetSharedDepth() const { return m_SharedDepth; }
 		nvrhi::IFramebuffer* GetMainDepthFramebuffer();
-		nvrhi::IFramebuffer* GetShadowFramebuffer(uint32_t slice);
+		// Where a shadow view draws: the engine's sun array or a slice of CERT's shadow depth
+		nvrhi::IFramebuffer* GetShadowFramebuffer(const RasterView& view);
 
 		const ViewSet& GetViewSet() const { return m_ViewSet; }
 
@@ -76,6 +82,13 @@ namespace Pass::Raster::GPUDriven
 		{
 			return m_FrameActive && eastl::find(m_ViewSet.shadowAccumulators.begin(), m_ViewSet.shadowAccumulators.end(), accumulator) != m_ViewSet.shadowAccumulators.end();
 		}
+
+		// Slices of the engine's shadow array holding this frame's cascades, which the sun's shadow render must not
+		// clear. Once per frame: the spot lights draw over slice 0 afterwards.
+		uint32_t TakeSunShadowSlices();
+		// The game cleared them anyway: from the next frame on the cascades go through the caller's copy
+		void OnSunShadowsCleared();
+
 		bool UsesRecovery() const { return !m_ViewSet.views.empty() && (m_ViewSet.views[0].Flags & RasterViewFlags::OcclusionCull); }
 
 		void ResolutionChanged();
@@ -97,6 +110,12 @@ namespace Pass::Raster::GPUDriven
 		nvrhi::TextureHandle m_GBufferTargets[6];
 		nvrhi::TextureHandle m_SharedDepth;
 		nvrhi::TextureHandle m_SharedShadowDepth;
+
+		// Engine texture opened on D3D12, see GetSunShadowDepth
+		winrt::com_ptr<ID3D11Texture2D> m_EngineShadowTexture;
+		nvrhi::TextureHandle m_EngineShadowDepth;
+		nvrhi::TextureHandle m_SunShadowDepth;
+		bool m_SunShadowsCleared = false;
 
 		// CERT owned depth
 		nvrhi::TextureHandle m_MainDepth;
@@ -156,10 +175,12 @@ namespace Pass::Raster::GPUDriven
 
 		nvrhi::FramebufferHandle m_MainDepthFramebuffer;
 		eastl::vector<nvrhi::FramebufferHandle> m_ShadowFramebuffers;
+		eastl::vector<nvrhi::FramebufferHandle> m_SunShadowFramebuffers;
 		nvrhi::FramebufferHandle m_GBufferFramebuffer;
 
 		void EnsureBuffers(uint32_t numDraws);
 		void EnsureDepthTargets();
+		void UpdateSunShadowDepth();
 		void CheckGraphicsBindings();
 		eastl::vector<nvrhi::IBindingLayout*> GetGraphicsLayouts() const;
 		nvrhi::BindingSetVector GetGraphicsBindings() const;

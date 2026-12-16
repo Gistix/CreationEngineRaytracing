@@ -204,6 +204,10 @@ struct Scene
 	void SetRasterTargets(const RasterTargets& targets);
 	RasterOutputs GetRasterOutputs();
 
+	// Around the sun's shadow render, see Context::TakeSunShadowSlices
+	uint32_t TakeRasterSunShadowSlices();
+	void OnRasterSunShadowsCleared();
+
 	// Inserts the raster passes after Transform Composition
 	void AddRasterNodes();
 	void PushRasterState();

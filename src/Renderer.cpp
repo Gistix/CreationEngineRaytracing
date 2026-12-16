@@ -141,6 +141,8 @@ void Renderer::BuildFormatMapping()
 
 	// Depth SRV format
 	m_FormatMapping.emplace(DXGI_FORMAT_R24G8_TYPELESS, nvrhi::Format::D24S8);
+	m_FormatMapping.emplace(DXGI_FORMAT_R16_TYPELESS, nvrhi::Format::D16);
+	m_FormatMapping.emplace(DXGI_FORMAT_R32_TYPELESS, nvrhi::Format::D32);
 }
 
 void Renderer::BuildVkFormatMapping()
@@ -783,7 +785,7 @@ nvrhi::TextureHandle Renderer::WrapNativeTexture(void* nativeTexture, const char
 			//desc.initialState = nvrhi::ResourceStates::UnorderedAccess;
 		}
 
-		if (targetDesc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+		if (targetDesc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
 			desc.isRenderTarget = true;
 
 		if (targetDesc.DepthOrArraySize > 1)

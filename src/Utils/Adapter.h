@@ -283,6 +283,11 @@ namespace Util
 
 		ID3D11Texture2D* GetMainDepthStencilTexture();
 
+#if defined(FALLOUT4)
+		// target: RE::BSGraphics::DepthStencilTargetID
+		ID3D11Texture2D* GetDepthStencilTexture(uint32_t target);
+#endif
+
 		float2 GetDynamicResolutionRatios();
 
 		const RE::BSGraphics::ViewData GetCameraEyeViewData();

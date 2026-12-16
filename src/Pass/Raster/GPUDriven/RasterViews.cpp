@@ -167,37 +167,38 @@ namespace Pass::Raster::GPUDriven
 			view.Flags |= RasterViewFlags::ReceiverCull;
 		}
 
-		void AddShadowLight(RE::BSShadowLight* light, uint32_t flags, const float3& cameraPosition, uint2 shadowSize, uint32_t maxSlices, ViewSet& out)
+		void AddShadowLight(RE::BSShadowLight* light, uint32_t flags, const float3& cameraPosition, const ShadowTargets& targets, ViewSet& out)
 		{
 			if (!light || !light->shadowMapData)
 				return;
 
 			for (uint32_t i = 0; i < light->shadowMapCount; i++) {
-				if (out.outputs.shadowViewCount >= kMaxRasterShadowViews)
+				if (out.views.size() >= kMaxViews)
 					return;
 
 				const auto& data = light->shadowMapData[i];
 
-				auto slice = eastl::find_if(out.slices.begin(), out.slices.end(), [&](const ShadowSlice& s) {
-					return s.depthStencilTarget == data.depthStencilTarget && s.arraySlice == data.arraySlice;
-				});
+				const bool direct = (flags & RasterViewFlags::SunShadow) && targets.sunSlices > 0;
 
-				if (slice == out.slices.end()) {
-					if (out.slices.size() >= maxSlices)
+				uint32_t sliceIndex;
+				if (direct) {
+					if (data.arraySlice >= targets.sunSlices)
 						continue;
-					out.slices.push_back({ data.depthStencilTarget, data.arraySlice });
-					slice = out.slices.end() - 1;
+					sliceIndex = data.arraySlice;
+					out.sunSliceMask |= 1u << sliceIndex;
+				} else {
+					if (out.numSlices >= targets.slices)
+						return;
+					sliceIndex = out.numSlices++;
 				}
-
-				const uint32_t sliceIndex = static_cast<uint32_t>(slice - out.slices.begin());
 
 				// RenderShadowMap widens the map's frustum from its viewport to the whole target before building
 				// worldToShadow, so the matrix already places the map inside the target: draw and merge the full slice.
 				// (ShadowMapData::viewport holds the vertical bounds swapped, top > bottom.)
-				const float4 viewportRect(0.0f, 0.0f, static_cast<float>(shadowSize.x), static_cast<float>(shadowSize.y));
+				const float4 viewportRect(0.0f, 0.0f, static_cast<float>(targets.size.x), static_cast<float>(targets.size.y));
 
 				float worldToShadow[4][4];
-				CurrentWorldToShadow(light, data, shadowSize, worldToShadow);
+				CurrentWorldToShadow(light, data, targets.size, worldToShadow);
 
 				auto view = MakeView(ShadowViewProj(worldToShadow, cameraPosition), RasterViewFlags::Shadow | flags, viewportRect, sliceIndex);
 				if (flags & RasterViewFlags::SunShadow)
@@ -206,24 +207,28 @@ namespace Pass::Raster::GPUDriven
 
 				out.shadowAccumulators.push_back(data.accumulator);
 
+				if (direct)
+					continue;
+
 				auto& shadowView = out.outputs.shadowViews[out.outputs.shadowViewCount++];
 				shadowView.light = light;
 				shadowView.depthStencilTarget = data.depthStencilTarget;
 				shadowView.arraySlice = data.arraySlice;
 				shadowView.slice = sliceIndex;
 				shadowView.viewport[0] = 0;
-				shadowView.viewport[1] = static_cast<int32_t>(shadowSize.x);
+				shadowView.viewport[1] = static_cast<int32_t>(targets.size.x);
 				shadowView.viewport[2] = 0;
-				shadowView.viewport[3] = static_cast<int32_t>(shadowSize.y);
+				shadowView.viewport[3] = static_cast<int32_t>(targets.size.y);
 			}
 		}
 #endif
 	}
 
-	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, uint2 shadowSize, uint32_t maxSlices, ViewSet& out)
+	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, const ShadowTargets& shadowTargets, ViewSet& out)
 	{
 		out.views.clear();
-		out.slices.clear();
+		out.numSlices = 0;
+		out.sunSliceMask = 0;
 		out.shadowAccumulators.clear();
 		out.outputs = {};
 
@@ -243,17 +248,16 @@ namespace Pass::Raster::GPUDriven
 		if (!shadowSceneNode)
 			return;
 
-		AddShadowLight(shadowSceneNode->directionalShadowLight, RasterViewFlags::SunShadow, camera.Position, shadowSize, maxSlices, out);
+		AddShadowLight(shadowSceneNode->directionalShadowLight, RasterViewFlags::SunShadow, camera.Position, shadowTargets, out);
 
 		for (auto& light : shadowSceneNode->shadowLights) {
 			// Parabolic (omni) maps need a paraboloid projection in the vertex shader: not rendered (the game draws none either)
 			if (auto* frustumLight = RE::fallout_cast<RE::BSShadowFrustumLight*>(light.get()))
-				AddShadowLight(frustumLight, 0, camera.Position, shadowSize, maxSlices, out);
+				AddShadowLight(frustumLight, 0, camera.Position, shadowTargets, out);
 		}
 #else
 		// TODO: Skyrim shadow maps (BSShadowDirectionalLight cascades live in a texture array there)
-		(void)shadowSize;
-		(void)maxSlices;
+		(void)shadowTargets;
 #endif
 	}
 }

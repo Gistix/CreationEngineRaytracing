@@ -15,7 +15,7 @@ struct RasterSettings
 
 // ID3D12Resource of textures the caller shares with D3D11 (as SetSharedTextures), opened on CERT's device.
 // G-buffer targets: the engine's prepass formats, render target flag, screen size.
-// Depth targets: R32_FLOAT, unordered access flag; the shadow depth has one array slice per shadow target slice.
+// Depth targets: R32_FLOAT, unordered access flag; every shadow view CERT reports takes one slice of the shadow depth.
 struct RasterTargets
 {
 	void* albedo = nullptr;
@@ -43,7 +43,8 @@ struct RasterShadowView
 	int32_t viewport[4]{};  // left, right, top, bottom (top < bottom)
 };
 
-// Valid after Execute, for the frame Execute rendered
+// Valid after Execute, for the frame Execute rendered. The sun's cascades are not in it when CERT puts them into the
+// engine's shadow maps itself.
 struct RasterOutputs
 {
 	uint32_t shadowViewCount = 0;

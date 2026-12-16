@@ -637,6 +637,16 @@ namespace Util
 #endif
 		}
 
+#if defined(FALLOUT4)
+		ID3D11Texture2D* GetDepthStencilTexture(uint32_t target)
+		{
+			if (target >= static_cast<uint32_t>(RE::BSGraphics::DepthStencilTargetID::kCount))
+				return nullptr;
+
+			return reinterpret_cast<ID3D11Texture2D*>(RE::BSGraphics::RenderTargetManager::GetSingleton()->GetDepthStencilTarget(target).texture);
+		}
+#endif
+
 		float2 GetDynamicResolutionRatios()
 		{
 #if defined(SKYRIM)

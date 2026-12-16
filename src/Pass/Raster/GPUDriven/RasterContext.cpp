@@ -333,15 +333,86 @@ namespace Pass::Raster::GPUDriven
 		return m_MainDepthFramebuffer;
 	}
 
-	nvrhi::IFramebuffer* Context::GetShadowFramebuffer(uint32_t slice)
+	void Context::UpdateSunShadowDepth()
 	{
-		if (slice >= m_ShadowFramebuffers.size())
+#if defined(FALLOUT4)
+		ID3D11Texture2D* texture = nullptr;
+		if (!m_SunShadowsCleared && !m_Renderer->IsVulkan()) {
+			auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+			auto* sun = shadowSceneNode ? static_cast<RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight) : nullptr;
+			// No sun: nothing to draw, keep what there is
+			if (!sun || !sun->shadowMapData || !sun->shadowMapCount)
+				return;
+			texture = Util::Adapter::GetDepthStencilTexture(sun->shadowMapData[0].depthStencilTarget);
+		}
+
+		if (texture == m_EngineShadowTexture.get())
+			return;
+
+		m_EngineShadowTexture.copy_from(texture);
+		m_SunShadowDepth = nullptr;
+		m_EngineShadowDepth = texture ? m_Renderer->ShareTexture(texture, "Engine Shadow Depth") : nullptr;
+
+		// The views need a depth format without stencil
+		if (m_EngineShadowDepth) {
+			const auto& desc = m_EngineShadowDepth->getDesc();
+			if (desc.format == nvrhi::Format::D16 || desc.format == nvrhi::Format::D32) {
+				m_SunShadowDepth = m_Renderer->GetDevice()->createTexture(nvrhi::TextureDesc()
+					.setDimension(nvrhi::TextureDimension::Texture2DArray)
+					.setWidth(desc.width)
+					.setHeight(desc.height)
+					.setArraySize(desc.arraySize)
+					.setFormat(desc.format)
+					.setIsRenderTarget(true)
+					.setInitialState(nvrhi::ResourceStates::DepthWrite)
+					.setKeepInitialState(true)
+					.setClearValue(nvrhi::Color(1.0f))
+					.setDebugName("Raster Sun Shadow Depth"));
+			} else
+				m_EngineShadowDepth = nullptr;
+		}
+
+		m_SunShadowFramebuffers.clear();
+		m_SunShadowFramebuffers.resize(m_SunShadowDepth ? m_SunShadowDepth->getDesc().arraySize : 0);
+
+		// Created against the other array's format
+		for (auto& variants : m_DepthPipelines[static_cast<uint32_t>(DepthPipeline::SunShadow)])
+			for (auto& pipeline : variants)
+				pipeline = nullptr;
+
+		if (m_SunShadowDepth) {
+			const auto& desc = m_SunShadowDepth->getDesc();
+			logger::info("Raster: sun cascades copied into the engine's shadow maps ({}x{}x{})", desc.width, desc.height, desc.arraySize);
+		} else
+			logger::warn("Raster: the engine's shadow maps could not be shared, the caller copies the sun cascades");
+#endif
+	}
+
+	uint32_t Context::TakeSunShadowSlices()
+	{
+		if (!m_FrameActive)
+			return 0;
+
+		return eastl::exchange(m_ViewSet.sunSliceMask, 0u);
+	}
+
+	void Context::OnSunShadowsCleared()
+	{
+		if (!eastl::exchange(m_SunShadowsCleared, true))
+			logger::warn("Raster: the game cleared the sun cascades copied into its shadow maps");
+	}
+
+	nvrhi::IFramebuffer* Context::GetShadowFramebuffer(const RasterView& view)
+	{
+		const bool direct = m_SunShadowDepth && (view.Flags & RasterViewFlags::SunShadow);
+		auto& framebuffers = direct ? m_SunShadowFramebuffers : m_ShadowFramebuffers;
+		if (view.Slice >= framebuffers.size())
 			return nullptr;
 
-		auto& framebuffer = m_ShadowFramebuffers[slice];
+		auto& framebuffer = framebuffers[view.Slice];
 		if (!framebuffer) {
 			framebuffer = m_Renderer->GetDevice()->createFramebuffer(nvrhi::FramebufferDesc()
-				.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(m_ShadowDepth).setArraySlice(slice)));
+				.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(direct ? m_SunShadowDepth : m_ShadowDepth).setArraySlice(view.Slice)));
 		}
 
 		return framebuffer;
@@ -356,16 +427,23 @@ namespace Pass::Raster::GPUDriven
 			return;
 
 		EnsureDepthTargets();
+		UpdateSunShadowDepth();
 
-		const uint32_t maxSlices = m_ShadowDepth ? m_ShadowDepth->getDesc().arraySize : 0;
 #if defined(FALLOUT4)
 		// The cascade cameras the shadow views are built from must be this frame's
 		Hooks::UpdateSunShadowCamerasEarly();
 #endif
 
 		const auto& camera = *Scene::GetSingleton()->GetCameraData();
-		const uint2 shadowSize = m_ShadowDepth ? uint2(m_ShadowDepth->getDesc().width, m_ShadowDepth->getDesc().height) : uint2(0, 0);
-		GatherViews(camera, m_Settings, m_Renderer->GetDynamicResolution(), shadowSize, maxSlices, m_ViewSet);
+
+		// Both arrays have the size of the sun's target
+		ShadowTargets shadowTargets;
+		if (auto* texture = m_SunShadowDepth ? m_SunShadowDepth.Get() : m_ShadowDepth.Get())
+			shadowTargets.size = uint2(texture->getDesc().width, texture->getDesc().height);
+		shadowTargets.slices = m_ShadowDepth ? m_ShadowDepth->getDesc().arraySize : 0;
+		shadowTargets.sunSlices = m_SunShadowDepth ? m_SunShadowDepth->getDesc().arraySize : 0;
+
+		GatherViews(camera, m_Settings, m_Renderer->GetDynamicResolution(), shadowTargets, m_ViewSet);
 		m_ViewOrigin = camera.Position;
 	}
 

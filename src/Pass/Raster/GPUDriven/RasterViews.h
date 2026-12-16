@@ -10,18 +10,27 @@ namespace Pass::Raster::GPUDriven
 {
 	inline constexpr uint32_t kMaxViews = 1 + kMaxRasterShadowViews;
 
-	// One CERT shadow depth slice per engine (depth-stencil target, array slice) pair
-	struct ShadowSlice
+	// Where the shadow views draw
+	struct ShadowTargets
 	{
-		uint32_t depthStencilTarget = 0;
-		uint32_t arraySlice = 0;
+		// Extent of the slices, the engine's shadow map target size
+		uint2 size{};
+		// Slices of CERT's shadow depth array
+		uint32_t slices = 0;
+		// Slices of the engine's own shadow array, 0 when the sun's cascades cannot be copied into it
+		uint32_t sunSlices = 0;
 	};
 
 	struct ViewSet
 	{
-		// views[0] is the main camera, shadow views follow in RasterOutputs::shadowViews order
+		// views[0] is the main camera, shadow views follow: the sun's cascades, then the spot lights
 		eastl::fixed_vector<RasterView, kMaxViews, false> views;
-		eastl::fixed_vector<ShadowSlice, kMaxRasterShadowViews, false> slices;
+		// Slices of CERT's shadow depth array in use. One per map: the engine draws every spot light into the same slice
+		// of its target (the first cascade's), one light at a time.
+		uint32_t numSlices = 0;
+		// Slices of the engine's shadow array the sun's cascades are copied into
+		uint32_t sunSliceMask = 0;
+		// The shadow views left for the caller to copy
 		RasterOutputs outputs;
 		// BSShaderAccumulator of every shadow view rendered: the game's registrations into these are culled
 		eastl::fixed_vector<const void*, kMaxRasterShadowViews, false> shadowAccumulators;
@@ -29,6 +38,5 @@ namespace Pass::Raster::GPUDriven
 
 	// Main camera from CameraData; Fallout 4 sun cascades and spot light maps from the world ShadowSceneNode.
 	// The caller fits the sun's cascades first (Hooks::UpdateSunShadowCamerasEarly); spot light maps are a frame behind.
-	// shadowSize: extent of the shadow depth slices, the engine's shadow map target size.
-	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, uint2 shadowSize, uint32_t maxSlices, ViewSet& out);
+	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, const ShadowTargets& shadowTargets, ViewSet& out);
 }

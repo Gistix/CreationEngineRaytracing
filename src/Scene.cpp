@@ -228,6 +228,7 @@ void Scene::AddRasterNodes()
 	auto* context = sceneDepth->GetContext();
 	m_RasterContext = context;
 	auto shadowDepth = eastl::make_unique<Pass::Raster::GPUDriven::ShadowDepth>(renderer, context);
+	auto shadowResolve = eastl::make_unique<Pass::Raster::GPUDriven::ShadowResolve>(renderer, context);
 	auto gbuffer = eastl::make_unique<Pass::Raster::GPUDriven::DeferredGBuffer>(renderer, context);
 
 	// Right after the GPU composes this frame's local transforms
@@ -237,6 +238,7 @@ void Scene::AddRasterNodes()
 
 	it = nodes.insert(it, RenderNode{ true, "Raster Scene Depth", eastl::move(sceneDepth) });
 	it = nodes.insert(it + 1, RenderNode{ true, "Raster Shadow Depth", eastl::move(shadowDepth) });
+	it = nodes.insert(it + 1, RenderNode{ true, "Raster Shadow Resolve", eastl::move(shadowResolve) });
 	nodes.insert(it + 1, RenderNode{ true, "Raster Deferred GBuffer", eastl::move(gbuffer) });
 
 	PushRasterState();
@@ -282,6 +284,17 @@ RasterOutputs Scene::GetRasterOutputs()
 		return {};
 
 	return m_RasterContext->GetOutputs();
+}
+
+uint32_t Scene::TakeRasterSunShadowSlices()
+{
+	return m_RasterContext ? m_RasterContext->TakeSunShadowSlices() : 0;
+}
+
+void Scene::OnRasterSunShadowsCleared()
+{
+	if (m_RasterContext)
+		m_RasterContext->OnSunShadowsCleared();
 }
 
 bool Scene::IsRasterShadowAccumulator(const void* accumulator) const

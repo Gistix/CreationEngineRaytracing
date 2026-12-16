@@ -1005,6 +1005,58 @@ namespace Hooks
 			static inline bool skipNext = false;
 		};
 
+		// BSShadowDirectionalLight::Render. The raster already put the world sun's cascades into these shadow maps: the
+		// game still runs its render (it builds the matrices the lighting reads) but must not clear them.
+		struct SunRender
+		{
+			static void thunk(RE::BSShadowDirectionalLight* a_light, std::uint32_t a_mask)
+			{
+				auto* scene = Scene::GetSingleton();
+				auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+				if (shadowSceneNode && a_light == shadowSceneNode->directionalShadowLight)
+					keepSlices = scene->TakeRasterSunShadowSlices() & a_mask;  // cascade i is slice i
+
+				func(a_light, a_mask);
+
+				if (std::exchange(keepSlices, 0u))
+					scene->OnRasterSunShadowsCleared();
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+
+			// Array slices still to come, the render must not clear them
+			static inline uint32_t keepSlices = 0;
+		};
+
+		// RenderTargetManager::SetCurrentViewportForceToRenderTargetDimensions. BSShadowLight::RenderShadowMap calls it
+		// between setting the shadow map to be cleared and the state flush that clears it.
+		struct ShadowMapViewport
+		{
+			static void thunk(RE::BSGraphics::RenderTargetManager* a_manager)
+			{
+				func(a_manager);
+
+				if (!SunRender::keepSlices)
+					return;
+
+				auto* context = RE::BSGraphics::GetGlobalContext();
+				if (!context)
+					return;
+
+				auto& state = context->shadowState;
+				if (state.currentDepthStencilTargetIndex != static_cast<std::int32_t>(RE::BSGraphics::RenderTargetManager::QShadowMapArrayDepthStencil()))
+					return;
+				if (state.depthStencilSlice < 0 || state.depthStencilSlice >= 32)
+					return;
+
+				const uint32_t bit = 1u << state.depthStencilSlice;
+				if (SunRender::keepSlices & bit) {
+					state.setDepthStencilMode = RE::BSGraphics::SetRenderTargetMode::kNoClear;
+					SunRender::keepSlices &= ~bit;
+				}
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// CullingJob::QBatchEnabled (bCullingBatch:General): when set, DrawWorld::MainRenderSetup fits the sun's
 		// cascades before the deferred prepass; otherwise DeferredLightsImpl does, after it. Not in CommonLibF4.
 		static bool IsCullingBatchEnabled()
@@ -1212,6 +1264,8 @@ namespace Hooks
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShadowDirectionalLight[0] };
 			ShadowCasters::SunUpdateCameras::func = vtbl.write_vfunc(0xE, ShadowCasters::SunUpdateCameras::thunk);
 		}
+		stl::detour_thunk<ShadowCasters::SunRender>(RE::ID::BSShadowDirectionalLight::Render);
+		stl::detour_thunk<ShadowCasters::ShadowMapViewport>(RE::ID::BSGraphics::RenderTargetManager::SetCurrentViewportForceToRenderTargetDimensions);
 		ShadowCasters::LocalAccumulate<0>::Install(RE::VTABLE::BSShadowFrustumLight[0]);
 		ShadowCasters::LocalAccumulate<1>::Install(RE::VTABLE::BSShadowParabolicLight[0]);
 
