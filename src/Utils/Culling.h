@@ -16,6 +16,11 @@ namespace Util
 		// Whether geometry is kept out of the accumulator (main scene and shadow maps), before any render pass is created
 		bool ShouldCullRegistration(RE::BSShaderAccumulator* accumulator, RE::BSGeometry* geometry);
 
+		// Whether a light's shadow caster walk is skipped, leaving its shadow maps empty: every light while the path
+		// tracing cull applies, except the sun while godrays need its casters.
+		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light);
+		bool ShouldSkipSunShadowCasters();
+
 		// Precomputed visibility walks: culled geometry never reaches the visible list (like Skyrim's AppendVirtual hook).
 		// While godray cascades render, shadow casters and receivers are kept as the game computes them.
 		namespace Previs

@@ -884,6 +884,23 @@ namespace Hooks
 		using Util::Culling::Previs::Walk;
 		using FadeGeometryContext = RE::BSPrecomputedVisibility::FadeGeometryContext;
 
+		// BSPrecomputedVisibility::MultiCellVisibilityData::DoQuery. Only SunAccumulate reads the sun's shadow casters,
+		// so they aren't searched for when it is skipped.
+		struct DoQuery
+		{
+			using ObjectIDs = RE::BSTArray<std::uint32_t>;
+
+			static bool thunk(void* data, RE::NiCamera* camera, ObjectIDs& ids, void* objects,
+				bool sunShadows, const RE::NiPoint3& sunDirection, float sunShadowDistance, ObjectIDs& sunShadowIDs, void* sunShadowObjects,
+				bool rainOcclusion, const RE::NiPoint3& rainDirection, float rainDistance, ObjectIDs& rainIDs, void* rainObjects)
+			{
+				return func(data, camera, ids, objects,
+					sunShadows && !Util::Culling::ShouldSkipSunShadowCasters(), sunDirection, sunShadowDistance, sunShadowIDs, sunShadowObjects,
+					rainOcclusion, rainDirection, rainDistance, rainIDs, rainObjects);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// Recursive object walk
 		template <Walk W>
 		struct WalkObject
@@ -930,6 +947,52 @@ namespace Hooks
 				return true;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
+	// Skips whole shadow caster walks: culling registrations still pays for the walk, see ShouldSkipShadowCasters
+	namespace ShadowCasters
+	{
+		// The sun's caster walk for all cascades (BSShadowDirectionalLight::Accumulate is empty)
+		struct SunAccumulate
+		{
+			static void thunk(RE::BSShadowLight* a_light, void* a_cullingGroup)
+			{
+				if (!Util::Culling::ShouldSkipShadowCasters(a_light))
+					return func(a_light, a_cullingGroup);
+
+				// BSGeometryListCullingProcess::ClearCollectedGeometry (AE only ID), which the walk starts with
+				auto* cullingProcess = *reinterpret_cast<std::uint8_t**>(reinterpret_cast<std::uint8_t*>(a_light) + 0x2C8);
+				if (!cullingProcess)
+					return;
+
+				for (std::uint32_t i = 0; i < 5; i++) {
+					auto* array = cullingProcess + 0x1A0 + i * 0x18;
+					if (*reinterpret_cast<void**>(array))
+						*reinterpret_cast<std::uint32_t*>(array + 0x10) = 0;
+				}
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// BSShadowLight::Accumulate of the spot and omni lights
+		template <std::size_t I>
+		struct LocalAccumulate
+		{
+			static void thunk(RE::BSShadowLight* a_light, void* a_cullingGroup)
+			{
+				if (Util::Culling::ShouldSkipShadowCasters(a_light))
+					return;
+
+				func(a_light, a_cullingGroup);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+
+			static void Install(REL::ID a_vtable)
+			{
+				REL::Relocation<std::uintptr_t> vtbl{ a_vtable };
+				func = vtbl.write_vfunc(0x9, thunk);
+			}
 		};
 	}
 #endif
@@ -1082,6 +1145,12 @@ namespace Hooks
 			stl::detour_thunk<Previs::FadeGeometry<Previs::Walk::kMain>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeGeometry);
 			stl::detour_thunk<Previs::FadeGeometry<Previs::Walk::kShadowCaster>>(RE::ID::BSPrecomputedVisibility::TestFadeNodeShadowCasterGeometry);
 		}
+		stl::detour_thunk<Previs::DoQuery>(RE::ID::BSPrecomputedVisibility::MultiCellVisibilityData::DoQuery);
+
+		// Shadow caster walks
+		stl::detour_thunk<ShadowCasters::SunAccumulate>(RE::ID::BSShadowDirectionalLight::AccumulateCascades);
+		ShadowCasters::LocalAccumulate<0>::Install(RE::VTABLE::BSShadowFrustumLight[0]);
+		ShadowCasters::LocalAccumulate<1>::Install(RE::VTABLE::BSShadowParabolicLight[0]);
 
 		stl::detour_thunk<BSBatchRenderer_RenderPassImmediately>(RE::ID::BSBatchRenderer::RenderPassImmediately);
 		BSBatchRenderer_RenderPassImmediately_Draw<0, bool>::Install(RE::ID::BSBatchRenderer::RenderPassImmediately_Standard);

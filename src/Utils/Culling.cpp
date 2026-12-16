@@ -97,6 +97,22 @@ namespace Util
 			return Scene::GetSingleton()->m_Settings.ExperimentalSettings.GodrayShadows && RE::NVGodrays::IsEnabled();
 		}
 
+		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light)
+		{
+			if (!Scene::GetSingleton()->ApplyPathTracingCull())
+				return false;
+
+			auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+			const bool isSun = shadowSceneNode && light == static_cast<const RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight);
+			return !(isSun && KeepsGodrayCasters());
+		}
+
+		bool ShouldSkipSunShadowCasters()
+		{
+			auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+			return ShouldSkipShadowCasters(shadowSceneNode ? static_cast<const RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight) : nullptr);
+		}
+
 		static bool IsGodrayCascade(const RE::BSShaderAccumulator* accumulator)
 		{
 			static constexpr uint32_t GodrayCascadeCount = 2;
