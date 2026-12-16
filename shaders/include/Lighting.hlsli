@@ -167,7 +167,7 @@ float GetPointAttenuation(Light light, float dist, inout float lightSourceAngle)
     if ((light.Flags & LightFlags::ISL) != 0)
     {
         float size = sqrt((light.SizeBias * 2.0f) * RCP_ISL_SCALED_UNITS_SQ);
-        lightSourceAngle = atan2(size, dist);
+        lightSourceAngle = atan2(size, dist * GAME_UNIT_TO_M); // size is in metres, dist in game units
         
         float invSq = ISL_SCALED_UNITS_SQ * rcp(dist * dist + light.SizeBias);
         float t = saturate((light.Radius - dist) * light.FadeZone);
@@ -223,7 +223,7 @@ float GetLightAngle(Light light, float dist)
 float GetLightSampleWeight(Surface surface, Light light)
 {
     float3 l = (light.Position - surface.Position);
-    float dist = length(l) * GAME_UNIT_TO_M;
+    float dist = length(l); // Game units, as GetAttenuation expects
     float3 lr = l / dist;
     float lightSourceAngle = 0.0f;
     float atten = GetAttenuation(light, lr, dist, lightSourceAngle);
@@ -322,7 +322,8 @@ int GetPointLightIrradiance(in InstanceLightData lightData, in Surface surface, 
 
     float atten = GetAttenuation(light, lr, dist, lightSourceAngle);
     irradiance = light.Color * light.Fade * atten * lightWeight;
-    lr = TangentToWorld(lr, SampleCosineHemisphereScaled(randomSeed, lightSourceAngle));
+    // The sampler takes the cone half-angle as a fraction of 90 degrees
+    lr = TangentToWorld(lr, SampleCosineHemisphereScaled(randomSeed, lightSourceAngle * (2.0f / K_PI)));
     
 #if defined(RIS)
     return selectedLightID;
