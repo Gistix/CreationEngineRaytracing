@@ -207,11 +207,15 @@ void SubIndexMesh::AttachSegments()
 	}
 }
 
-void SubIndexMesh::MarkSegmentsVisited(uint64_t frameIndex)
+void SubIndexMesh::MarkSegmentsVisited(uint64_t frameIndex, eastl::vector<BLASCluster*>& outQueue)
 {
 	for (auto& segmentMesh : m_Segments) {
-		if (auto* cluster = segmentMesh->GetCluster())
+		if (auto* cluster = segmentMesh->GetCluster()) {
 			cluster->MarkVisited(frameIndex);
+			cluster->RequestUpdate(frameIndex);
+			if (cluster->TryQueue())
+				outQueue.push_back(cluster);
+		}
 	}
 }
 

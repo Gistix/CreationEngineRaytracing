@@ -41,6 +41,8 @@ void BLASCluster::AddMember(BaseMesh* mesh)
 
 void BLASCluster::RemoveMember(BaseMesh* mesh)
 {
+	auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+
 	{
 		std::scoped_lock lock(m_MemberMutex);
 		const bool removed = m_MemberSet.erase(mesh);
@@ -50,7 +52,7 @@ void BLASCluster::RemoveMember(BaseMesh* mesh)
 		m_Members.erase_last(mesh);
 
 		if (m_Members.empty())
-			Scene::GetSingleton()->GetSceneGraph()->MarkEmptyClusters();
+			sceneGraph->MarkEmptyClusters();
 	}
 
 	mesh->SetCluster(nullptr);
@@ -59,6 +61,9 @@ void BLASCluster::RemoveMember(BaseMesh* mesh)
 		std::scoped_lock lock(m_DirtyMutex);
 		m_DirtyFlags.set(DirtyFlags::Mesh);
 	}
+
+	// The members that are left may not be visited this frame
+	sceneGraph->QueueCluster(this);
 }
 
 bool BLASCluster::UpdateTransform() {
@@ -145,6 +150,12 @@ void BLASCluster::UpdateDirtyFlags(const DirtyFlags& meshDirtyFlags)
 
 uint32_t BLASCluster::Update()
 {
+	// Left out in between: the first update starts without motion history
+	const uint64_t frameIndex = Renderer::GetSingleton()->GetFrameIndex();
+	if (m_LastUpdateFrame + 1 != frameIndex)
+		m_NeedsPrevInit = true;
+	m_LastUpdateFrame = frameIndex;
+
 	const float3x4 lastTransform = m_Transform;
 	const float3x4 lastPrevTransform = m_PrevTransform;
 	const RE::NiBound lastWorldBound = m_WorldBound;
@@ -171,7 +182,6 @@ uint32_t BLASCluster::UpdateUnvisited()
 	if (!m_IsValid)
 		return 0;
 
-	SkipUpdate();
 	return UpdateGeometry();
 }
 

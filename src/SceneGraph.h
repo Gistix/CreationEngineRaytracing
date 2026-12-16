@@ -85,15 +85,30 @@ class SceneGraph
 	// Each SubIndexSegmentMesh lives in its own cluster so it gets its own BLAS
 	ankerl::unordered_dense::map<SubIndexSegmentMesh*, eastl::unique_ptr<BLASCluster>> m_SubIndexSegmentClusters;
 
+	// Every cluster of the maps above and of m_GrassGroupClusters, in no particular order. Kept between frames:
+	// clusters join and leave in Phase F (RegisterClusters, UnregisterCluster).
 	eastl::vector<BLASCluster*> m_AllClusters;
 
-	// Phase G (sized to m_AllClusters each frame): one entry per cluster with its counts and
+	// Clusters Phase G has to look at this frame, each once (BLASCluster::TryQueue): the ones with a visited member and
+	// the ones that lost a member. With acceleration structures to build it goes through all of them instead.
+	eastl::vector<BLASCluster*> m_QueuedClusters;
+
+	// Filled from worker threads, under the mutex. Removed segment clusters stay alive until Phase F takes them off
+	// the lists.
+	std::mutex m_ClusterListMutex;
+	eastl::vector<BLASCluster*> m_NewClusters;
+	eastl::vector<eastl::unique_ptr<BLASCluster>> m_RemovedClusters;
+
+	void AddNewCluster(BLASCluster* cluster);
+	void RegisterClusters();
+	void UnregisterCluster(BLASCluster* cluster);
+
+	// Phase G, parallel to m_AllClusters: one entry per cluster with its counts and
 	// assigned mesh/instance base offsets. firstMesh/firstInstance = UINT32_MAX mark an invalid
 	// (skipped/overflowed) cluster. Kept between frames: an entry that stays the same, for a cluster that
 	// didn't change, leaves the CPU remap and instance data it wrote last frame in place.
 	struct ClusterWork
 	{
-		const BLASCluster* cluster = nullptr;
 		uint32_t meshCount = 0;
 		uint32_t instanceCount = 0;
 		uint32_t firstMesh = UINT32_MAX;
@@ -103,6 +118,8 @@ class SceneGraph
 	eastl::vector<ClusterWork> m_ClusterWork;
 	// Entries of m_ClusterWork to write this frame
 	eastl::vector<uint32_t> m_ClusterWrites;
+	// The offsets have to be assigned again: a cluster left, or the counts of one changed
+	bool m_ClusterLayoutChanged = true;
 
 	eastl::vector<RE::BSTriShape*> m_DestroyedMeshes;
 	eastl::vector<RE::BSTriShape*> m_DestroyedMeshesSwap;
@@ -195,6 +212,9 @@ class SceneGraph
 		eastl::vector<ParallelTriShapeWalker::Block> blocks;
 		eastl::vector<BaseMesh*> offScreen;        // Skipped meshes that aren't in m_OffScreenMeshes yet
 		eastl::vector<uint32_t> offScreenRemovals; // Indices into m_OffScreenMeshes
+		eastl::vector<BLASCluster*> queuedClusters;
+		eastl::vector<uint32_t> clusterWrites;
+		bool clusterLayoutChanged = false;
 		uint32_t skippedUpdates = 0;
 		uint32_t skippedBranches = 0;
 	};
@@ -332,6 +352,9 @@ public:
 
 	inline const auto& GetDrawFirstPerson() const { return m_DrawFirstPerson; }
 	inline bool BuildsAccelStructs() const { return m_BuildsAccelStructs; }
+
+	// Adds the cluster to this frame's Phase G. Called from worker threads.
+	void QueueCluster(BLASCluster* cluster);
 
 	// A cluster lost its last mesh: Phase F has to look for empty ones. Called from worker threads.
 	inline void MarkEmptyClusters() { m_HasEmptyClusters.store(true, std::memory_order_relaxed); }

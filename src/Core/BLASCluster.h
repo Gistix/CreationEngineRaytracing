@@ -86,6 +86,15 @@ protected:
 	// Last frame the walk reached a member, and so found the owner alive
 	std::atomic<uint64_t> m_VisitedFrame = Constants::INVALID_FRAME_INDEX;
 
+	// Last frame of Update(): a gap means there is no motion history
+	uint64_t m_LastUpdateFrame = Constants::INVALID_FRAME_INDEX;
+
+	// Index in SceneGraph::m_AllClusters and m_ClusterWork
+	uint32_t m_WorkIndex = UINT32_MAX;
+
+	// In this frame's SceneGraph::m_QueuedClusters, or on the way there
+	std::atomic<bool> m_Queued = false;
+
 	bool m_IsValid = false;
 
 	// This frame's Update() changed what WriteInstanceData() or the geometry slots hold
@@ -160,6 +169,9 @@ public:
 			m_VisitedFrame.store(frameIndex, std::memory_order_relaxed);
 	}
 
+	// Whether the caller is the one to add the cluster to the queue. Thread safe.
+	bool TryQueue() { return !m_Queued.load(std::memory_order_relaxed) && !m_Queued.exchange(true, std::memory_order_relaxed); }
+
 	bool IsDirty() const { return m_DirtyFlags.get() != DirtyFlags::None; }
 
 	const auto& GetGeometrySlots() const { return m_GeometrySlots; }
@@ -172,13 +184,6 @@ public:
 	bool CanSkipUpdate(uint64_t frameIndex) const
 	{
 		return m_IsValid && m_UpdateRequestFrame.load(std::memory_order_relaxed) != frameIndex && m_DirtyFlags.get() == DirtyFlags::None;
-	}
-
-	// Called instead of Update. The first Update afterwards starts without motion history.
-	void SkipUpdate()
-	{
-		if (!m_NeedsPrevInit)
-			m_NeedsPrevInit = true;
 	}
 
 	// Both thread safe, called by the members' updates

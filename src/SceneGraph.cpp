@@ -509,6 +509,46 @@ void SceneGraph::OnDestroy(RE::BSTriShape* bsTriShape)
 	m_DestroyedMeshes.push_back(bsTriShape);
 }
 
+void SceneGraph::AddNewCluster(BLASCluster* cluster)
+{
+	std::scoped_lock lock(m_ClusterListMutex);
+	m_NewClusters.push_back(cluster);
+}
+
+void SceneGraph::QueueCluster(BLASCluster* cluster)
+{
+	if (!cluster->TryQueue())
+		return;
+
+	std::scoped_lock lock(m_ClusterListMutex);
+	m_QueuedClusters.push_back(cluster);
+}
+
+void SceneGraph::RegisterClusters()
+{
+	for (auto* cluster : m_NewClusters) {
+		cluster->m_WorkIndex = static_cast<uint32_t>(m_AllClusters.size());
+		m_AllClusters.push_back(cluster);
+		m_ClusterWork.push_back({});
+	}
+	m_NewClusters.clear();
+}
+
+void SceneGraph::UnregisterCluster(BLASCluster* cluster)
+{
+	const uint32_t index = cluster->m_WorkIndex;
+
+	// The last one fills the gap
+	m_AllClusters[index] = m_AllClusters.back();
+	m_AllClusters[index]->m_WorkIndex = index;
+	m_AllClusters.pop_back();
+
+	m_ClusterWork[index] = m_ClusterWork.back();
+	m_ClusterWork.pop_back();
+
+	m_ClusterLayoutChanged = true;
+}
+
 void SceneGraph::HideMesh(BaseMesh* mesh)
 {
 	mesh->SetHidden(true);
@@ -676,9 +716,6 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		phaseStart = nowTp;
 	}
 
-	m_NumMeshes = 0;
-	m_NumInstances = 0;
-
 	m_CurrentVisible.clear();
 	m_CurrentVisible.reserve(m_Meshes.size());
 
@@ -793,11 +830,14 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	}
 
 	// The walk reached the mesh through its owner, so its clusters can read the owner this frame
-	auto markVisited = [&](BaseMesh* mesh) {
-		if (auto* cluster = mesh->GetCluster())
+	auto markVisited = [&](BaseMesh* mesh, WorkerSlot& slot) {
+		if (auto* cluster = mesh->GetCluster()) {
 			cluster->MarkVisited(frameIndex);
-		else if (auto* subIndexMesh = mesh->AsSubIndexMesh())
-			subIndexMesh->MarkSegmentsVisited(frameIndex);
+			if (cluster->TryQueue())
+				slot.queuedClusters.push_back(cluster);
+		} else if (auto* subIndexMesh = mesh->AsSubIndexMesh()) {
+			subIndexMesh->MarkSegmentsVisited(frameIndex, slot.queuedClusters);
+		}
 	};
 
 	// Phase B (parallel): update known meshes AND filter new meshes via thread pool (the former C1
@@ -878,7 +918,7 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 			}
 
 			// After Update, which can create segments
-			markVisited(mesh);
+			markVisited(mesh, slot);
 
 			mesh->SetHidden(false);
 			mesh->CommitDirtyFlags();
@@ -1060,7 +1100,7 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 				if (skipUndrawn)
 					mesh->SetClusterBound(mesh->GetLiveClusterBound());
 				mesh->Update(commandList);
-				markVisited(mesh);
+				markVisited(mesh, m_WorkerSlots[0]);
 				mesh->CommitDirtyFlags();
 				m_CurrentVisible.push_back(mesh);
 			}
@@ -1121,9 +1161,18 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	}
 
 	// Phase F: Drop clusters whose meshes were all removed (BLASCluster::RemoveMember reports them).
+	// Every other cluster stays in m_AllClusters from one frame to the next.
+	for (auto& slot : m_WorkerSlots) {
+		m_QueuedClusters.insert(m_QueuedClusters.end(), slot.queuedClusters.begin(), slot.queuedClusters.end());
+		slot.queuedClusters.clear();
+	}
+
+	RegisterClusters();
+
 	auto removeEmptyClusters = [this](auto& clusters) {
 		for (auto it = clusters.begin(); it != clusters.end(); ) {
 			if (it->second->Empty()) {
+				UnregisterCluster(it->second.get());
 				it = clusters.erase(it);
 			} else {
 				++it;
@@ -1131,6 +1180,14 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		}
 	};
 	if (m_HasEmptyClusters.exchange(false, std::memory_order_relaxed)) {
+		m_QueuedClusters.erase(
+			eastl::remove_if(m_QueuedClusters.begin(), m_QueuedClusters.end(), [](const BLASCluster* cluster) { return cluster->Empty(); }),
+			m_QueuedClusters.end());
+
+		for (auto& cluster : m_RemovedClusters)
+			UnregisterCluster(cluster.get());
+		m_RemovedClusters.clear();
+
 		removeEmptyClusters(m_OwnerClusters);
 		removeEmptyClusters(m_OrphanClusters);
 		removeEmptyClusters(m_SubIndexSegmentClusters);
@@ -1158,117 +1215,121 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 			stepStart = nowTp;
 		};
 
-		m_AllClusters.clear();
-		m_AllClusters.reserve(
-			m_OwnerClusters.size() +
-			m_OrphanClusters.size() +
-			m_SubIndexSegmentClusters.size() +
-			m_GrassGroupClusters.size());
+		// Grass isn't part of the walk
+		if (skipUndrawn) {
+			for (auto& [_, cluster] : m_GrassGroupClusters) {
+				cluster->MarkVisited(frameIndex);
+				cluster->RequestUpdate(frameIndex);
+				if (cluster->TryQueue())
+					m_QueuedClusters.push_back(cluster.get());
+			}
+		}
 
-		for (auto& [_, cluster] : m_OwnerClusters)
-			m_AllClusters.push_back(cluster.get());
-
-		for (auto& [_, cluster] : m_OrphanClusters)
-			m_AllClusters.push_back(cluster.get());
-
-		// The members of the clusters so far ask for their updates in Phase B, segments and grass don't
-		const size_t numSkippable = skipUndrawn ? m_AllClusters.size() : 0;
-
-		for (auto& [_, cluster] : m_SubIndexSegmentClusters)
-			m_AllClusters.push_back(cluster.get());
-
-		// Those of meshes the walk may have skipped. Grass isn't part of it.
-		const size_t numWalked = skipUndrawn ? m_AllClusters.size() : 0;
-
-		for (auto& [_, cluster] : m_GrassGroupClusters)
-			m_AllClusters.push_back(cluster.get());
-
-		const size_t totalWork = m_AllClusters.size();
-		m_ClusterWork.resize(totalWork);
+		const size_t totalClusters = m_AllClusters.size();
+		const auto& clustersToUpdate = skipUndrawn ? m_QueuedClusters : m_AllClusters;
 		addStep("SG::G.List");
 
-		if (totalWork > 0) {
+		{
 			// Pass 1 (parallel): each cluster computes its counts (transform/light data, desc counts).
 			// cluster->Update() runs concurrently for distinct clusters; it may only touch cluster-local
 			// state and thread-safe managers (see the contract on BLASCluster::Update()).
-			m_ThreadPool->ParallelFor(totalWork, 32, [&](size_t taskIdx, size_t i) {
-				auto* cluster = m_AllClusters[i];
-				auto& work = m_ClusterWork[i];
+			m_ThreadPool->ParallelFor(clustersToUpdate.size(), 32, [&](size_t taskIdx, size_t i) {
+				auto* cluster = clustersToUpdate[i];
+				auto& slot = m_WorkerSlots[taskIdx + 1];
 
-				const bool visited = i >= numWalked || cluster->WasVisited(frameIndex);
-				const bool canSkip = visited ? i < numSkippable && cluster->CanSkipUpdate(frameIndex) : !cluster->IsDirty();
-
-				if (canSkip && work.cluster == cluster) {
-					cluster->SkipUpdate();
-					work.changed = false;
-					m_WorkerSlots[taskIdx + 1].skippedUpdates++;
+				const bool visited = !skipUndrawn || cluster->WasVisited(frameIndex);
+				if (skipUndrawn && (visited ? cluster->CanSkipUpdate(frameIndex) : !cluster->IsDirty())) {
+					slot.skippedUpdates++;
 					return;
 				}
 
 				const uint32_t meshCount = visited ? cluster->Update() : cluster->UpdateUnvisited();
 				const uint32_t instanceCount = meshCount ? cluster->GetInstanceCount() : 0;
 
-				work.changed = work.cluster != cluster || work.meshCount != meshCount || work.instanceCount != instanceCount || cluster->HasInstanceChanged();
-				work.cluster = cluster;
-				work.meshCount = meshCount;
-				work.instanceCount = instanceCount;
+				auto& work = m_ClusterWork[cluster->m_WorkIndex];
+				if (work.meshCount != meshCount || work.instanceCount != instanceCount) {
+					work.meshCount = meshCount;
+					work.instanceCount = instanceCount;
+					work.changed = true;
+					slot.clusterLayoutChanged = true;
+				} else if (cluster->HasInstanceChanged()) {
+					work.changed = true;
+				}
+
+				if (work.changed)
+					slot.clusterWrites.push_back(cluster->m_WorkIndex);
 			});
 			addStep("SG::G.Update");
 
+			m_ClusterWrites.clear();
 			uint32_t skippedUpdates = 0;
 			for (auto& slot : m_WorkerSlots) {
 				skippedUpdates += slot.skippedUpdates;
 				slot.skippedUpdates = 0;
+
+				m_ClusterLayoutChanged |= slot.clusterLayoutChanged;
+				slot.clusterLayoutChanged = false;
+
+				m_ClusterWrites.insert(m_ClusterWrites.end(), slot.clusterWrites.begin(), slot.clusterWrites.end());
+				slot.clusterWrites.clear();
 			}
+			const size_t numUpdated = clustersToUpdate.size() - skippedUpdates;
 
-			// Pass 2 (serial): prefix-sum assigns each valid cluster its mesh/instance base offsets.
-			m_ClusterWrites.clear();
-			m_NumMeshes = 0;
-			m_NumInstances = 0;
-			bool reportedMeshLimit = false;
-			bool reportedInstanceLimit = false;
+			for (auto* cluster : m_QueuedClusters)
+				cluster->m_Queued.store(false, std::memory_order_relaxed);
+			m_QueuedClusters.clear();
 
-			for (size_t i = 0; i < totalWork; ++i) {
-				auto* cluster = m_AllClusters[i];
-				auto& work = m_ClusterWork[i];
-				const uint32_t meshCount = work.meshCount;
-				const uint32_t instCount = work.instanceCount;
+			// Pass 2 (serial): prefix-sum assigns each valid cluster its mesh/instance base offsets. They stay the same
+			// for as long as the clusters and their counts do.
+			const bool assignOffsets = m_ClusterLayoutChanged;
+			if (assignOffsets) {
+				m_ClusterLayoutChanged = false;
+				m_ClusterWrites.clear();
+				m_NumMeshes = 0;
+				m_NumInstances = 0;
+				bool reportedMeshLimit = false;
+				bool reportedInstanceLimit = false;
 
-				if (meshCount == 0 || instCount == 0) {
-					work.firstMesh = UINT32_MAX;
-					work.firstInstance = UINT32_MAX;
-					continue;
-				}
+				for (size_t i = 0; i < totalClusters; ++i) {
+					auto& work = m_ClusterWork[i];
+					const uint32_t meshCount = work.meshCount;
+					const uint32_t instCount = work.instanceCount;
 
-				if (m_NumMeshes + meshCount > Constants::NUM_MESHES_MAX) {
-					cluster->SetValid(false);
-					if (!reportedMeshLimit) {
-						logger::critical("SceneGraph::Update - Mesh capacity ({}) reached; omitting a cluster with {} mesh entries.", Constants::NUM_MESHES_MAX, meshCount);
-						reportedMeshLimit = true;
+					if (meshCount == 0 || instCount == 0) {
+						work.firstMesh = UINT32_MAX;
+						work.firstInstance = UINT32_MAX;
+						continue;
 					}
-					work.firstMesh = UINT32_MAX;
-					work.firstInstance = UINT32_MAX;
-					continue;
-				}
 
-				if (m_NumInstances + instCount > Constants::NUM_INSTANCES_MAX) {
-					cluster->SetValid(false);
-					if (!reportedInstanceLimit) {
-						logger::critical("SceneGraph::Update - Instance capacity ({}) reached; omitting a cluster with {} instances.", Constants::NUM_INSTANCES_MAX, instCount);
-						reportedInstanceLimit = true;
+					const bool meshLimit = m_NumMeshes + meshCount > Constants::NUM_MESHES_MAX;
+					const bool instanceLimit = !meshLimit && m_NumInstances + instCount > Constants::NUM_INSTANCES_MAX;
+					if (meshLimit || instanceLimit) {
+						m_AllClusters[i]->SetValid(false);
+						work.firstMesh = UINT32_MAX;
+						work.firstInstance = UINT32_MAX;
+
+						// Try again next frame
+						m_ClusterLayoutChanged = true;
+
+						if (meshLimit && !reportedMeshLimit) {
+							logger::critical("SceneGraph::Update - Mesh capacity ({}) reached; omitting a cluster with {} mesh entries.", Constants::NUM_MESHES_MAX, meshCount);
+							reportedMeshLimit = true;
+						}
+						if (instanceLimit && !reportedInstanceLimit) {
+							logger::critical("SceneGraph::Update - Instance capacity ({}) reached; omitting a cluster with {} instances.", Constants::NUM_INSTANCES_MAX, instCount);
+							reportedInstanceLimit = true;
+						}
+						continue;
 					}
-					work.firstMesh = UINT32_MAX;
-					work.firstInstance = UINT32_MAX;
-					continue;
+
+					if (work.changed || work.firstMesh != m_NumMeshes || work.firstInstance != m_NumInstances)
+						m_ClusterWrites.push_back(static_cast<uint32_t>(i));
+
+					work.firstMesh = m_NumMeshes;
+					work.firstInstance = m_NumInstances;
+					m_NumMeshes += meshCount;
+					m_NumInstances += instCount;
 				}
-
-				if (work.changed || work.firstMesh != m_NumMeshes || work.firstInstance != m_NumInstances)
-					m_ClusterWrites.push_back(static_cast<uint32_t>(i));
-
-				work.firstMesh = m_NumMeshes;
-				work.firstInstance = m_NumInstances;
-				m_NumMeshes += meshCount;
-				m_NumInstances += instCount;
 			}
 
 #if !defined(NDEBUG)
@@ -1297,6 +1358,11 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 			m_ThreadPool->ParallelFor(m_ClusterWrites.size(), 32, [&](size_t, size_t writeIndex) {
 				const uint32_t i = m_ClusterWrites[writeIndex];
 				auto& work = m_ClusterWork[i];
+				work.changed = false;
+
+				// Nothing to draw
+				if (work.firstMesh == UINT32_MAX)
+					return;
 
 				auto* cluster = m_AllClusters[i];
 				const uint32_t meshCount = work.meshCount;
@@ -1315,7 +1381,7 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 			addStep("SG::G.Write");
 
 			if (settings.DebugSettings.Timings == TimingMode::Extended)
-				logger::info("SG::Clusters: {} total, {} skipped, {} rewritten ({} segment clusters)", totalWork, skippedUpdates, m_ClusterWrites.size(), m_SubIndexSegmentClusters.size());
+				logger::info("SG::Clusters: {} total, {} updated, {} rewritten{}", totalClusters, numUpdated, m_ClusterWrites.size(), assignOffsets ? ", offsets assigned" : "");
 		}
 	}
 
@@ -1397,6 +1463,8 @@ BLASCluster* SceneGraph::GetOrCreateClusterImpl(Map& a_map, std::shared_mutex& a
 		}
 
 		result = it->second.get();
+		if (inserted)
+			AddNewCluster(result);
 	}
 
 	return result;
@@ -1428,6 +1496,8 @@ BLASCluster* SceneGraph::GetOrCreateSegmentCluster(SubIndexSegmentMesh* segment,
 			it->second = eastl::make_unique<BLASCluster>(owner);
 
 		result = it->second.get();
+		if (inserted)
+			AddNewCluster(result);
 	}
 
 	return result;
@@ -1436,7 +1506,18 @@ BLASCluster* SceneGraph::GetOrCreateSegmentCluster(SubIndexSegmentMesh* segment,
 void SceneGraph::RemoveSegmentCluster(SubIndexSegmentMesh* segment)
 {
 	std::unique_lock lock(m_SegmentClusterMutex);
-	m_SubIndexSegmentClusters.erase(segment);
+
+	auto it = m_SubIndexSegmentClusters.find(segment);
+	if (it == m_SubIndexSegmentClusters.end())
+		return;
+
+	// Gone from the map at once, since a new segment can get the same address
+	{
+		std::scoped_lock listLock(m_ClusterListMutex);
+		m_RemovedClusters.push_back(eastl::move(it->second));
+	}
+	m_SubIndexSegmentClusters.erase(it);
+	MarkEmptyClusters();
 }
 
 void SceneGraph::BuildClusters(nvrhi::ICommandList* commandList)
@@ -1652,8 +1733,10 @@ void SceneGraph::RemoveGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry,
 BLASCluster* SceneGraph::GetOrCreateGrassCluster(uint64_t a_serial)
 {
 	auto [it, inserted] = m_GrassGroupClusters.try_emplace(a_serial, nullptr);
-	if (inserted)
+	if (inserted) {
 		it->second = eastl::make_unique<BLASCluster>(nullptr);
+		AddNewCluster(it->second.get());
+	}
 
 	return it->second.get();
 }
@@ -1691,7 +1774,7 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 		}
 	}
 
-	// Destroy meshes whose source group no longer exists.
+	// Destroy meshes whose source group no longer exists. Phase F drops their clusters.
 	for (auto it = m_GrassGroupMeshes.begin(); it != m_GrassGroupMeshes.end(); ) {
 		if (!live.contains(it->first)) {
 			if (auto* cluster = it->second->GetCluster())
@@ -1699,7 +1782,6 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 
 			it->second->OnDestroy();
 			m_PendingMeshDestroy.push_back({ eastl::move(it->second), Renderer::GetSingleton()->GetLastSubmittedFence() });
-			m_GrassGroupClusters.erase(it->first);
 			it = m_GrassGroupMeshes.erase(it);
 		}
 		else {
