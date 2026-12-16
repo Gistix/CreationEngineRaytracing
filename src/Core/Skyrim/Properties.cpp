@@ -190,6 +190,7 @@ uint32_t Properties::MapShaderFlags(RE::BSShaderProperty* shaderProperty)
 	if (flags.any(EShaderPropertyFlag::kSnow)) result |= kSnow;
 	if (flags.any(EShaderPropertyFlag::kEffectLighting)) result |= kEffectLighting;
 	if (flags.any(EShaderPropertyFlag::kWeaponBlood)) result |= kWeaponBlood;
+	if (flags.any(EShaderPropertyFlag::kCastShadows)) result |= kCastShadows | kCastSunShadows;
 
 	return result;
 }

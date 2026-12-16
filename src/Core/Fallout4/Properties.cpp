@@ -155,6 +155,13 @@ uint32_t Properties::MapShaderFlags(RE::BSShaderProperty* shaderProperty)
 	// Set by Interface3D on the screen geometry of a world attached menu (terminals, Pip-Boy), which the game
 	// draws with the menu's render target in place of its own textures
 	if (flags.any(EShaderPropertyFlag::kPipboyScreen, EShaderPropertyFlag::kMenuScreen)) result |= kMenuScreen;
+
+	// BSLightingShaderProperty::GetRenderPasses_ShadowMapOrMask: decals and refraction never cast, object LOD casts in
+	// the sun's maps only
+	if (!flags.any(EShaderPropertyFlag::kDecal, EShaderPropertyFlag::kDynamicDecal, EShaderPropertyFlag::kTempRefraction, EShaderPropertyFlag::kRefraction)) {
+		if (flags.any(EShaderPropertyFlag::kCastShadows)) result |= kCastShadows | kCastSunShadows;
+		if (flags.any(EShaderPropertyFlag::kLODObjects)) result |= kCastSunShadows;
+	}
 	return result;
 }
 

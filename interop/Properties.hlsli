@@ -35,6 +35,9 @@ namespace ShaderFlags
     static const uint kWeaponBlood = (1 << 27);
     static const uint kMenuScreen = (1 << 28);
     static const uint kGlowMap = (1 << 29);
+    // The game draws the geometry into the local lights' and the sun's shadow maps
+    static const uint kCastShadows = (1 << 30);
+    static const uint kCastSunShadows = (1u << 31);
 }
 
 namespace AlphaFlags

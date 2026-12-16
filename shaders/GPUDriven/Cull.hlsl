@@ -236,7 +236,12 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
 
         bool visible = inRange && drawClass != ~0u;
 
-        // TODO: shadow views should also skip non casters; Properties carries no cast shadow flag yet
+        if ((view.Flags & RasterViewFlags::Shadow) != 0)
+        {
+            const uint casterFlag = (view.Flags & RasterViewFlags::SunShadow) != 0 ? ShaderFlags::kCastSunShadows : ShaderFlags::kCastShadows;
+            visible = visible && (props.ShaderFlags & casterFlag) != 0;
+        }
+
         visible = visible && FrustumTest(view, bound.xyz - Camera.Position, bound.w);
 
         if (visible && (view.Flags & RasterViewFlags::ReceiverCull) != 0)
