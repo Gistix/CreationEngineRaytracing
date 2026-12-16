@@ -35,6 +35,8 @@ public:
 	void Flush(nvrhi::ICommandList* commandList);
 
 	nvrhi::IBuffer* GetMeshBuffer() const { return m_MeshBuffer; }
+	// CPU copy of the mesh buffer, by geometry slot
+	const MeshData* GetMeshData() const { return static_cast<const MeshData*>(m_GeometrySlots.GetMirror()); }
 	nvrhi::IBuffer* GetPropertiesBuffer() const { return m_PropertiesBuffer; }
 	nvrhi::IBuffer* GetTransformBuffer() const { return m_Buffer; }
 	nvrhi::IBuffer* GetCurrentTransformBuffer() const { return m_CurrentBuffer; }

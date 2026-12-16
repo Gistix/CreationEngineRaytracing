@@ -111,6 +111,7 @@ void Scene::UpdateMode(Mode mode)
 		// Raster only: geometry updates and transforms, no ray tracing
 		renderGraph->AddNode({ true, "Vertex Animation", eastl::make_unique<Pass::VertexAnimation>(renderer) });
 		renderGraph->AddNode({ true, "Skinning", eastl::make_unique<Pass::Skinning>(renderer) });
+		renderGraph->AddNode({ true, "LandLOD Occluder", eastl::make_unique<Pass::LandLODOccluder>(renderer) });
 		renderGraph->AddNode({ true, "Transform Composition", eastl::make_unique<Pass::TransformComposition>(renderer) });
 	}
 
@@ -201,12 +202,14 @@ void Scene::UpdateMode(Mode mode)
 	else if (mode == Mode::Debug) {
 		auto skinning = eastl::make_unique<Pass::Skinning>(renderer);
 		auto vertexAnimation = eastl::make_unique<Pass::VertexAnimation>(renderer);
+		auto landLod = eastl::make_unique<Pass::LandLODOccluder>(renderer);
 		auto transformComp = eastl::make_unique<Pass::TransformComposition>(renderer);
 		auto sceneTLAS = eastl::make_unique<Pass::SceneTLAS>(renderer);
 		auto debugPass = eastl::make_unique<Pass::Debug>(renderer, sceneTLAS.get());
 
 		renderGraph->AddNode({ true, "Vertex Animation", eastl::move(vertexAnimation) });
 		renderGraph->AddNode({ true, "Skinning", eastl::move(skinning) });
+		renderGraph->AddNode({ true, "LandLOD Occluder", eastl::move(landLod) });
 		renderGraph->AddNode({ true, "Transform Composition", eastl::move(transformComp) });
 		renderGraph->AddNode({ true, "Scene TLAS", eastl::move(sceneTLAS) });
 		renderGraph->AddNode({ true, "Debug", eastl::move(debugPass) });
@@ -284,6 +287,14 @@ RasterOutputs Scene::GetRasterOutputs()
 bool Scene::IsRasterShadowAccumulator(const void* accumulator) const
 {
 	return m_RasterContext && m_RasterContext->IsShadowAccumulator(accumulator);
+}
+
+bool Scene::IsVisibleToRaster(const RE::NiBound& bound) const
+{
+	if (!m_RasterContext)
+		return true;
+
+	return m_RasterContext->IsVisible(float3(bound.center.x, bound.center.y, bound.center.z), Util::Adapter::GetNiBoundRadius(bound));
 }
 
 void Scene::Initialize() 
@@ -408,6 +419,10 @@ void Scene::Execute()
 		m_SobolData.clear();
 		m_SobolData.shrink_to_fit();
 	}
+
+	// Before the scene update, which only poses the skins a view can draw
+	if (m_RasterContext)
+		m_RasterContext->UpdateViews();
 
 	const auto currentSlot = renderer->GetCurrentSlot();
 	const auto& timings = m_Settings.DebugSettings.Timings;

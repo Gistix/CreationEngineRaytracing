@@ -152,6 +152,9 @@ namespace Pass
 			if (mesh->HasAnimatedPositions())
 				meshFlags |= ::Skinning::MeshFlags::Animated;
 
+			if (mesh->ResetsHistory())
+				meshFlags |= ::Skinning::MeshFlags::ResetHistory;
+
 			const uint64_t vertexDescRaw = mesh->GetVertexDescRaw();
 
 			// Populate vertex update data (consumed by the skinning pass)

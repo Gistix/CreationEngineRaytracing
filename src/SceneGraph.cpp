@@ -509,10 +509,82 @@ void SceneGraph::OnDestroy(RE::BSTriShape* bsTriShape)
 	m_DestroyedMeshes.push_back(bsTriShape);
 }
 
+void SceneGraph::HideMesh(BaseMesh* mesh)
+{
+	mesh->SetHidden(true);
+
+	if (auto* cluster = mesh->GetCluster()) {
+		cluster->RemoveMember(mesh);
+	} else if (auto* subIndexMesh = mesh->AsSubIndexMesh()) {
+		// The owner may be deleted while the shape lives on; empty segment clusters are dropped in Phase F.
+		subIndexMesh->DetachSegments();
+	}
+
+	mesh->CommitDirtyFlags();
+}
+
+void SceneGraph::AddOffScreenMesh(BaseMesh* mesh, uint32_t lastVisitedFrame)
+{
+	// The scene can list a shape twice
+	if (mesh->GetOffScreenIndex() != UINT32_MAX)
+		return;
+
+	mesh->SetOffScreenIndex(static_cast<uint32_t>(m_OffScreenMeshes.size()));
+	m_OffScreenMeshes.push_back({ mesh->GetClusterBound(), lastVisitedFrame + Constants::OffScreenRevisitInterval, mesh });
+}
+
+uint32_t SceneGraph::UpdateOffScreenMeshes(bool skipOffScreen)
+{
+	const auto* scene = Scene::GetSingleton();
+
+	m_ThreadPool->ParallelFor(m_OffScreenMeshes.size(), 256, [&](size_t taskIdx, size_t i) {
+		const auto& entry = m_OffScreenMeshes[i];
+
+		// A visit this frame moved the expiry a whole interval ahead
+		const uint32_t framesLeft = entry.expireFrame - m_WalkFrame;
+		const bool visited = framesLeft == Constants::OffScreenRevisitInterval;
+
+		if (!entry.mesh || (!visited && (!skipOffScreen || framesLeft == 0 || scene->IsVisibleToRaster(entry.bound))))
+			m_WorkerSlots[taskIdx + 1].offScreenRemovals.push_back(static_cast<uint32_t>(i));
+	});
+
+	m_OffScreenRemovals.clear();
+	for (auto& slot : m_WorkerSlots) {
+		m_OffScreenRemovals.insert(m_OffScreenRemovals.end(), slot.offScreenRemovals.begin(), slot.offScreenRemovals.end());
+		slot.offScreenRemovals.clear();
+	}
+
+	// From the back, so that the entry moved into a gap is never one to remove
+	std::sort(m_OffScreenRemovals.begin(), m_OffScreenRemovals.end(), std::greater<uint32_t>());
+
+	uint32_t numHidden = 0;
+	for (const uint32_t index : m_OffScreenRemovals) {
+		if (auto* mesh = m_OffScreenMeshes[index].mesh) {
+			mesh->SetOffScreenIndex(UINT32_MAX);
+			HideMesh(mesh);
+			numHidden++;
+		}
+
+		const auto last = m_OffScreenMeshes.back();
+		m_OffScreenMeshes.pop_back();
+		if (index < m_OffScreenMeshes.size()) {
+			m_OffScreenMeshes[index] = last;
+			last.mesh->SetOffScreenIndex(index);
+		}
+	}
+
+	return numHidden;
+}
+
 void SceneGraph::RetireMesh(decltype(m_Meshes)::iterator it, uint64_t fence)
 {
 	auto* mesh = it->second.get();
 	mesh->OnDestroy();
+
+	if (const uint32_t index = mesh->GetOffScreenIndex(); index != UINT32_MAX) {
+		m_OffScreenMeshes[index].mesh = nullptr;
+		mesh->SetOffScreenIndex(UINT32_MAX);
+	}
 
 	if (auto* cluster = mesh->GetCluster()) {
 		cluster->RemoveMember(mesh);
@@ -618,39 +690,40 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 
 	const auto frameIndex = Renderer::GetSingleton()->GetFrameIndex();
 
-	// Phase A: Parallel recursive traversal — collect into update/create lists, skip heavy processing.
+	// Without rays, only the meshes a raster view can draw have to be current. Off screen meshes still cast shadows,
+	// so this tests the shadow views too.
+	const bool skipUndrawn = !m_BuildsAccelStructs && Scene::GetSingleton()->ApplyRasterCull();
+	m_WalkFrame++;
+
+	// Phase A: parallel traversal, collect into update/create lists, skip heavy processing.
 	//
-	// Replaces the previous serial walk + the (now-removed) Phase 0 FadeNode collection. Strategy:
+	//   1. Open: the main thread opens the top of the tree, breadth first, into ParallelTraversalSeeds branches.
+	//   2. Descent: workers walk those branches down to the wide NiNodes (children.size() >=
+	//      Constants::ParallelTraversalFanoutThreshold). A wide node isn't walked, its children are listed in
+	//      blocks in the worker's slot.
+	//   3. Subtrees: workers claim the blocks and walk every child (ProcessSubtree).
+	//   4. Serial concat of the slots into the final flat lists.
 	//
-	//   1. Serial descent (ParallelTriShapeWalker::walk) walks the tree top-down. Below any wide NiNode
-	//      (children.size() >= Constants::ParallelTraversalFanoutThreshold) we do NOT recurse into its
-	//      children; instead each child (with its propagated parentRefr) is appended to a flat
-	//      `forkedChildren` accumulator. We continue descending through other sub-threshold subtrees to
-	//      discover more wide fan-outs.
-	//      - Leaves reached during this serial descent are routed directly into per-worker slot 0 (no
-	//        concurrent writers since the worker tasks haven't been dispatched yet).
-	//   2. After walk returns, ParallelFor claims the accumulated subtrees in blocks (dynamic load
-	//      balancing) and calls ProcessSubtree on each, pushing results into the task's own slot.
-	//   3. WaitAll (inside ParallelFor), then serial concat into the final flat lists.
+	// Wide nodes are split because they hold most of the scene (about 12,600 children in an FO4 exterior, with one
+	// or two leaves each). Claiming their children in blocks from a few coarse tasks balances the load without
+	// swamping the pool's mutexes.
 	//
-	// Why not per-child fork: the wide NiNode in a typical Skyrim frame has ~1,254 BSFadeNode children;
-	// each child subtree contains ~2 leaves (the typical fade-pair). Forking 1,254 tasks swamps the pool
-	// with mutex-protected Enqueue/TryPop churn and net regresses vs serial. Claiming subtrees in blocks
-	// from a few coarse tasks preserves load balance without that churn, and each task owns its output
-	// slot, so there is no push_back race.
+	// The descent used to run on the main thread: 1.35 ms of a 2.1 ms phase on FO4, with every worker idle.
+	// Overlapping it with the workers (a queue they consume while it runs) was tried and lost, since it ran ~1.5x
+	// slower beside 23 busy workers.
 	//
-	// Slot ownership: slot 0 is permanently owned by the serial descent above; ParallelFor tasks use
-	// slots taskIdx + 1 (1..numWorkers). One slot == one writer for the whole phase. Slots are padded
-	// (see WorkerSlot) so that writers do not share cache lines.
-	//
-	// Overlapping the descent with the workers (a queue they consume while the walk runs) was tried on
-	// FO4 and lost: the descent ran ~1.5x slower beside 23 busy workers and Phase A got slower overall.
+	// Slot ownership: slot 0 belongs to the main thread; ParallelFor tasks use slots taskIdx + 1 (1..numWorkers).
+	// One slot == one writer for the whole phase. Slots are padded (see WorkerSlot) so that writers do not share
+	// cache lines.
 	//
 	// Safety: Phase A only reads the scene tree and m_Meshes (m_Meshes.find() concurrent-read; the map
 	// is mutated before A by DestroyMeshes and after A by Phase C). No SceneGraph registry is mutated
 	// during the phase, and the scene tree / ShadowSceneNode portalGraph are stable while Update() runs.
 	// The visitor passes child.get() raw pointers (no NiPointer<> copies, so no atomic refcount churn).
 	// All per-worker output vectors have a single writer.
+	//
+	// Raster only: the walk stops at the placed objects (BSFadeNode) no raster view can see, except for the few
+	// revisited this frame. Their meshes are kept in m_OffScreenMeshes meanwhile.
 	{
 		const size_t numWorkers = std::max<size_t>(1, m_ThreadPool->GetThreadCount());
 		// Slots 1..numWorkers for the workers plus slot 0 for the main thread.
@@ -671,31 +744,46 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		// Why? The first person node is always hidden, except during first person view rendering where it is unhid for culling + rendering
 		RE::NiAVObject* firstPersonRoot = m_DrawFirstPerson ? Util::Adapter::GetFirstPerson3D(RE::PlayerCharacter::GetSingleton()) : nullptr;
 
-		// Flat accumulator of wide-NiNode children to be chunked across workers post-descent.
-		// Each entry is a (child object, propagated parentRefr) ready to be handed to ProcessSubtree.
-		m_ForkedChildren.clear();
+		// Steps of the phase (extended timings)
+		auto stepStart = std::chrono::high_resolution_clock::now();
+		auto addStep = [&](const char* name) {
+			if (!timings)
+				return;
 
-		ParallelTriShapeWalker walker{ this, &m_ForkedChildren, firstPersonRoot };
-		walker.Walk(worldRootNode);
+			const auto nowTp = std::chrono::high_resolution_clock::now();
+			m_UpdateTimings.push_back({ name, 0.0f, std::chrono::duration<float, std::milli>(nowTp - stepStart).count() });
+			stepStart = nowTp;
+		};
 
-		// Traversal cost per subtree varies, so use a small grain. Output slot = taskIdx + 1 (slot 0
-		// reserved for the serial walk above).
-		const size_t totalForked = m_ForkedChildren.size();
-		m_ThreadPool->ParallelFor(totalForked, 16, [&](size_t taskIdx, size_t i) {
-			auto& [child, refr] = m_ForkedChildren[i];
-			walker.ProcessSubtree(child, refr, taskIdx + 1);
+		ParallelTriShapeWalker walker{ this, firstPersonRoot, skipUndrawn, m_WalkFrame };
+		const size_t firstBranch = walker.Open(worldRootNode, m_TraversalBranches);
+		addStep("SG::A.Open");
+
+		m_ThreadPool->ParallelFor(m_TraversalBranches.size() - firstBranch, 1, [&](size_t taskIdx, size_t i) {
+			walker.Descend(m_TraversalBranches[firstBranch + i], taskIdx + 1);
 		});
+
+		m_TraversalBlocks.clear();
+		for (auto& slot : m_WorkerSlots) {
+			m_TraversalBlocks.insert(m_TraversalBlocks.end(), slot.blocks.begin(), slot.blocks.end());
+			slot.blocks.clear();
+		}
+		addStep("SG::A.Descent");
+
+		m_ThreadPool->ParallelFor(m_TraversalBlocks.size(), 1, [&](size_t taskIdx, size_t i) {
+			walker.ProcessBlock(m_TraversalBlocks[i], taskIdx + 1);
+		});
+		addStep("SG::A.Subtrees");
 
 		// Serial concat into the final flat lists, preserving within-worker DFS order. Phase B/D/G are all
 		// order-independent so worker concatenation order does not affect correctness.
 		for (auto& slot : m_WorkerSlots) {
 			m_UpdateList.insert(m_UpdateList.end(), slot.updateList.begin(), slot.updateList.end());
 			m_CreateList.insert(m_CreateList.end(), slot.createList.begin(), slot.createList.end());
-			m_CurrentVisible.insert(m_CurrentVisible.end(), slot.currentVisible.begin(), slot.currentVisible.end());
 			slot.updateList.clear();
 			slot.createList.clear();
-			slot.currentVisible.clear();
 		}
+		addStep("SG::A.Merge");
 	}
 
 	if (timings) {
@@ -704,6 +792,14 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		phaseStart = nowTp;
 	}
 
+	// The walk reached the mesh through its owner, so its clusters can read the owner this frame
+	auto markVisited = [&](BaseMesh* mesh) {
+		if (auto* cluster = mesh->GetCluster())
+			cluster->MarkVisited(frameIndex);
+		else if (auto* subIndexMesh = mesh->AsSubIndexMesh())
+			subIndexMesh->MarkSegmentsVisited(frameIndex);
+	};
+
 	// Phase B (parallel): update known meshes AND filter new meshes via thread pool (the former C1
 	// candidate filtering is folded into this phase)
 	{
@@ -711,11 +807,16 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		const size_t totalWork = m_UpdateList.size();
 		const size_t totalCreate = m_CreateList.size();
 
-		auto doUpdate = [&](auto& entry) {
+		// Skinned mesh updates, summed over the workers (extended timings)
+		const bool timeSkins = settings.DebugSettings.Timings == TimingMode::Extended;
+		std::atomic<uint64_t> skinNanoseconds{ 0 };
+		std::atomic<uint32_t> skinCount{ 0 };
+
+		auto doUpdate = [&](auto& entry, size_t taskIdx) {
 			auto& [mesh, refr] = entry;
 			mesh->SetLastVisitedFrame(frameIndex);
 
-			if (!mesh->AsSubIndexMesh() && !mesh->AsMultiStreamInstanceMesh()) {	
+			if (!mesh->AsSubIndexMesh() && !mesh->AsMultiStreamInstanceMesh()) {
 				const bool ownerChanged = mesh->SetOwner(refr);
 				auto cluster = mesh->GetCluster();
 
@@ -736,7 +837,49 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 					subIndexMesh->AttachSegments();
 			}
 
-			mesh->Update(commandList);
+			const bool skipUpdate = skipUndrawn && mesh->CanSkipUpdate();
+			if (skipUndrawn)
+				mesh->SetClusterBound(mesh->GetLiveClusterBound());
+
+			// Each mesh is visited by one task, which has its list entry to itself
+			auto& slot = m_WorkerSlots[taskIdx + 1];
+			const uint32_t offScreenIndex = mesh->GetOffScreenIndex();
+			if (!skipUpdate) {
+				slot.currentVisible.push_back(mesh);
+				if (offScreenIndex != UINT32_MAX) {
+					m_OffScreenMeshes[offScreenIndex].mesh = nullptr;
+					mesh->SetOffScreenIndex(UINT32_MAX);
+				}
+			} else if (offScreenIndex != UINT32_MAX) {
+				auto& offScreen = m_OffScreenMeshes[offScreenIndex];
+				offScreen.bound = mesh->GetClusterBound();
+				offScreen.expireFrame = m_WalkFrame + Constants::OffScreenRevisitInterval;
+			} else {
+				slot.offScreen.push_back(mesh);
+			}
+
+			if (auto* cluster = mesh->GetCluster()) {
+				if (skipUpdate)
+					cluster->NotifySkippedMember(mesh->GetClusterBound(), frameIndex);
+				else
+					cluster->RequestUpdate(frameIndex);
+			}
+
+			if (skipUpdate) {
+				mesh->SkipUpdate();
+				slot.skippedUpdates++;
+			} else if (timeSkins && mesh->AsSkinnedMesh()) {
+				const auto skinStart = std::chrono::high_resolution_clock::now();
+				mesh->Update(commandList);
+				skinNanoseconds.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - skinStart).count(), std::memory_order_relaxed);
+				skinCount.fetch_add(1, std::memory_order_relaxed);
+			} else {
+				mesh->Update(commandList);
+			}
+
+			// After Update, which can create segments
+			markVisited(mesh);
+
 			mesh->SetHidden(false);
 			mesh->CommitDirtyFlags();
 		};
@@ -830,9 +973,35 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 
 		if (totalWork > 0) {
 			// Mesh work is roughly uniform per item, so a moderate grain is fine.
-			m_ThreadPool->ParallelFor(totalWork, 32, [&](size_t, size_t i) {
-				doUpdate(m_UpdateList[i]);
+			m_ThreadPool->ParallelFor(totalWork, 32, [&](size_t taskIdx, size_t i) {
+				doUpdate(m_UpdateList[i], taskIdx);
 			});
+		}
+
+		uint32_t skippedUpdates = 0;
+		uint32_t skippedBranches = 0;
+		for (auto& slot : m_WorkerSlots) {
+			skippedUpdates += slot.skippedUpdates;
+			skippedBranches += slot.skippedBranches;
+			slot.skippedUpdates = 0;
+			slot.skippedBranches = 0;
+
+			m_CurrentVisible.insert(m_CurrentVisible.end(), slot.currentVisible.begin(), slot.currentVisible.end());
+			slot.currentVisible.clear();
+
+			for (auto* mesh : slot.offScreen)
+				AddOffScreenMesh(mesh, m_WalkFrame);
+			slot.offScreen.clear();
+		}
+
+		if (timeSkins) {
+			logger::info("SG::Walk: {} off screen objects skipped, {} off screen meshes kept, {} new shapes", skippedBranches, m_OffScreenMeshes.size(), totalCreate);
+			logger::info("SG::Meshes: {} visited, {} not updated (no raster view can draw them)", totalWork, skippedUpdates);
+
+			m_UpdateTimings.push_back({ "SG::SkinnedMeshes (sum of threads)", 0.0f, static_cast<float>(skinNanoseconds.load()) * 1e-6f });
+
+			if (auto* skinning = Renderer::GetSingleton()->GetRenderGraph()->GetPass<Pass::Skinning>())
+				logger::info("SG::SkinnedMeshes: {} updated, {} queued for skinning", skinCount.load(), skinning->GetQueueSize());
 		}
 
 		if (totalCreate > 0) {
@@ -888,7 +1057,10 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 				}
 
 				mesh->SetLastVisitedFrame(frameIndex);
+				if (skipUndrawn)
+					mesh->SetClusterBound(mesh->GetLiveClusterBound());
 				mesh->Update(commandList);
+				markVisited(mesh);
 				mesh->CommitDirtyFlags();
 				m_CurrentVisible.push_back(mesh);
 			}
@@ -905,20 +1077,30 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		phaseStart = nowTp;
 	}
 
-	// Phase D: Hide meshes whose trishapes were not visited by the traversal this frame
-	for (auto& mesh : m_PreviousVisible) {
-		if (mesh->GetLastVisitedFrame() != frameIndex) {
-			mesh->SetHidden(true);
+	// Phase D: Hide meshes whose trishapes were not visited by the traversal this frame, unless the walk skipped them
+	// for being off screen. Nothing here may read the owner or the shape of a mesh that wasn't visited.
+	{
+		uint32_t numHidden = UpdateOffScreenMeshes(skipUndrawn);
 
-			if (auto* cluster = mesh->GetCluster()) {
-				cluster->RemoveMember(mesh);
-			} else if (auto* subIndexMesh = mesh->AsSubIndexMesh()) {
-				// The owner may be deleted while the shape lives on; empty segment clusters are dropped in Phase F.
-				subIndexMesh->DetachSegments();
+		for (auto& mesh : m_PreviousVisible) {
+			if (mesh->GetLastVisitedFrame() == frameIndex)
+				continue;
+
+			// Retired since
+			if (!mesh->GetTriShape())
+				continue;
+
+			if (skipUndrawn && mesh->CanStayOffScreen() && !Scene::GetSingleton()->IsVisibleToRaster(mesh->GetClusterBound())) {
+				mesh->Suspend();
+				AddOffScreenMesh(mesh, m_WalkFrame - 1);
+			} else {
+				HideMesh(mesh);
+				numHidden++;
 			}
-
-			mesh->CommitDirtyFlags();
 		}
+
+		if (timings && numHidden > 0)
+			logger::info("SG::Hide: {} meshes hidden", numHidden);
 	}
 
 	m_PreviousVisible.swap(m_CurrentVisible);
@@ -938,7 +1120,7 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		phaseStart = nowTp;
 	}
 
-	// Phase F: Drop clusters whose meshes were all destroyed this frame.
+	// Phase F: Drop clusters whose meshes were all removed (BLASCluster::RemoveMember reports them).
 	auto removeEmptyClusters = [this](auto& clusters) {
 		for (auto it = clusters.begin(); it != clusters.end(); ) {
 			if (it->second->Empty()) {
@@ -948,10 +1130,12 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 			}
 		}
 	};
-	removeEmptyClusters(m_OwnerClusters);
-	removeEmptyClusters(m_OrphanClusters);
-	removeEmptyClusters(m_SubIndexSegmentClusters);
-	removeEmptyClusters(m_GrassGroupClusters);
+	if (m_HasEmptyClusters.exchange(false, std::memory_order_relaxed)) {
+		removeEmptyClusters(m_OwnerClusters);
+		removeEmptyClusters(m_OrphanClusters);
+		removeEmptyClusters(m_SubIndexSegmentClusters);
+		removeEmptyClusters(m_GrassGroupClusters);
+	}
 
 	if (timings) {
 		const auto nowTp = std::chrono::high_resolution_clock::now();
@@ -963,6 +1147,17 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	// fill of the remap/instance data. No global lock is needed: offsets are assigned on the main
 	// thread between two lock-free parallel passes.
 	{
+		// Steps of the phase (extended timings)
+		auto stepStart = std::chrono::high_resolution_clock::now();
+		auto addStep = [&](const char* name) {
+			if (!timings)
+				return;
+
+			const auto nowTp = std::chrono::high_resolution_clock::now();
+			m_UpdateTimings.push_back({ name, 0.0f, std::chrono::duration<float, std::milli>(nowTp - stepStart).count() });
+			stepStart = nowTp;
+		};
+
 		m_AllClusters.clear();
 		m_AllClusters.reserve(
 			m_OwnerClusters.size() +
@@ -976,27 +1171,58 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 		for (auto& [_, cluster] : m_OrphanClusters)
 			m_AllClusters.push_back(cluster.get());
 
+		// The members of the clusters so far ask for their updates in Phase B, segments and grass don't
+		const size_t numSkippable = skipUndrawn ? m_AllClusters.size() : 0;
+
 		for (auto& [_, cluster] : m_SubIndexSegmentClusters)
 			m_AllClusters.push_back(cluster.get());
+
+		// Those of meshes the walk may have skipped. Grass isn't part of it.
+		const size_t numWalked = skipUndrawn ? m_AllClusters.size() : 0;
 
 		for (auto& [_, cluster] : m_GrassGroupClusters)
 			m_AllClusters.push_back(cluster.get());
 
 		const size_t totalWork = m_AllClusters.size();
 		m_ClusterWork.resize(totalWork);
+		addStep("SG::G.List");
 
 		if (totalWork > 0) {
 			// Pass 1 (parallel): each cluster computes its counts (transform/light data, desc counts).
 			// cluster->Update() runs concurrently for distinct clusters; it may only touch cluster-local
 			// state and thread-safe managers (see the contract on BLASCluster::Update()).
-			m_ThreadPool->ParallelFor(totalWork, 32, [&](size_t, size_t i) {
+			m_ThreadPool->ParallelFor(totalWork, 32, [&](size_t taskIdx, size_t i) {
 				auto* cluster = m_AllClusters[i];
 				auto& work = m_ClusterWork[i];
-				work.meshCount = cluster->Update();
-				work.instanceCount = work.meshCount ? cluster->GetInstanceCount() : 0;
+
+				const bool visited = i >= numWalked || cluster->WasVisited(frameIndex);
+				const bool canSkip = visited ? i < numSkippable && cluster->CanSkipUpdate(frameIndex) : !cluster->IsDirty();
+
+				if (canSkip && work.cluster == cluster) {
+					cluster->SkipUpdate();
+					work.changed = false;
+					m_WorkerSlots[taskIdx + 1].skippedUpdates++;
+					return;
+				}
+
+				const uint32_t meshCount = visited ? cluster->Update() : cluster->UpdateUnvisited();
+				const uint32_t instanceCount = meshCount ? cluster->GetInstanceCount() : 0;
+
+				work.changed = work.cluster != cluster || work.meshCount != meshCount || work.instanceCount != instanceCount || cluster->HasInstanceChanged();
+				work.cluster = cluster;
+				work.meshCount = meshCount;
+				work.instanceCount = instanceCount;
 			});
+			addStep("SG::G.Update");
+
+			uint32_t skippedUpdates = 0;
+			for (auto& slot : m_WorkerSlots) {
+				skippedUpdates += slot.skippedUpdates;
+				slot.skippedUpdates = 0;
+			}
 
 			// Pass 2 (serial): prefix-sum assigns each valid cluster its mesh/instance base offsets.
+			m_ClusterWrites.clear();
 			m_NumMeshes = 0;
 			m_NumInstances = 0;
 			bool reportedMeshLimit = false;
@@ -1036,6 +1262,9 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 					continue;
 				}
 
+				if (work.changed || work.firstMesh != m_NumMeshes || work.firstInstance != m_NumInstances)
+					m_ClusterWrites.push_back(static_cast<uint32_t>(i));
+
 				work.firstMesh = m_NumMeshes;
 				work.firstInstance = m_NumInstances;
 				m_NumMeshes += meshCount;
@@ -1061,11 +1290,13 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 			}
 #endif
 
-			// Pass 3 (parallel): write remap entries and instance data into the disjoint assigned ranges.
-			m_ThreadPool->ParallelFor(totalWork, 32, [&](size_t, size_t i) {
+			addStep("SG::G.Assign");
+
+			// Pass 3 (parallel): write remap entries and instance data into the disjoint assigned ranges, for the
+			// clusters whose data isn't already there from last frame.
+			m_ThreadPool->ParallelFor(m_ClusterWrites.size(), 32, [&](size_t, size_t writeIndex) {
+				const uint32_t i = m_ClusterWrites[writeIndex];
 				auto& work = m_ClusterWork[i];
-				if (work.firstMesh == UINT32_MAX)
-					return;
 
 				auto* cluster = m_AllClusters[i];
 				const uint32_t meshCount = work.meshCount;
@@ -1081,6 +1312,10 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 				cluster->SetInstanceIndex(instanceIndex);
 				cluster->WriteInstanceData(work.firstMesh, meshCount, &m_InstanceData[instanceIndex], &m_InstanceBounds[instanceIndex]);
 			});
+			addStep("SG::G.Write");
+
+			if (settings.DebugSettings.Timings == TimingMode::Extended)
+				logger::info("SG::Clusters: {} total, {} skipped, {} rewritten ({} segment clusters)", totalWork, skippedUpdates, m_ClusterWrites.size(), m_SubIndexSegmentClusters.size());
 		}
 	}
 

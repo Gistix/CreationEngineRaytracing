@@ -46,6 +46,7 @@ public:
 	}
 
 	void* GetMirror() { return m_Data.data(); }
+	const void* GetMirror() const { return m_Data.data(); }
 
 	SizeType GetSlotSize() const { return m_SlotSize; }
 

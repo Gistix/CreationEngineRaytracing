@@ -161,6 +161,31 @@ public:
 	// Returns true if changed (so the owning cluster is flagged for refit). No-op for static meshes.
 	virtual void Update(nvrhi::ICommandList* commandList);
 
+	// Raster only: whether this frame's Update can be left out because no raster view (main camera, shadow maps) can
+	// draw the mesh. Nothing traces it then, and the next Update brings everything up to date.
+	bool CanSkipUpdate() const;
+
+	// Whether the mesh can stay registered while the walk skips it off screen (SceneGraph::m_OffScreenMeshes)
+	bool CanStayOffScreen() const;
+
+	// Called instead of Update, with the shape still there to read
+	void SkipUpdate();
+
+	// The mesh stops being updated: the first Update afterwards starts without motion history.
+	// Doesn't touch game objects, which can be gone by now.
+	virtual void Suspend();
+
+	// Bound of the cluster at the last visit
+	const RE::NiBound& GetClusterBound() const { return m_ClusterBound; }
+	void SetClusterBound(const RE::NiBound& bound) { m_ClusterBound = bound; }
+
+	// Index in SceneGraph::m_OffScreenMeshes, UINT32_MAX when it isn't there
+	uint32_t GetOffScreenIndex() const { return m_OffScreenIndex; }
+	void SetOffScreenIndex(uint32_t index) { m_OffScreenIndex = index; }
+
+	// Current bound of the cluster the mesh belongs to: its owner's, or its own without one
+	const RE::NiBound& GetLiveClusterBound() const;
+
 	// Propagates dirty flags to the owning cluster and clears them.
 	// Must be called after Update() each frame.
 	virtual void CommitDirtyFlags();
@@ -317,6 +342,9 @@ protected:
 	float3x4 m_Transform = Constants::kIdentityTransform;
 	float3x4 m_PrevTransform = Constants::kIdentityTransform;
 	bool m_NeedsPrevInit = true;
+
+	RE::NiBound m_ClusterBound;
+	uint32_t m_OffScreenIndex = UINT32_MAX;
 
 	uint16_t m_MeshIndex = UINT16_MAX;
 	bool m_IsReady = false;

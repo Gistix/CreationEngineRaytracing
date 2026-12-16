@@ -207,6 +207,14 @@ void SubIndexMesh::AttachSegments()
 	}
 }
 
+void SubIndexMesh::MarkSegmentsVisited(uint64_t frameIndex)
+{
+	for (auto& segmentMesh : m_Segments) {
+		if (auto* cluster = segmentMesh->GetCluster())
+			cluster->MarkVisited(frameIndex);
+	}
+}
+
 void SubIndexMesh::OnDestroy()
 {
 	// Inherited behavior: null m_BSTriShape so subsequent BaseMesh::Update is a no-op

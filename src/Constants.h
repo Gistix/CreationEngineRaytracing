@@ -64,6 +64,15 @@ namespace Constants
 	// Phase A traversal. Below this count, recursion stays serial to avoid scheduler overhead.
 	static constexpr size_t ParallelTraversalFanoutThreshold = 32;
 
+	// Phase A: branches the main thread opens at the top of the tree before the workers take over, and how many
+	// children of a wide node a worker claims at once (cert_benchmarks traversal).
+	static constexpr size_t ParallelTraversalSeeds = 64;
+	static constexpr uint32_t ParallelTraversalBlockSize = 16;
+
+	// Raster only: the walk skips the objects no raster view can see, but still visits each of them once in this many
+	// frames to pick up what the game added to, changed in or removed from them.
+	static constexpr uint32_t OffScreenRevisitInterval = 8;
+
 	static constexpr uint32_t OMM_SUBDIV_LEVEL = 3;
 
 	static constexpr float WATER_ABSORPTION_REFERENCE_DEPTH = 600.0f;

@@ -2,6 +2,7 @@
 
 #include "Core/Mesh/BaseMesh.h"
 #include "Core/BLASCluster.h"
+#include "Core/ParallelTriShapeWalker.h"
 #include "Core/ThreadPool.h"
 
 #include "Core/MeshManager.h"
@@ -38,7 +39,6 @@
 
 class LandLODMesh;
 class SubIndexSegmentMesh;
-class ParallelTriShapeWalker;
 
 class SceneGraph
 {
@@ -49,6 +49,7 @@ class SceneGraph
 
 	// False when no pass traces this frame (raster only): clusters keep their mesh data current but skip BLAS work
 	bool m_BuildsAccelStructs = true;
+	std::atomic<bool> m_HasEmptyClusters{ false };
 
 	// Captured once per update so meshes, clusters and the shader constants agree on it
 	Util::Adapter::LODClipVolume m_LODClipVolume;
@@ -60,6 +61,19 @@ class SceneGraph
 	ankerl::unordered_dense::map<RE::BSTriShape*, eastl::unique_ptr<BaseMesh>> m_Meshes;
 	eastl::vector<BaseMesh*> m_CurrentVisible;
 	eastl::vector<BaseMesh*> m_PreviousVisible;
+
+	// Raster only: meshes no raster view can see. The walk skips most of them in any given frame, so they stay
+	// registered without being visited. Each is hidden when it should have been: its bound is in view again, or it
+	// missed its revisit. Holds all that takes, so that the check of every entry doesn't read the meshes.
+	struct OffScreenMesh
+	{
+		RE::NiBound bound;
+		uint32_t expireFrame; // m_WalkFrame
+		BaseMesh* mesh;       // Null once it left the list
+	};
+	eastl::vector<OffScreenMesh> m_OffScreenMeshes;
+	eastl::vector<uint32_t> m_OffScreenRemovals;
+	uint32_t m_WalkFrame = 0;
 
 	// One BLAS instance per owner reference
 	ankerl::unordered_dense::map<RE::TESObjectREFR*, eastl::unique_ptr<BLASCluster>> m_OwnerClusters;
@@ -73,17 +87,22 @@ class SceneGraph
 
 	eastl::vector<BLASCluster*> m_AllClusters;
 
-	// Phase G scratch (sized to m_AllClusters each frame): one entry per cluster with its counts and
+	// Phase G (sized to m_AllClusters each frame): one entry per cluster with its counts and
 	// assigned mesh/instance base offsets. firstMesh/firstInstance = UINT32_MAX mark an invalid
-	// (skipped/overflowed) cluster.
+	// (skipped/overflowed) cluster. Kept between frames: an entry that stays the same, for a cluster that
+	// didn't change, leaves the CPU remap and instance data it wrote last frame in place.
 	struct ClusterWork
 	{
+		const BLASCluster* cluster = nullptr;
 		uint32_t meshCount = 0;
 		uint32_t instanceCount = 0;
 		uint32_t firstMesh = UINT32_MAX;
 		uint32_t firstInstance = UINT32_MAX;
+		bool changed = true;
 	};
 	eastl::vector<ClusterWork> m_ClusterWork;
+	// Entries of m_ClusterWork to write this frame
+	eastl::vector<uint32_t> m_ClusterWrites;
 
 	eastl::vector<RE::BSTriShape*> m_DestroyedMeshes;
 	eastl::vector<RE::BSTriShape*> m_DestroyedMeshesSwap;
@@ -173,9 +192,15 @@ class SceneGraph
 		eastl::vector<eastl::pair<BaseMesh*, RE::TESObjectREFR*>> updateList;
 		eastl::vector<eastl::pair<RE::BSTriShape*, RE::TESObjectREFR*>> createList;
 		eastl::vector<BaseMesh*> currentVisible;
+		eastl::vector<ParallelTriShapeWalker::Block> blocks;
+		eastl::vector<BaseMesh*> offScreen;        // Skipped meshes that aren't in m_OffScreenMeshes yet
+		eastl::vector<uint32_t> offScreenRemovals; // Indices into m_OffScreenMeshes
+		uint32_t skippedUpdates = 0;
+		uint32_t skippedBranches = 0;
 	};
 	std::vector<WorkerSlot> m_WorkerSlots;  // std::vector: our EASTL allocator ignores alignment
-	eastl::vector<eastl::pair<RE::NiAVObject*, RE::TESObjectREFR*>> m_ForkedChildren;
+	eastl::vector<ParallelTriShapeWalker::Branch> m_TraversalBranches;
+	eastl::vector<ParallelTriShapeWalker::Block> m_TraversalBlocks;
 
 	struct MeshCreateCandidate {
 		RE::BSTriShape* bsTriShape;
@@ -259,6 +284,7 @@ public:
 	nvrhi::IBuffer* GetInstanceLightCounter() const { return m_InstanceLightCounter.current(); }
 	nvrhi::IBuffer* GetTransformBuffer() const { return m_MeshManager->GetTransformBuffer(); }
 	nvrhi::IBuffer* GetMeshSlotRemapBuffer() const { return m_MeshSlotRemapBuffer.current(); }
+	const uint32_t* GetMeshSlotRemapData() const { return m_MeshSlotRemapData.data(); }
 	nvrhi::IBuffer* GetPropertiesBuffer() const { return m_MeshManager->GetPropertiesBuffer(); }
 	nvrhi::IBuffer* GetMaterialBuffer() const { return m_MaterialManager->GetBuffer(); }
 
@@ -306,6 +332,9 @@ public:
 
 	inline const auto& GetDrawFirstPerson() const { return m_DrawFirstPerson; }
 	inline bool BuildsAccelStructs() const { return m_BuildsAccelStructs; }
+
+	// A cluster lost its last mesh: Phase F has to look for empty ones. Called from worker threads.
+	inline void MarkEmptyClusters() { m_HasEmptyClusters.store(true, std::memory_order_relaxed); }
 
 	inline const auto& GetLODClipVolume() const { return m_LODClipVolume; }
 	// World transform of first person geometry, from its transform in first person space
@@ -360,5 +389,13 @@ private:
 	eastl::vector<PendingDestroy> m_PendingMeshDestroy;
 
 	// Removes the mesh from its cluster and m_Meshes; the object is released once the GPU passes fence.
+	// Hides a mesh the game no longer draws and takes it out of its cluster
+	void HideMesh(BaseMesh* mesh);
+
+	void AddOffScreenMesh(BaseMesh* mesh, uint32_t lastVisitedFrame);
+
+	// Drops the entries that left the list, and hides the meshes the walk should have reached this frame
+	uint32_t UpdateOffScreenMeshes(bool skipOffScreen);
+
 	void RetireMesh(decltype(m_Meshes)::iterator it, uint64_t fence);
 };

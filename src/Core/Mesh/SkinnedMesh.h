@@ -53,7 +53,12 @@ public:
 	uint32_t GetDynamicIndex() const override { return m_FloatPositionBuffer ? m_FloatPositionDescriptor.Get() : 0u; }
 	uint16_t GetMeshDataFlags() const override { return m_FloatPositionBuffer ? static_cast<uint16_t>(MeshDataFlags::FloatPositions) : 0; }
 
+	// The live positions predate last frame (the raster skipped the skin while no view could see it).
+	bool ResetsHistory() const { return m_ResetHistory; }
+
 	bool GetModelSpaceNormal() const { return m_ModelSpaceNormal; }
+
+	void Suspend() override;
 
 	// True when the skinning input comes from the animated position buffer (VertexAnimation output)
 	// instead of the native rest-pose positions.
@@ -162,6 +167,12 @@ protected:
 
 	// Skin instance frame id of the last pose we processed (skip work when the animation hasn't advanced).
 	uint32_t m_SkinFrameID = Constants::INVALID_FRAME_ID;
+
+	// Raster only: skins outside every raster view aren't posed, and poses that stopped changing aren't skinned again
+	// once the previous positions have caught up with the live ones.
+	bool m_RasterSkipped = false;
+	bool m_ResetHistory = false;
+	bool m_PoseSettled = false;
 
 	bool m_ModelSpaceNormal = false;
 

@@ -53,6 +53,12 @@ INTEROP_STRUCT(RasterView, 16)
 VALIDATE_CBUFFER(RasterView, 16);
 VALIDATE_SIZE(RasterView, 368);
 
+// Index buffers the raster can draw indexed from (IndexPools ids 1 to Max), each with its own lists
+namespace RasterIndexPools
+{
+    static const uint32_t Max = 16;
+}
+
 INTEROP_STRUCT(RasterCullConstants, 16)
 {
     uint NumDraws;
@@ -64,10 +70,11 @@ INTEROP_STRUCT(RasterCullConstants, 16)
     uint HiZMipCount;
     // Records of the main view recovery pass start here
     uint RecoveryArgsBase;
-    // IndexPools id the raster draws indexed (0: none), and where the indexed lists' counts start in DrawCounts
-    uint IndexPoolId;
-    uint IndexedCountBase;
-    uint2 Pad0;
+    // Lists per index pool: a pool's counts start at pool id * NumLists in DrawCounts (id 0: the non-indexed lists)
+    uint NumLists;
+    uint3 Pad0;
+    // Per pool (id - 1): first record of the pool's section in every indexed list (x) and its size (y, 0: not indexed)
+    uint4 IndexPools[RasterIndexPools::Max];
 };
 VALIDATE_CBUFFER(RasterCullConstants, 16);
 
@@ -82,7 +89,7 @@ INTEROP_STRUCT(DrawIndirectCommand, 4)
 };
 VALIDATE_SIZE(DrawIndirectCommand, 20);
 
-// Indexed lists: root constant (DrawIndex) + D3D12_DRAW_INDEXED_ARGUMENTS, from the bound index pool
+// Indexed lists: root constant (DrawIndex) + D3D12_DRAW_INDEXED_ARGUMENTS, from the index pool of the list
 INTEROP_STRUCT(DrawIndexedIndirectCommand, 4)
 {
     uint DrawIndex;

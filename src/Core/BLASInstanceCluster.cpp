@@ -33,6 +33,9 @@ uint32_t BLASInstanceCluster::Update()
 	// Multi-instance geometry should not be frustum-culled as a single point at origin
 	m_Flags.reset(Flags::FrustumCulled);
 
+	// The instances are the mesh's, which this cluster doesn't track
+	m_InstanceChanged = true;
+
 	m_IsValid = (meshCount > 0) && (m_Members.front()->AsInstancedMesh()->GetInstanceCount() > 0);
 
 	return meshCount;

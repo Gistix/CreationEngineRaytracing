@@ -1,7 +1,7 @@
 // Raster culling: one thread per (draw record, view).
 // Appends the visible draws of each (view, class) list and counts them in DrawCounts (one uint per list, at the
-// list's first record / MaxDraws), drawn with drawIndirectCount. Draws whose indices sit in the bound index pool
-// go to the indexed lists instead (IndexedArgs, counts from IndexedCountBase), drawn with drawIndexedIndirectCount.
+// list's first record / MaxDraws), drawn with drawIndirectCount. Draws whose indices sit in an index pool go to the
+// pool's section of the indexed lists instead (IndexedArgs), drawn with drawIndexedIndirectCount.
 //
 // Phase 0, every view: frustum test, plus for the main view a HiZ test against last frame's pyramid
 // (reprojected with last frame's camera). Draws rejected only by the HiZ set their bit in OccludedBits.
@@ -132,36 +132,50 @@ bool HiZOccluded(float4x4 viewProj, float3 center, float radius)
     return nearestDepth > farthest;
 }
 
-// Appends the draw to its class list (indexed or not). Every lane of a wave shares the view (dispatch y), so one
-// atomic per list and wave reserves the wave's records. Must be reached by the whole wave (no early returns before it).
-void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint instanceCount, bool indexed, bool visible)
+// Appends the draw to the list of its class and index pool (0: the non-indexed list). Every lane of a wave shares the
+// view (dispatch y), so one atomic per list and wave reserves the wave's records.
+// Must be reached by the whole wave (no early returns before it).
+void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint instanceCount, uint indexPool, bool visible)
 {
-    [unroll]
-    for (uint c = 0; c < RasterDrawClass::Count; c++)
+    uint key = visible ? indexPool * RasterDrawClass::Count + drawClass : ~0u;
+
+    // One iteration per list the wave appends to
+    [loop]
+    while (true)
     {
-        const uint listBase = argsBase + c * Cull.MaxDraws;
+        const uint listKey = WaveActiveMin(key);
+        if (listKey == ~0u)
+            break;
+
+        const uint pool = listKey / RasterDrawClass::Count;
+        const uint listBase = argsBase + (listKey % RasterDrawClass::Count) * Cull.MaxDraws;
         const uint listIndex = listBase / Cull.MaxDraws;
 
-        [unroll]
-        for (uint k = 0; k < 2; k++)
+        const bool append = key == listKey;
+        const uint waveCount = WaveActiveCountBits(append);
+        const uint waveOffset = WavePrefixCountBits(append);
+
+        uint waveFirst = 0;
+        if (WaveIsFirstLane())
+            DrawCounts.InterlockedAdd((listIndex + pool * Cull.NumLists) * 4u, waveCount, waveFirst);
+        const uint record = WaveReadLaneFirst(waveFirst) + waveOffset;
+
+        if (append)
         {
-            const bool listIndexed = k == 1;
-            const bool append = visible && drawClass == c && indexed == listIndexed;
-            const uint waveCount = WaveActiveCountBits(append);
-            if (waveCount == 0)
-                continue;
+            key = ~0u;
 
-            uint waveFirst = 0;
-            if (WaveIsFirstLane())
-                DrawCounts.InterlockedAdd((listIndex + (listIndexed ? Cull.IndexedCountBase : 0u)) * 4u, waveCount, waveFirst);
-            waveFirst = WaveReadLaneFirst(waveFirst);
-
-            if (!append)
-                continue;
-
-            const uint record = listBase + waveFirst + WavePrefixCountBits(append);
-
-            if (listIndexed)
+            if (pool == 0)
+            {
+                DrawIndirectCommand cmd;
+                cmd.DrawIndex = drawIndex;
+                cmd.VertexCount = (uint)mesh.NumTriangles * 3u;
+                cmd.InstanceCount = instanceCount;
+                cmd.StartVertexLocation = 0u;
+                cmd.StartInstanceLocation = 0u;
+                Args[listBase + record] = cmd;
+            }
+            // Sections are sized for every draw of the pool, the test only protects the next section
+            else if (record < Cull.IndexPools[pool - 1].y)
             {
                 DrawIndexedIndirectCommand cmd;
                 cmd.DrawIndex = drawIndex;
@@ -170,31 +184,22 @@ void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint i
                 cmd.StartIndexLocation = mesh.IndexOffset / 2u;
                 cmd.BaseVertexLocation = 0;
                 cmd.StartInstanceLocation = 0u;
-                IndexedArgs[record] = cmd;
-            }
-            else
-            {
-                DrawIndirectCommand cmd;
-                cmd.DrawIndex = drawIndex;
-                cmd.VertexCount = (uint)mesh.NumTriangles * 3u;
-                cmd.InstanceCount = instanceCount;
-                cmd.StartVertexLocation = 0u;
-                cmd.StartInstanceLocation = 0u;
-                Args[record] = cmd;
+                IndexedArgs[listBase + Cull.IndexPools[pool - 1].x + record] = cmd;
             }
         }
     }
 }
 
-// True when the mesh's indices sit in the index pool the raster binds
-bool IsIndexed(Mesh mesh)
+// Id of the index pool the mesh's indices sit in, 0 when the raster can't draw it indexed
+uint GetIndexPool(Mesh mesh)
 {
-    if (Cull.IndexPoolId == 0)
-        return false;
-
     const uint indexID = mesh.IndexID;
     const uint pool = (IndexPoolTable.Load(indexID & ~3u) >> ((indexID & 3u) * 8u)) & 0xFFu;
-    return pool == Cull.IndexPoolId && (mesh.IndexOffset & 1u) == 0;
+
+    if (pool == 0 || pool > RasterIndexPools::Max || (mesh.IndexOffset & 1u) != 0)
+        return 0;
+
+    return Cull.IndexPools[pool - 1].y != 0 ? pool : 0;
 }
 
 WAVE_SIZE(32)
@@ -215,7 +220,7 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
     const Properties props = PropertiesBuffer.Load<Properties>(mesh.MeshID * sizeof(Properties));
 
     const uint drawClass = Classify(mesh, props);
-    const bool indexed = IsIndexed(mesh);
+    const uint indexPool = GetIndexPool(mesh);
     const uint instanceCount = (mesh.Type == MeshType::MergedInstance) ? max(mesh.InstanceCount, 1u) : 1u;
 
     // Instance (cluster) bound: every draw of the cluster shares it.
@@ -246,7 +251,7 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
             }
         }
 
-        AppendArgs(view.ArgsBase, drawIndex, drawClass, mesh, instanceCount, indexed, visible);
+        AppendArgs(view.ArgsBase, drawIndex, drawClass, mesh, instanceCount, indexPool, visible);
     }
     else
     {
@@ -256,6 +261,6 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
         bool visible = inRange && (OccludedBits.Load(bitWord) & bitMask) != 0;
         visible = visible && !HiZOccluded(view.ViewProj, bound.xyz - Camera.Position, bound.w);
 
-        AppendArgs(Cull.RecoveryArgsBase, drawIndex, drawClass, mesh, instanceCount, indexed, visible);
+        AppendArgs(Cull.RecoveryArgsBase, drawIndex, drawClass, mesh, instanceCount, indexPool, visible);
     }
 }

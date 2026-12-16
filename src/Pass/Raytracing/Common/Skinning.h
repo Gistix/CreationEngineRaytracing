@@ -78,6 +78,8 @@ namespace Pass
 		virtual void CreatePipeline() override;
 
 		void QueueUpdate(DirtyFlags updateFlags, SkinnedMesh* mesh);
+		// Meshes queued this frame
+		size_t GetQueueSize() const { return queuedMeshes.size(); }
 		bool PrepareResources(nvrhi::ICommandList* commandList, uint32_t& numMeshes, uint32_t& numBones, uint32_t& numGroups);
 		void ClearQueue();
 

@@ -48,6 +48,9 @@ void BLASCluster::RemoveMember(BaseMesh* mesh)
 			return;
 
 		m_Members.erase_last(mesh);
+
+		if (m_Members.empty())
+			Scene::GetSingleton()->GetSceneGraph()->MarkEmptyClusters();
 	}
 
 	mesh->SetCluster(nullptr);
@@ -142,11 +145,38 @@ void BLASCluster::UpdateDirtyFlags(const DirtyFlags& meshDirtyFlags)
 
 uint32_t BLASCluster::Update()
 {
+	const float3x4 lastTransform = m_Transform;
+	const float3x4 lastPrevTransform = m_PrevTransform;
+	const RE::NiBound lastWorldBound = m_WorldBound;
+
 	if (!UpdateTransform()) {
 		m_IsValid = false;
+		m_InstanceChanged = true;
 		return 0;
 	}
 
+	m_InstanceChanged =
+		std::memcmp(&lastTransform, &m_Transform, sizeof(float3x4)) != 0 ||
+		std::memcmp(&lastPrevTransform, &m_PrevTransform, sizeof(float3x4)) != 0 ||
+		std::memcmp(&lastWorldBound, &m_WorldBound, sizeof(RE::NiBound)) != 0;
+
+	return UpdateGeometry();
+}
+
+uint32_t BLASCluster::UpdateUnvisited()
+{
+	m_InstanceChanged = false;
+
+	// Nothing a member could do off screen makes it valid again
+	if (!m_IsValid)
+		return 0;
+
+	SkipUpdate();
+	return UpdateGeometry();
+}
+
+uint32_t BLASCluster::UpdateGeometry()
+{
 	auto sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 	const bool buildsAccelStructs = sceneGraph->BuildsAccelStructs();
 
@@ -173,6 +203,7 @@ uint32_t BLASCluster::Update()
 
 		m_GeometryDescs.clear();
 		m_GeometrySlots.clear();
+		m_InstanceChanged = true;
 
 		auto* meshManager = sceneGraph->GetMeshManager().get();
 

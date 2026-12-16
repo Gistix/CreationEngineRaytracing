@@ -27,9 +27,8 @@ void IndexPools::Register(uint32_t descriptor, ID3D12Resource* resource, nvrhi::
 			id = static_cast<uint8_t>(it - m_Pools.begin() + 1);
 		}
 		else if (m_Pools.size() < kMaxPools) {
-			m_Pools.push_back({ resource, buffer, buffer->getDesc().byteSize });
+			m_Pools.push_back({ resource, buffer });
 			id = static_cast<uint8_t>(m_Pools.size());
-			m_PoolsChanged = true;
 			logger::info("IndexPools: pool {} ({} MiB)", id, buffer->getDesc().byteSize >> 20);
 		}
 
@@ -47,19 +46,20 @@ void IndexPools::Register(uint32_t descriptor, ID3D12Resource* resource, nvrhi::
 	}
 }
 
-void IndexPools::Update(nvrhi::ICommandList* commandList)
+void IndexPools::Update(nvrhi::ICommandList* commandList, const uint32_t* remap, uint32_t numDraws, const MeshData* meshes)
 {
 	std::scoped_lock lock(m_Mutex);
 
-	if (m_PoolsChanged) {
-		uint64_t largest = 0;
-		for (uint32_t i = 0; i < m_Pools.size(); i++) {
-			if (m_Pools[i].size > largest) {
-				largest = m_Pools[i].size;
-				m_PrimaryId = i + 1;
-			}
-		}
-		m_PoolsChanged = false;
+	// Upper bound of every list: the culling only removes draws
+	eastl::array<uint32_t, kMaxPools + 1> counts{};
+	for (uint32_t i = 0; i < numDraws; i++)
+		counts[m_Table[meshes[remap[i] & 0xFFFF].IndexID]]++;
+
+	uint32_t first = 0;
+	for (uint32_t i = 0; i < RasterIndexPools::Max; i++) {
+		m_Sections[i] = { first, counts[i + 1] };
+		m_SectionBuffers[i] = i < m_Pools.size() ? m_Pools[i].buffer.Get() : nullptr;
+		first += counts[i + 1];
 	}
 
 	if (m_TableDirty) {

@@ -61,7 +61,7 @@ namespace Pass::Raster::GPUDriven
 			.enableAutomaticStateTracking(nvrhi::ResourceStates::UnorderedAccess));
 
 		m_DrawCountBuffer = device->createBuffer(nvrhi::BufferDesc()
-			.setByteSize(2 * kNumDrawLists * sizeof(uint32_t))
+			.setByteSize((1 + RasterIndexPools::Max) * kNumDrawLists * sizeof(uint32_t))
 			.setCanHaveRawViews(true)
 			.setCanHaveUAVs(true)
 			.setIsDrawIndirectArgs(true)
@@ -347,11 +347,62 @@ namespace Pass::Raster::GPUDriven
 		return framebuffer;
 	}
 
-	bool Context::BeginFrame(nvrhi::ICommandList* commandList)
+	void Context::UpdateViews()
 	{
 		m_FrameActive = false;
+		m_ViewSet.views.clear();
 
 		if (!m_CullPipeline || !m_HiZPipeline || !m_DepthVS[0] || !HasTargets())
+			return;
+
+		EnsureDepthTargets();
+
+		const uint32_t maxSlices = m_ShadowDepth ? m_ShadowDepth->getDesc().arraySize : 0;
+#if defined(FALLOUT4)
+		// The cascade cameras the shadow views are built from must be this frame's
+		Hooks::UpdateSunShadowCamerasEarly();
+#endif
+
+		const auto& camera = *Scene::GetSingleton()->GetCameraData();
+		const uint2 shadowSize = m_ShadowDepth ? uint2(m_ShadowDepth->getDesc().width, m_ShadowDepth->getDesc().height) : uint2(0, 0);
+		GatherViews(camera, m_Settings, m_Renderer->GetDynamicResolution(), shadowSize, maxSlices, m_ViewSet);
+		m_ViewOrigin = camera.Position;
+	}
+
+	bool Context::IsVisible(const float3& center, float radius) const
+	{
+		if (m_ViewSet.views.empty())
+			return true;
+
+		const float3 p(center.x - m_ViewOrigin.x, center.y - m_ViewOrigin.y, center.z - m_ViewOrigin.z);
+
+		// A unit of slack, so rounding never drops a sphere the GPU keeps
+		const float limit = -(radius + 1.0f);
+		const auto isOutside = [&](const float4& plane) { return plane.x * p.x + plane.y * p.y + plane.z * p.z + plane.w < limit; };
+
+		for (const auto& view : m_ViewSet.views) {
+			if (eastl::any_of(std::begin(view.FrustumPlanes), std::end(view.FrustumPlanes), isOutside))
+				continue;
+
+			if (view.Flags & RasterViewFlags::ReceiverCull) {
+				const auto& light = view.LightDirection;
+				const bool missesReceivers = eastl::any_of(std::begin(view.ReceiverPlanes), std::end(view.ReceiverPlanes), [&](const float4& plane) {
+					return isOutside(plane) && plane.x * light.x + plane.y * light.y + plane.z * light.z <= 0.0f;
+				});
+				if (missesReceivers)
+					continue;
+			}
+
+			return true;
+		}
+
+		return false;
+	}
+
+	bool Context::BeginFrame(nvrhi::ICommandList* commandList)
+	{
+		// UpdateViews found nothing to render with
+		if (m_ViewSet.views.empty())
 			return false;
 
 		auto* scene = Scene::GetSingleton();
@@ -362,16 +413,6 @@ namespace Pass::Raster::GPUDriven
 			return false;
 
 		EnsureBuffers(m_NumDraws);
-		EnsureDepthTargets();
-
-		const uint32_t maxSlices = m_ShadowDepth ? m_ShadowDepth->getDesc().arraySize : 0;
-#if defined(FALLOUT4)
-		// The cascade cameras the shadow views are built from must be this frame's
-		Hooks::UpdateSunShadowCamerasEarly();
-#endif
-
-		const uint2 shadowSize = m_ShadowDepth ? uint2(m_ShadowDepth->getDesc().width, m_ShadowDepth->getDesc().height) : uint2(0, 0);
-		GatherViews(*scene->GetCameraData(), m_Settings, m_Renderer->GetDynamicResolution(), shadowSize, maxSlices, m_ViewSet);
 
 		for (uint32_t i = 0; i < m_ViewSet.views.size(); i++)
 			m_ViewSet.views[i].ArgsBase = ViewArgsBase(i);
@@ -380,19 +421,8 @@ namespace Pass::Raster::GPUDriven
 		commandList->clearBufferUInt(m_OccludedBits, 0);
 		commandList->clearBufferUInt(m_DrawCountBuffer, 0);
 
-		{
-			auto* indexPools = sceneGraph->GetIndexPools();
-			indexPools->Update(commandList);
-
-			auto* poolBuffer = indexPools->GetPrimaryBuffer();
-			const bool indexedReady = poolBuffer && m_DepthVS[1] && m_AlphaTestVS[1] && m_GBufferVS[1];
-			m_IndexPoolBuffer = indexedReady ? poolBuffer : nullptr;
-			m_IndexPoolId = indexedReady ? indexPools->GetPrimaryId() : 0;
-			if (m_IndexPoolBuffer != m_LastIndexPoolBuffer) {
-				m_LastIndexPoolBuffer = m_IndexPoolBuffer;
-				m_CullBindingSetDirty.fill(true);
-			}
-		}
+		sceneGraph->GetIndexPools()->Update(commandList, sceneGraph->GetMeshSlotRemapData(), m_NumDraws, sceneGraph->GetMeshManager()->GetMeshData());
+		m_IndexedReady = m_DepthVS[1] && m_AlphaTestVS[1] && m_GBufferVS[1];
 
 		if (m_HiZNeedsClear) {
 			// Far everywhere: nothing is occluded until the first pyramid exists
@@ -465,8 +495,13 @@ namespace Pass::Raster::GPUDriven
 		constants.HiZSize = m_HiZSize;
 		constants.HiZMipCount = m_HiZMipCount;
 		constants.RecoveryArgsBase = RecoveryArgsBase();
-		constants.IndexPoolId = m_IndexPoolId;
-		constants.IndexedCountBase = kNumDrawLists;
+		constants.NumLists = kNumDrawLists;
+		if (m_IndexedReady) {
+			for (uint32_t pool = 0; pool < RasterIndexPools::Max; pool++) {
+				const auto& section = sceneGraph->GetIndexPools()->GetSection(pool);
+				constants.IndexPools[pool] = uint4(section.first, section.count, 0, 0);
+			}
+		}
 		commandList->writeBuffer(m_CullConstants, &constants, sizeof(constants));
 
 		nvrhi::ComputeState state;
@@ -675,6 +710,7 @@ namespace Pass::Raster::GPUDriven
 		state.bindings = GetGraphicsBindings();
 
 		const DrawPushConstants constants{ 0, viewIndex };
+		const auto* indexPools = Scene::GetSingleton()->GetSceneGraph()->GetIndexPools();
 
 		for (uint32_t drawClass = 0; drawClass < RasterDrawClass::Count; drawClass++) {
 			const uint32_t record = argsBase + drawClass * m_MaxDraws;
@@ -689,13 +725,21 @@ namespace Pass::Raster::GPUDriven
 				commandList->drawIndirectCount(record * sizeof(DrawIndirectCommand), countIndex * sizeof(uint32_t), m_NumDraws);
 			}
 
-			if (m_IndexPoolBuffer && pipelines[drawClass][1]) {
-				state.pipeline = pipelines[drawClass][1];
-				state.setIndirectParams(m_IndexedArgsBuffer);
-				state.setIndexBuffer(nvrhi::IndexBufferBinding().setBuffer(m_IndexPoolBuffer).setFormat(nvrhi::Format::R16_UINT).setOffset(0));
+			if (!m_IndexedReady || !pipelines[drawClass][1])
+				continue;
+
+			state.pipeline = pipelines[drawClass][1];
+			state.setIndirectParams(m_IndexedArgsBuffer);
+
+			for (uint32_t pool = 0; pool < RasterIndexPools::Max; pool++) {
+				const auto& section = indexPools->GetSection(pool);
+				if (section.count == 0)
+					continue;
+
+				state.setIndexBuffer(nvrhi::IndexBufferBinding().setBuffer(indexPools->GetBuffer(pool)).setFormat(nvrhi::Format::R16_UINT).setOffset(0));
 				commandList->setGraphicsState(state);
 				commandList->setPushConstants(&constants, sizeof(constants));
-				commandList->drawIndexedIndirectCount(record * sizeof(DrawIndexedIndirectCommand), (kNumDrawLists + countIndex) * sizeof(uint32_t), m_NumDraws);
+				commandList->drawIndexedIndirectCount((record + section.first) * sizeof(DrawIndexedIndirectCommand), ((pool + 1) * kNumDrawLists + countIndex) * sizeof(uint32_t), section.count);
 			}
 		}
 	}

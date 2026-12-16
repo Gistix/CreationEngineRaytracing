@@ -6,6 +6,8 @@
 #include "Instance.hlsli"
 #include "Light.hlsli"
 
+#include <atomic>
+#include <cstring>
 #include <mutex>
 
 class SceneGraph;
@@ -78,9 +80,21 @@ protected:
 	CESEAdapter::REX::EnumSet<DirtyFlags> m_DirtyFlags = DirtyFlags::None;
 	mutable std::mutex m_DirtyMutex;
 
+	// Last frame a member asked for an Update()
+	std::atomic<uint64_t> m_UpdateRequestFrame = Constants::INVALID_FRAME_INDEX;
+
+	// Last frame the walk reached a member, and so found the owner alive
+	std::atomic<uint64_t> m_VisitedFrame = Constants::INVALID_FRAME_INDEX;
+
 	bool m_IsValid = false;
 
+	// This frame's Update() changed what WriteInstanceData() or the geometry slots hold
+	bool m_InstanceChanged = true;
+
 	virtual bool UpdateTransform();
+	// Brings the geometry up to date with the members. Returns the number of visible geometry entries.
+	uint32_t UpdateGeometry();
+
 	BuildMode DetermineBuildMode(SceneGraph* sceneGraph, uint64_t frameIndex);
 
 	void PromoteToDynamic(SceneGraph* sceneGraph);
@@ -133,7 +147,53 @@ public:
 	// while Update() runs. Do not add unsynchronized writes to shared SceneGraph state here.
 	virtual uint32_t Update();
 
+	// Instead of Update() in a frame the walk reached none of the members: they are off screen, and the owner may have
+	// been deleted since. Only follows the members that left; the transform and bound stay as they were.
+	uint32_t UpdateUnvisited();
+
+	bool WasVisited(uint64_t frameIndex) const { return m_VisitedFrame.load(std::memory_order_relaxed) == frameIndex; }
+
+	// Thread safe
+	void MarkVisited(uint64_t frameIndex)
+	{
+		if (!WasVisited(frameIndex))
+			m_VisitedFrame.store(frameIndex, std::memory_order_relaxed);
+	}
+
+	bool IsDirty() const { return m_DirtyFlags.get() != DirtyFlags::None; }
+
 	const auto& GetGeometrySlots() const { return m_GeometrySlots; }
+
+	bool HasInstanceChanged() const { return m_InstanceChanged; }
+
+	// Raster only: Update() can be left out when no member asked for it this frame. Every member that is updated asks
+	// (RequestUpdate), and so does a skipped one when the cluster's bound is out of date (NotifySkippedMember). What is
+	// left can't be drawn, and the bound the GPU culls it by is the current one.
+	bool CanSkipUpdate(uint64_t frameIndex) const
+	{
+		return m_IsValid && m_UpdateRequestFrame.load(std::memory_order_relaxed) != frameIndex && m_DirtyFlags.get() == DirtyFlags::None;
+	}
+
+	// Called instead of Update. The first Update afterwards starts without motion history.
+	void SkipUpdate()
+	{
+		if (!m_NeedsPrevInit)
+			m_NeedsPrevInit = true;
+	}
+
+	// Both thread safe, called by the members' updates
+	void RequestUpdate(uint64_t frameIndex)
+	{
+		if (m_UpdateRequestFrame.load(std::memory_order_relaxed) != frameIndex)
+			m_UpdateRequestFrame.store(frameIndex, std::memory_order_relaxed);
+	}
+
+	// worldBound: the bound UpdateTransform would give the cluster now
+	void NotifySkippedMember(const RE::NiBound& worldBound, uint64_t frameIndex)
+	{
+		if (std::memcmp(&m_WorldBound, &worldBound, sizeof(RE::NiBound)) != 0)
+			RequestUpdate(frameIndex);
+	}
 
 	virtual void WriteInstanceData(uint32_t firstMesh, uint32_t meshCount, InstanceData* outInstances, float4* outBounds) const;
 };

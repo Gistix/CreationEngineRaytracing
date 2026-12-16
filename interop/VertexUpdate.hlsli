@@ -14,6 +14,8 @@ namespace Skinning
         static const uint32_t Animated = (1 << 2);
         // Also write full-precision skinned positions to the float4 dynamic position buffer (dynamicIndex).
         static const uint32_t FloatPositions = (1 << 3);
+        // The live positions are from an older frame: write the new ones as the previous positions too (no motion).
+        static const uint32_t ResetHistory = (1 << 4);
     }
 	
     namespace DirtyFlags

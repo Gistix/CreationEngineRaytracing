@@ -426,6 +426,55 @@ void BaseMesh::Update([[ maybe_unused ]] nvrhi::ICommandList* commandList)
 	UpdateMaterial();
 }
 
+bool BaseMesh::CanStayOffScreen() const
+{
+	switch (m_Type) {
+	case Type::Default:
+	case Type::Skinned:
+	case Type::Dynamic:
+		break;
+	case Type::SubIndex:
+		// Without an owner the segment clusters are culled by the bound Update gives the segments
+		if (!m_Owner)
+			return false;
+		break;
+	default:
+		// Tree animation keeps its previous positions on the GPU, instanced meshes update cheaply
+		return false;
+	}
+
+	// The first person model is placed by Update
+	return !(m_Cluster && m_Cluster->IsPlayer());
+}
+
+bool BaseMesh::CanSkipUpdate() const
+{
+	if (!CanStayOffScreen())
+		return false;
+
+	// The raster culls whole clusters, so this has to be the bound BLASCluster::UpdateTransform gives them: every
+	// mesh that is drawn is also updated.
+	return !Scene::GetSingleton()->IsVisibleToRaster(GetLiveClusterBound());
+}
+
+const RE::NiBound& BaseMesh::GetLiveClusterBound() const
+{
+	const auto* object = m_Owner ? m_Owner->Get3D(false) : nullptr;
+	return object ? object->worldBound : m_BSTriShape->worldBound;
+}
+
+void BaseMesh::SkipUpdate()
+{
+	// Clusters without an owner are culled by the bound of their mesh
+	m_WorldBound = m_BSTriShape->worldBound;
+	Suspend();
+}
+
+void BaseMesh::Suspend()
+{
+	m_NeedsPrevInit = true;
+}
+
 bool BaseMesh::TouchesLODClipVolume(const Util::Adapter::LODClipVolume& volume) const
 {
 	if (!volume.active || !m_Properties.IsLOD())

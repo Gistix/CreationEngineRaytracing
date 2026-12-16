@@ -8,14 +8,24 @@ namespace Util
 {
 	namespace Traversal
 	{
-		template <bool AllowFork = false, typename LeafFunc, typename ForkFunc = std::nullptr_t>
+		// What to do with the subtree of a BSFadeNode (the root of every placed object)
+		enum class FadeNodeVisit
+		{
+			Walk,    // Walk it, asking again for the fade nodes below
+			WalkAll, // Walk all of it
+			Skip
+		};
+
+		template <bool AllowFork = false, typename LeafFunc, typename ForkFunc = std::nullptr_t, typename FadeNodeFunc = std::nullptr_t>
 		static CESEAdapter::RE::BSVisitControl SceneGraphTriShapes(
 			RE::NiAVObject* a_object,
 			LeafFunc&& a_leafFunc,
 			RE::TESObjectREFR* parentRefr = nullptr,
 			RE::NiAVObject* firstPersonRoot = nullptr,
 			ForkFunc&& a_forkFunc = nullptr,
-			[[ maybe_unused ]] bool inOrderedNode = false)
+			[[ maybe_unused ]] bool inOrderedNode = false,
+			size_t forkThreshold = Constants::ParallelTraversalFanoutThreshold,
+			FadeNodeFunc&& a_fadeNodeFunc = nullptr)
 		{
 			auto result = CESEAdapter::RE::BSVisitControl::kContinue;
 
@@ -44,6 +54,16 @@ namespace Util
 
 			auto rtti = a_object->GetRTTI();
 
+			if constexpr (!std::is_null_pointer_v<std::remove_cvref_t<FadeNodeFunc>>) {
+				if (rtti == Constants::rtti::BSFadeNode.get()) {
+					const FadeNodeVisit visit = a_fadeNodeFunc(a_object);
+					if (visit == FadeNodeVisit::Skip)
+						return result;
+					if (visit == FadeNodeVisit::WalkAll)
+						return SceneGraphTriShapes<AllowFork>(a_object, a_leafFunc, parentRefr, firstPersonRoot, a_forkFunc, inOrderedNode, forkThreshold);
+				}
+			}
+
 #if defined(FALLOUT4)
 			if (rtti == Constants::rtti::NiBillboardNode.get())
 				return result;
@@ -66,7 +86,7 @@ namespace Util
 				auto index = static_cast<uint16_t>(switchNode->index);
 				auto childAt = Util::Adapter::GetChildAt(node, index);
 				if (childAt)
-					result = SceneGraphTriShapes<AllowFork>(childAt, a_leafFunc, parentRefr, firstPersonRoot, a_forkFunc, ordered);
+					result = SceneGraphTriShapes<AllowFork>(childAt, a_leafFunc, parentRefr, firstPersonRoot, a_forkFunc, ordered, forkThreshold, a_fadeNodeFunc);
 				return result;
 			}
 
@@ -86,7 +106,7 @@ namespace Util
 
 			if constexpr (AllowFork) {
 				// Forked children lose the ordered flag, ordered subtrees are small anyway
-				if (!ordered && children.size() >= Constants::ParallelTraversalFanoutThreshold) {
+				if (!ordered && children.size() >= forkThreshold) {
 					a_forkFunc(node, refr, portalChildren);
 					return result;
 				}
@@ -94,7 +114,7 @@ namespace Util
 
 			for (auto& child : children) {
 				if (child) {
-					result = SceneGraphTriShapes<AllowFork>(child.get(), a_leafFunc, refr, firstPersonRoot, a_forkFunc, ordered);
+					result = SceneGraphTriShapes<AllowFork>(child.get(), a_leafFunc, refr, firstPersonRoot, a_forkFunc, ordered, forkThreshold, a_fadeNodeFunc);
 					if (result == CESEAdapter::RE::BSVisitControl::kStop)
 						return result;
 				}
@@ -102,7 +122,7 @@ namespace Util
 
 			for (auto* child : portalChildren) {
 				if (child) {
-					result = SceneGraphTriShapes<AllowFork>(child, a_leafFunc, refr, firstPersonRoot, a_forkFunc, ordered);
+					result = SceneGraphTriShapes<AllowFork>(child, a_leafFunc, refr, firstPersonRoot, a_forkFunc, ordered, forkThreshold, a_fadeNodeFunc);
 					if (result == CESEAdapter::RE::BSVisitControl::kStop)
 						return result;
 				}

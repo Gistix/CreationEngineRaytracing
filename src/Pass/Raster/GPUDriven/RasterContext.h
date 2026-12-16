@@ -16,8 +16,8 @@ namespace Pass::Raster::GPUDriven
 	//
 	// Indirect arguments are compacted: the cull appends the visible records of every (view, class) list and counts
 	// them in m_DrawCountBuffer, and the lists are drawn with drawIndirectCount, so culled draws cost no commands.
-	// Each list has an indexed twin (m_IndexedArgsBuffer, counts after the non-indexed ones) for the draws whose indices
-	// sit in the primary index pool (IndexPools), drawn with drawIndexedIndirectCount from that pool.
+	// Each list has an indexed twin (m_IndexedArgsBuffer) for the draws whose indices sit in an index pool (IndexPools).
+	// It is split into one section and count per pool, drawn with drawIndexedIndirectCount from that pool.
 	class Context
 	{
 	public:
@@ -41,7 +41,13 @@ namespace Pass::Raster::GPUDriven
 
 		void CreatePipelines();
 
-		// Gathers the views, sizes the buffers, uploads views and cull constants. False when there is nothing to draw.
+		// Gathers this frame's views, before the scene update so it can test against them (IsVisible)
+		void UpdateViews();
+
+		// Whether any view can draw a world space sphere, the frustum and receiver tests of Cull.hlsl. True without views.
+		bool IsVisible(const float3& center, float radius) const;
+
+		// Sizes the buffers, uploads views and cull constants. False when there is nothing to draw.
 		bool BeginFrame(nvrhi::ICommandList* commandList);
 
 		void Cull(nvrhi::ICommandList* commandList, uint32_t phase);
@@ -81,6 +87,8 @@ namespace Pass::Raster::GPUDriven
 		RasterSettings m_Settings;
 		RasterTargets m_Targets;
 		ViewSet m_ViewSet;
+		// CameraData::Position the views are relative to
+		float3 m_ViewOrigin{};
 
 		uint32_t m_NumDraws = 0;
 		uint32_t m_MaxDraws = 0;
@@ -102,10 +110,8 @@ namespace Pass::Raster::GPUDriven
 		nvrhi::BufferHandle m_ArgsBuffer;
 		nvrhi::BufferHandle m_IndexedArgsBuffer;
 		nvrhi::BufferHandle m_DrawCountBuffer;
-		// The bound index pool this frame (null: every draw is non-indexed)
-		nvrhi::IBuffer* m_IndexPoolBuffer = nullptr;
-		uint32_t m_IndexPoolId = 0;
-		nvrhi::IBuffer* m_LastIndexPoolBuffer = nullptr;
+		// The indexed vertex shaders compiled, otherwise every draw is non-indexed
+		bool m_IndexedReady = false;
 		nvrhi::BufferHandle m_OccludedBits;
 
 		eastl::unique_ptr<RaytracingData> m_RaytracingData;
@@ -170,7 +176,7 @@ namespace Pass::Raster::GPUDriven
 		// Args layout: [view][class][draw] for kMaxViews views, then the main view's recovery [class][draw]
 		uint32_t ViewArgsBase(uint32_t viewIndex) const { return viewIndex * RasterDrawClass::Count * m_MaxDraws; }
 		uint32_t RecoveryArgsBase() const { return ViewArgsBase(kMaxViews); }
-		// One record count per list, at the list's index: argsBase / m_MaxDraws + class
+		// One record count per list, at the list's index: argsBase / m_MaxDraws + class, plus kNumDrawLists per index pool id
 		static constexpr uint32_t kNumDrawLists = (kMaxViews + 1) * RasterDrawClass::Count;
 
 		eastl::array<nvrhi::BindingSetHandle, Constants::MAX_FRAMES_IN_FLIGHT> m_CullBindingSets;

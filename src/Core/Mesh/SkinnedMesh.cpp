@@ -381,6 +381,12 @@ void SkinnedMesh::SetSkinningBufferStates(nvrhi::ICommandList* commandList, bool
 		: nvrhi::ResourceStates::ShaderResource);
 }
 
+void SkinnedMesh::Suspend()
+{
+	BaseMesh::Suspend();
+	m_RasterSkipped = true;
+}
+
 void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 {
 	BaseMesh::Update(commandList);
@@ -390,6 +396,10 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 
 	auto skinData = Util::Adapter::GetSkinData(m_BSTriShape);
 
+	m_ResetHistory = m_RasterSkipped;
+	m_RasterSkipped = false;
+	bool poseChanged = false;
+
 	// Copies the current pose; returns false when the skin has no bones.
 	auto copyBoneWorlds = [&]() {
 		if (skinData.numBones == 0)
@@ -398,17 +408,18 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 		if (m_BoneWorlds.size() != skinData.numBones) {
 			m_BoneWorlds.resize(skinData.numBones);
 			InitSkinToBones(m_BSTriShape);
+			poseChanged = true;
 		}
 
 		for (uint32_t i = 0; i < skinData.numBones; i++) {
-			Util::Math::PackNiTransform(*skinData.boneWorldTransforms[i], m_BoneWorlds[i]);
+			NiTransformPacked bone;
+			Util::Math::PackNiTransform(*skinData.boneWorldTransforms[i], bone);
 
 			// Per-bone scales (race and weight morphs) scale the bone in its own space, R * diag(S), as the
 			// engine's bone matrix pass does when the scale x is above 0.5.
 			if (skinData.boneScales) {
 				const float* scale = skinData.boneScales + 4ull * i;
 				if (scale[0] > 0.5f) {
-					auto& bone = m_BoneWorlds[i];
 					for (float4* row : { &bone.Rot0_Scale, &bone.Rot1, &bone.Rot2 }) {
 						row->x *= scale[0];
 						row->y *= scale[1];
@@ -416,9 +427,18 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 					}
 				}
 			}
+
+			if (std::memcmp(&m_BoneWorlds[i], &bone, sizeof(bone)) != 0) {
+				m_BoneWorlds[i] = bone;
+				poseChanged = true;
+			}
 		}
 
+		const NiTransformPacked prevGeomInv = GetGeometryWorldInverse();
 		Util::Math::PackNiTransform(m_BSTriShape->world.Invert(), m_GeomInv_Rot0_Scale, m_GeomInv_Rot1, m_GeomInv_Rot2, m_GeomInv_Translate);
+
+		const NiTransformPacked geomInv = GetGeometryWorldInverse();
+		poseChanged |= std::memcmp(&prevGeomInv, &geomInv, sizeof(geomInv)) != 0;
 		return true;
 	};
 
@@ -462,6 +482,8 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 		// prepass and the shadow maps CERT renders, so it may never advance; off screen skins still cast sun shadows.
 		const bool isRasterCulled = scene->ApplyRasterCull();
 
+		const bool isRasterOnly = isRasterCulled && !scene->GetSceneGraph()->BuildsAccelStructs();
+
 		bool isVisible = isRasterCulled;
 		if (isForceCulled && !isVisible)
 			isVisible = m_Flags.all(Flags::FirstPerson) || scene->GetSceneGraph()->GetCamera()->NodeInFrustum(m_BSTriShape);
@@ -472,8 +494,12 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 		if (isVisible || m_SkinFrameID != frameID) {
 			m_SkinFrameID = frameID;
 
-			if (copyBoneWorlds())
+			// The game has no pose changed flag (its frame ID only says the skin was drawn), so the raster compares.
+			// One more update after the pose stops brings the previous positions up to date.
+			if (copyBoneWorlds() && (!isRasterOnly || poseChanged || !m_PoseSettled)) {
 				MarkDirty(DirtyFlags::Skin);
+				m_PoseSettled = !poseChanged;
+			}
 		}
 
 		// Dismember update.
@@ -489,8 +515,10 @@ void SkinnedMesh::Update(nvrhi::ICommandList* commandList)
 	}
 
 	// Pre-skin vertex animation (TREE_ANIM sway, dynamic morphs) changed the skinning input.
+	// Skipped updates leave changes pending, they are picked up when the skin is posed again.
 	if (QueueVertexAnimation(commandList)) {
 		MarkDirty(DirtyFlags::Vertex);
+		m_PoseSettled = false;
 
 		// Skinning only applies bones on Skin updates; refresh the pose so the new animated positions
 		// are skinned rather than written through in model space.

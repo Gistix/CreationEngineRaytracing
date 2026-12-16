@@ -142,6 +142,7 @@ void Main(uint2 groupID : SV_GroupID, uint threadIndex : SV_GroupIndex)
 
     const bool isDynamic = (updateData.meshFlags & Skinning::MeshFlags::Dynamic) != 0;
     const bool writeFloatPositions = (updateData.meshFlags & Skinning::MeshFlags::FloatPositions) != 0;
+    const bool resetHistory = (updateData.meshFlags & Skinning::MeshFlags::ResetHistory) != 0;
     const bool isMSN = (updateData.meshFlags & Skinning::MeshFlags::ModelSpaceNormal) != 0;
     const bool isAnimated = (updateData.meshFlags & Skinning::MeshFlags::Animated) != 0;
     const bool doSkin = (updateData.updateFlags & Skinning::DirtyFlags::Skin) != 0;
@@ -266,7 +267,9 @@ void Main(uint2 groupID : SV_GroupID, uint threadIndex : SV_GroupIndex)
     }
 
 	// Save the live position as the previous frame's position before overwriting (motion vectors).
-	if (vertexDesc.HasFlag(VertexFlags::FullPrec))
+	if (resetHistory)
+		PrevPositions[slot][vertexIndex] = position4.xyz;
+	else if (vertexDesc.HasFlag(VertexFlags::FullPrec))
 		PrevPositions[slot][vertexIndex] = asfloat(output.Load3(posOffset));
 	else
 	{
@@ -297,7 +300,7 @@ void Main(uint2 groupID : SV_GroupID, uint threadIndex : SV_GroupIndex)
     {
         // Save last frame's skinned position into the previous-position region (stored after the
         // current set) before refreshing the current position for this frame.
-        DynamicVerticesOut[dynSlot][vertexIndex + updateData.vertexCount] = DynamicVerticesOut[dynSlot][vertexIndex];
+        DynamicVerticesOut[dynSlot][vertexIndex + updateData.vertexCount] = resetHistory ? position4 : DynamicVerticesOut[dynSlot][vertexIndex];
         DynamicVerticesOut[dynSlot][vertexIndex] = position4;
     }
 		

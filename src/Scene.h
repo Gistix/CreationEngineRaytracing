@@ -156,6 +156,9 @@ struct Scene
 	// Geometry the raster draws is kept out of the game's prepass and shadow map registration
 	inline bool ApplyRasterCull() { return IsRasterActive() && CanCull(); }
 
+	// Whether a raster view of this frame can draw a world space sphere (true until the views exist)
+	bool IsVisibleToRaster(const RE::NiBound& bound) const;
+
 	// The shadow map behind this accumulator is one CERT rendered this frame
 	bool IsRasterShadowAccumulator(const void* accumulator) const;
 

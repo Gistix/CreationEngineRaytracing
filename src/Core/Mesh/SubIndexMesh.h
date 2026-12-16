@@ -87,6 +87,9 @@ public:
 	// (which hold a raw owner pointer) are dropped while the manager is not visited.
 	void DetachSegments();
 
+	// A segment cluster is only allowed to read its owner in the frames its manager is visited
+	void MarkSegmentsVisited(uint64_t frameIndex);
+
 	// Re-add detached segments to segment clusters keyed by the current owner.
 	void AttachSegments();
 

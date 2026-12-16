@@ -392,6 +392,26 @@ namespace Bench
 					Traverse<AllowFork>(a_node->children[i], refr, a_slot, a_fork);
 			}
 
+			// Reports wide nodes whole instead of child by child
+			template <class WideFn>
+			void TraverseWide(Node* a_node, Refr* a_refr, size_t a_slot, WideFn&& a_wide)
+			{
+				if (a_node->flags & 1)
+					return;
+				if (a_node->kind == Kind::Leaf) {
+					VisitLeaf(a_node, a_refr, a_slot);
+					return;
+				}
+				Refr* refr = a_node->kind == Kind::FadeNode && a_node->owner ? a_node->owner : a_refr;
+				if (a_node->childCount >= kForkThreshold) {
+					a_wide(a_node, refr);
+					return;
+				}
+				for (uint32_t i = 0; i < a_node->childCount; ++i)
+					if (a_node->children[i])
+						TraverseWide(a_node->children[i], refr, a_slot, a_wide);
+			}
+
 			void ProcessSubtree(Node* a_node, Refr* a_refr, size_t a_slot)
 			{
 				Traverse<false>(a_node, a_refr, a_slot, [](Node*, Refr*) {});
@@ -541,6 +561,71 @@ namespace Bench
 
 			a_pool.ParallelFor(a_forks.size(), kGrain, [&](size_t a_task, size_t i) {
 				walker.ProcessSubtree(a_forks[i].first, a_forks[i].second, a_task + 1);
+			});
+
+			Concat(a_slots, a_out);
+		}
+
+		// The main thread only opens the top of the tree; workers descend the branches below it and report the wide
+		// nodes they meet, then everybody shares those nodes' children. Same visits as the batch, no serial descent.
+		struct SplitScratch
+		{
+			struct Block { Node* const* children; uint32_t count; Refr* refr; };
+			struct Slot { char pad[64]; eastl::vector<Block> blocks; };
+			eastl::vector<ForkEntry> seeds;
+			std::vector<Slot> slots;
+			eastl::vector<Block> blocks;
+		};
+
+		void RunSplit(ThreadPool& a_pool, const Scene& a_scene, PaddedSlots& a_slots, SplitScratch& a_scratch, FlatLists& a_out, size_t a_seeds)
+		{
+			Walker<PaddedSlots> walker{ &a_scene, &a_slots };
+			auto& seeds = a_scratch.seeds;
+			seeds.clear();
+			a_scratch.blocks.clear();
+			a_scratch.slots.resize(a_slots.Size());
+
+			const auto addBlocks = [](eastl::vector<SplitScratch::Block>& a_blocks, Node* a_node, Refr* a_refr) {
+				for (uint32_t i = 0; i < a_node->childCount; i += kGrain)
+					a_blocks.push_back({ a_node->children + i, std::min<uint32_t>(kGrain, a_node->childCount - i), a_refr });
+			};
+
+			// Breadth first, so the seeds are the highest (largest) branches
+			seeds.push_back({ a_scene.root, nullptr });
+			size_t next = 0;
+			while (next < seeds.size() && seeds.size() - next < a_seeds) {
+				const auto [node, parentRefr] = seeds[next++];
+				if (node->flags & 1)
+					continue;
+				if (node->kind == Kind::Leaf) {
+					walker.VisitLeaf(node, parentRefr, 0);
+					continue;
+				}
+				Refr* refr = node->kind == Kind::FadeNode && node->owner ? node->owner : parentRefr;
+				if (node->childCount >= kForkThreshold)
+					addBlocks(a_scratch.slots[0].blocks, node, refr);
+				else
+					for (uint32_t i = 0; i < node->childCount; ++i)
+						if (node->children[i])
+							seeds.push_back({ node->children[i], refr });
+			}
+
+			a_pool.ParallelFor(seeds.size() - next, 1, [&](size_t a_task, size_t i) {
+				walker.TraverseWide(seeds[next + i].first, seeds[next + i].second, a_task + 1, [&](Node* a_node, Refr* a_refr) {
+					addBlocks(a_scratch.slots[a_task + 1].blocks, a_node, a_refr);
+				});
+			});
+
+			for (auto& slot : a_scratch.slots) {
+				a_scratch.blocks.insert(a_scratch.blocks.end(), slot.blocks.begin(), slot.blocks.end());
+				slot.blocks.clear();
+			}
+
+			a_pool.ParallelFor(a_scratch.blocks.size(), 1, [&](size_t a_task, size_t i) {
+				const auto& block = a_scratch.blocks[i];
+				for (uint32_t c = 0; c < block.count; ++c)
+					if (block.children[c])
+						walker.ProcessSubtree(block.children[c], block.refr, a_task + 1);
 			});
 
 			Concat(a_slots, a_out);
@@ -724,6 +809,13 @@ namespace Bench
 				check();
 				PrintRow("batch, packed slots" + suffix, batchPacked, serial.meanMs);
 				PrintRow("batch, padded slots" + suffix, batchPadded, serial.meanMs);
+
+				SplitScratch split;
+				for (size_t seeds : { size_t{ 64 }, size_t{ 256 } }) {
+					const Result result = Measure(pool, flusher, cold, kFrames, out, [&] { RunSplit(pool, scene, padded, split, out, seeds); });
+					check();
+					PrintRow("split descent, " + std::to_string(seeds) + " seeds" + suffix, result, serial.meanMs);
+				}
 
 				// Pipelined with every worker on the walk, then with fewer early consumers
 				for (size_t early : { workers, size_t{ 8 }, size_t{ 4 } }) {
