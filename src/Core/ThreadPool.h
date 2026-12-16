@@ -98,10 +98,10 @@ public:
 	}
 
 	// Dispatches `count` items for parallel processing, claiming them in `grain`-sized blocks from a
-	// shared atomic. Spawns exactly min(numWorkers, ceil(count / grain)) tasks and blocks until all
-	// work completes (WaitAll). fn(taskIdx, itemIndex) is invoked once per item.
+	// shared atomic. Runs min(numWorkers, ceil(count / grain)) tasks, the last one on the calling thread, and
+	// blocks until all work completes. fn(taskIdx, itemIndex) is invoked once per item.
 	//
-	// NOTE: taskIdx identifies the spawned worker task, NOT a partition of the input - a task may claim
+	// NOTE: taskIdx identifies the task, NOT a partition of the input - a task may claim
 	// non-contiguous blocks (0, 4, 8, ...), so taskIdx is only suitable as a single-writer scratch /
 	// output-slot index owned by that task. The counter is relaxed on purpose: payload visibility is
 	// provided by WaitAll().
@@ -120,18 +120,34 @@ public:
 		const size_t numTasks = std::min(GetThreadCount(), blockCount);
 		std::atomic<size_t> next{ 0 };
 
-		for (size_t t = 0; t < numTasks; ++t) {
-			Enqueue([this, &next, &a_fn, count, grain, t]() {
-				for (;;) {
-					const size_t begin = next.fetch_add(grain, std::memory_order_relaxed);
-					if (begin >= count)
-						break;
-					// end <= count, so begin + ... cannot wrap.
-					const size_t end = begin + std::min(grain, count - begin);
-					for (size_t i = begin; i < end; ++i)
-						a_fn(t, i);
-				}
-			});
+		auto run = [&next, &a_fn, count, grain](size_t t) {
+			for (;;) {
+				const size_t begin = next.fetch_add(grain, std::memory_order_relaxed);
+				if (begin >= count)
+					break;
+				// end <= count, so begin + ... cannot wrap.
+				const size_t end = begin + std::min(grain, count - begin);
+				for (size_t i = begin; i < end; ++i)
+					a_fn(t, i);
+			}
+		};
+
+		for (size_t t = 0; t + 1 < numTasks; ++t)
+			Enqueue([&run, t]() { run(t); });
+
+		run(numTasks - 1);
+
+		// Run the tasks no worker has picked up, instead of waiting for one to wake
+		std::function<void()> task;
+		while (m_QueuedTasks.load(std::memory_order_acquire) > 0 && TryStealTask(task))
+			RunTask(task);
+
+		// The rest are on their last items, not worth sleeping for
+		constexpr uint32_t kSpinBeforeSleep = 1024;
+		for (uint32_t spin = 0; spin < kSpinBeforeSleep; ++spin) {
+			if (m_Pending.load(std::memory_order_acquire) == 0)
+				return;
+			_mm_pause();
 		}
 
 		WaitAll();
@@ -190,6 +206,28 @@ private:
 		return false;
 	}
 
+	bool TryStealTask(std::function<void()>& a_out)
+	{
+		for (auto& queue : m_Queues)
+			if (queue->TrySteal(a_out))
+				return true;
+		return false;
+	}
+
+	// Runs a task taken from a queue
+	void RunTask(std::function<void()>& a_task)
+	{
+		m_QueuedTasks.fetch_sub(1, std::memory_order_acq_rel);
+
+		a_task();
+
+		if (m_Pending.fetch_sub(1, std::memory_order_acq_rel) == 1)
+		{
+			std::scoped_lock lock(m_DoneMutex); // fixes lost-wakeup vs WaitAll's wait registration
+			m_DoneCV.notify_one();
+		}
+	}
+
 	void Worker(size_t a_myIndex, std::stop_token a_stopToken)
 	{
 		t_WorkerIndex = static_cast<int>(a_myIndex);
@@ -205,11 +243,7 @@ private:
 		{
 			std::function<void()> task;
 
-			if (TryGetTask(a_myIndex, task))
-			{
-				m_QueuedTasks.fetch_sub(1, std::memory_order_acq_rel);
-			}
-			else
+			if (!TryGetTask(a_myIndex, task))
 			{
 				// Bounded spin before parking on the CV. Lets workers absorb
 				// back-to-back Enqueue bursts (common for the render thread's
@@ -239,13 +273,7 @@ private:
 				continue; // re-check queues (own + steal) now that we might have work
 			}
 
-			task();
-
-			if (m_Pending.fetch_sub(1, std::memory_order_acq_rel) == 1)
-			{
-				std::scoped_lock lock(m_DoneMutex); // fixes lost-wakeup vs WaitAll's wait registration
-				m_DoneCV.notify_one();
-			}
+			RunTask(task);
 		}
 	}
 
