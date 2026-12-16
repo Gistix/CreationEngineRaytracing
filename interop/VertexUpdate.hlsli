@@ -26,7 +26,20 @@ namespace Skinning
         static const uint32_t Material = (1 << 4);
         static const uint32_t Mesh = (1 << 5);
     }
+
+    // Vertices per thread group, and groups per row of the 2D dispatch (one dimension is limited to 65535)
+    static const uint32_t GroupSize = 32;
+    static const uint32_t GroupsPerRow = 1024;
 }
+
+// Push constants of BoneCompute and Skinning
+INTEROP_STRUCT(SkinningConstants, 4)
+{
+	uint NumMeshes;
+	// Total bones (BoneCompute) or thread groups (Skinning)
+	uint Count;
+};
+VALIDATE_SIZE(SkinningConstants, 8);
 
 INTEROP_STRUCT(VertexUpdateData, 4)
 {
@@ -41,7 +54,8 @@ INTEROP_STRUCT(VertexUpdateData, 4)
 	uint numMatrices;
 	// Native packed vertex layout used to read the original buffer and write the live buffer.
 	VertexDesc VertexDesc;
-	uint Pad0;
+	// Thread groups of the meshes before this one
+	uint firstGroup;
 	uint Pad1;
 	uint Pad2;
 };

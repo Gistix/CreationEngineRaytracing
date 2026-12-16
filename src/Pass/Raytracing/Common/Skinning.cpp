@@ -31,6 +31,7 @@ namespace Pass
 		nvrhi::BindingLayoutDesc globalBindingLayoutDesc;
 		globalBindingLayoutDesc.visibility = nvrhi::ShaderType::Compute;
 		globalBindingLayoutDesc.bindings = {
+			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(SkinningConstants)),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2),
@@ -45,6 +46,7 @@ namespace Pass
 		nvrhi::BindingLayoutDesc globalBindingLayoutDesc;
 		globalBindingLayoutDesc.visibility = nvrhi::ShaderType::Compute;
 		globalBindingLayoutDesc.bindings = {
+			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(SkinningConstants)),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1)
 		};
@@ -105,7 +107,7 @@ namespace Pass
 			QueuedMesh(updateFlags, mesh->GetName()));
 	}
 
-	bool Skinning::PrepareResources(nvrhi::ICommandList* commandList, uint32_t& numMeshes, uint32_t& numVertices)
+	bool Skinning::PrepareResources(nvrhi::ICommandList* commandList, uint32_t& numMeshes, uint32_t& numBones, uint32_t& numGroups)
 	{
 		if (queuedMeshes.empty())
 			return false;
@@ -113,6 +115,7 @@ namespace Pass
 		const uint32_t currentSlot = GetRenderer()->GetCurrentSlot();
 		uint32_t meshIndex = 0;
 		uint32_t boneIndex = 0;
+		uint32_t groupIndex = 0;
 
 		for (auto& [mesh, queuedMesh] : queuedMeshes) {
 			if (meshIndex > MAX_GEOMETRY - 1) {
@@ -123,7 +126,6 @@ namespace Pass
 			const bool skinUpdate = (queuedMesh.updateFlags & DirtyFlags::Skin) != DirtyFlags::None;
 
 			const uint32_t vertexCount = mesh->GetVertexCount();
-			numVertices = std::max(numVertices, vertexCount);
 
 			const uint32_t boneCount = skinUpdate ? mesh->GetBoneCount() : 0;
 
@@ -161,7 +163,15 @@ namespace Pass
 			data.boneOffset = boneIndex;
 			data.meshFlags = meshFlags;
 			data.numMatrices = boneCount;
+			data.firstGroup = groupIndex;
 			std::memcpy(&data.VertexDesc, &vertexDescRaw, sizeof(uint64_t));
+
+			// BoneCompute searches every header, also those without a skin update
+			MeshBoneHeader& header = m_MeshBoneHeaderData[meshIndex];
+			header.BoneCount = boneCount;
+			header.BoneWorldOffset = boneIndex;
+			header.SkinToBoneOffset = boneIndex;
+			header.Pad = 0;
 
 			if (skinUpdate && boneCount > 0) {
 				// Copy raw boneWorld transforms to BoneCompute input buffer
@@ -174,13 +184,6 @@ namespace Pass
 					mesh->GetSkinToBones().data(),
 					sizeof(NiTransformPacked) * boneCount);
 
-				// Fill per-mesh bone compute header
-				MeshBoneHeader& header = m_MeshBoneHeaderData[meshIndex];
-				header.BoneCount = boneCount;
-				header.BoneWorldOffset = boneIndex;
-				header.SkinToBoneOffset = boneIndex;
-				header.Pad = 0;
-
 				const NiTransformPacked geomInv = mesh->GetGeometryWorldInverse();
 				header.GeomInv_Rot0_Scale = geomInv.Rot0_Scale;
 				header.GeomInv_Rot1       = geomInv.Rot1;
@@ -189,6 +192,7 @@ namespace Pass
 			}
 
 			boneIndex += boneCount;
+			groupIndex += Util::Math::DivideRoundUp(vertexCount, ::Skinning::GroupSize);
 			meshIndex++;
 		}
 
@@ -209,6 +213,8 @@ namespace Pass
 		commandList->writeBuffer(m_VertexUpdateBuffer[currentSlot], m_VertexUpdateData.data(), sizeof(VertexUpdateData) * meshIndex);
 
 		numMeshes = meshIndex;
+		numBones = boneIndex;
+		numGroups = groupIndex;
 
 		return true;
 	}
@@ -226,6 +232,7 @@ namespace Pass
 
 		nvrhi::BindingSetDesc bindingSetDesc;
 		bindingSetDesc.bindings = {
+			nvrhi::BindingSetItem::PushConstants(0, sizeof(SkinningConstants)),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_BoneWorldBuffer[currentSlot]),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_SkinToBoneBuffer[currentSlot]),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_MeshBoneHeaderBuffer[currentSlot]),
@@ -245,6 +252,7 @@ namespace Pass
 
 		nvrhi::BindingSetDesc bindingSetDesc;
 		bindingSetDesc.bindings = {
+			nvrhi::BindingSetItem::PushConstants(0, sizeof(SkinningConstants)),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_VertexUpdateBuffer[currentSlot]),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_BoneMatrixBuffer[currentSlot])
 		};
@@ -260,9 +268,10 @@ namespace Pass
 		CheckBindings();
 
 		uint32_t numMeshes = 0;
-		uint32_t vertexCount = 0;
+		uint32_t numBones = 0;
+		uint32_t numGroups = 0;
 
-		if (!PrepareResources(commandList, numMeshes, vertexCount))
+		if (!PrepareResources(commandList, numMeshes, numBones, numGroups))
 			return;
 
 		uint32_t currentSlot = GetRenderer()->GetCurrentSlot();
@@ -270,24 +279,20 @@ namespace Pass
 
 		// --- Pass 0: Bone Matrix Compute ---
 		// Compute M = geometryWorldInverse * boneWorld * skinToBone per bone, store in BoneMatrixBuffer.
-		nvrhi::ComputeState boneState;
-		boneState.pipeline = m_BoneComputePipeline;
-		boneState.bindings = { m_BoneBindingSets[currentSlot] };
-		commandList->setComputeState(boneState);
+		if (numBones > 0) {
+			nvrhi::ComputeState boneState;
+			boneState.pipeline = m_BoneComputePipeline;
+			boneState.bindings = { m_BoneBindingSets[currentSlot] };
+			commandList->setComputeState(boneState);
 
-		uint32_t totalBones = 0;
-		for (auto& [mesh, qm] : queuedMeshes)
-			if ((qm.updateFlags & DirtyFlags::Skin) != DirtyFlags::None)
-				totalBones += mesh->GetBoneCount();
-
-		if (totalBones > 0) {
-			auto boneGroups = Util::Math::DivideRoundUp(totalBones, 64u);
-			commandList->dispatch(boneGroups, numMeshes);
+			const SkinningConstants constants{ numMeshes, numBones };
+			commandList->setPushConstants(&constants, sizeof(constants));
+			commandList->dispatch(Util::Math::DivideRoundUp(numBones, 64u));
 			commandList->commitBarriers();
 		}
 
 		// --- Pass 1: Vertex Skinning ---
-		{
+		if (numGroups > 0) {
 			nvrhi::BindingSetVector bindings = {
 				m_BindingSets[currentSlot],
 				sceneGraph->GetAnimatedPositionDescriptors()->m_DescriptorTable,
@@ -302,8 +307,9 @@ namespace Pass
 			state.bindings = bindings;
 			commandList->setComputeState(state);
 
-			auto vertexGroups = Util::Math::DivideRoundUp(vertexCount, 32u);
-			commandList->dispatch(numMeshes, vertexGroups);
+			const SkinningConstants constants{ numMeshes, numGroups };
+			commandList->setPushConstants(&constants, sizeof(constants));
+			commandList->dispatch(std::min(numGroups, ::Skinning::GroupsPerRow), Util::Math::DivideRoundUp(numGroups, ::Skinning::GroupsPerRow));
 		}
 
 		ClearQueue();

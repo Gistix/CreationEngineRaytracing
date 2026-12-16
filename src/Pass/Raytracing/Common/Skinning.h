@@ -78,7 +78,7 @@ namespace Pass
 		virtual void CreatePipeline() override;
 
 		void QueueUpdate(DirtyFlags updateFlags, SkinnedMesh* mesh);
-		bool PrepareResources(nvrhi::ICommandList* commandList, uint32_t& count, uint32_t& vertexCount);
+		bool PrepareResources(nvrhi::ICommandList* commandList, uint32_t& numMeshes, uint32_t& numBones, uint32_t& numGroups);
 		void ClearQueue();
 
 		void CheckBoneBindings();

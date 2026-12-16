@@ -6,6 +6,8 @@
 #include "include/WaveSize.hlsli"
 #include "include/Vulkan.hlsli"
 
+VK_PUSH_CONSTANT ConstantBuffer<SkinningConstants> PC : register(b0);
+
 StructuredBuffer<VertexUpdateData> UpdateData           : register(t0);
 StructuredBuffer<RowMajorFloat3x4> BoneMatrices               : register(t1);
 
@@ -105,14 +107,32 @@ float4 MatrixToQuaternion(float3x3 m)
     return normalize(q);
 }
 
-WAVE_SIZE(32)
-[numthreads(1, 32, 1)]
-void Main(uint2 DTid : SV_DispatchThreadID)
+// Last mesh whose first group isn't past this one
+uint FindMesh(uint group)
 {
-	const uint meshIndex = DTid.x;
-	const uint vertexIndex = DTid.y;
+	uint first = 0;
+	uint last = PC.NumMeshes;
+	while (last - first > 1)
+	{
+		const uint middle = (first + last) / 2;
+		if (UpdateData[middle].firstGroup <= group)
+			first = middle;
+		else
+			last = middle;
+	}
+	return first;
+}
 
-	VertexUpdateData updateData = UpdateData[meshIndex];
+WAVE_SIZE(32)
+[numthreads(Skinning::GroupSize, 1, 1)]
+void Main(uint2 groupID : SV_GroupID, uint threadIndex : SV_GroupIndex)
+{
+	const uint group = groupID.y * Skinning::GroupsPerRow + groupID.x;
+	if (group >= PC.Count)
+		return;
+
+	VertexUpdateData updateData = UpdateData[FindMesh(group)];
+	const uint vertexIndex = (group - updateData.firstGroup) * Skinning::GroupSize + threadIndex;
 
 	if (vertexIndex >= updateData.vertexCount)
 		return;

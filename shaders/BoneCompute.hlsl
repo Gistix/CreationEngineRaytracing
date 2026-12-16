@@ -1,6 +1,10 @@
 #include "Interop/RowMajorFloat3x4.hlsli"
 #include "Interop/BoneTransform.hlsli"
+#include "Interop/VertexUpdate.hlsli"
 #include "include/WaveSize.hlsli"
+#include "include/Vulkan.hlsli"
+
+VK_PUSH_CONSTANT ConstantBuffer<SkinningConstants> PC : register(b0);
 
 StructuredBuffer<NiTransformPacked> BoneWorlds       : register(t0);
 StructuredBuffer<NiTransformPacked> SkinToBones      : register(t1);
@@ -32,19 +36,37 @@ float3x4 MulAffine(float3x4 a, float3x4 b)
 	return r;
 }
 
+// Last mesh whose first bone isn't past this one
+uint FindMesh(uint bone)
+{
+	uint first = 0;
+	uint last = PC.NumMeshes;
+	while (last - first > 1)
+	{
+		const uint middle = (first + last) / 2;
+		if (MeshHeaders[middle].BoneWorldOffset <= bone)
+			first = middle;
+		else
+			last = middle;
+	}
+	return first;
+}
+
+// One thread per bone
 WAVE_SIZE(32)
 [numthreads(64, 1, 1)]
 void Main(uint3 DTid : SV_DispatchThreadID)
 {
-	const uint globalBoneIndex = DTid.x;
-	const uint meshIndex = DTid.y;
-
-	MeshBoneHeader header = MeshHeaders[meshIndex];
-	if (globalBoneIndex >= header.BoneCount)
+	if (DTid.x >= PC.Count)
 		return;
 
-	const float3x4 boneWorld = NiToAffine(BoneWorlds[header.BoneWorldOffset + globalBoneIndex]);
-	const float3x4 skinToBone = NiToAffine(SkinToBones[header.SkinToBoneOffset + globalBoneIndex]);
+	MeshBoneHeader header = MeshHeaders[FindMesh(DTid.x)];
+	const uint boneIndex = DTid.x - header.BoneWorldOffset;
+	if (boneIndex >= header.BoneCount)
+		return;
+
+	const float3x4 boneWorld = NiToAffine(BoneWorlds[header.BoneWorldOffset + boneIndex]);
+	const float3x4 skinToBone = NiToAffine(SkinToBones[header.SkinToBoneOffset + boneIndex]);
 
 	NiTransformPacked geomInvPacked;
 	geomInvPacked.Rot0_Scale = header.GeomInv_Rot0_Scale;
@@ -55,5 +77,5 @@ void Main(uint3 DTid : SV_DispatchThreadID)
 
 	float3x4 m = MulAffine(MulAffine(geomInv, boneWorld), skinToBone);
 
-	BoneMatricesOut[header.BoneWorldOffset + globalBoneIndex].Value = m;
+	BoneMatricesOut[header.BoneWorldOffset + boneIndex].Value = m;
 }
