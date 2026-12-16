@@ -37,6 +37,6 @@ namespace Pass::Raster::GPUDriven
 	};
 
 	// Main camera from CameraData; Fallout 4 sun cascades and spot light maps from the world ShadowSceneNode.
-	// The caller fits the sun's cascades first (Hooks::UpdateSunShadowCamerasEarly); spot light maps are a frame behind.
+	// The caller fits the shadow cameras first (Hooks::UpdateShadowCamerasEarly).
 	void GatherViews(const CameraData& camera, const RasterSettings& settings, uint2 renderSize, const ShadowTargets& shadowTargets, ViewSet& out);
 }

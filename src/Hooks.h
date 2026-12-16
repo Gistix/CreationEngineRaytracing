@@ -69,9 +69,9 @@ namespace Hooks
 	};
 
 #elif defined(FALLOUT4)
-	// Fits the sun's shadow cascades now if the game has not yet this frame (bCullingBatch off: the game fits them in
-	// DeferredLights, after the raster drew its shadow views), and skips the game's own fit later in the frame.
-	void UpdateSunShadowCamerasEarly();
+	// Fits the shadow cameras of the world's sun and spot lights now, and skips the game's own fit later in the frame:
+	// it runs in DeferredLights, after the raster drew its shadow views (with bCullingBatch on the sun is fitted already).
+	void UpdateShadowCamerasEarly();
 #endif
 
 	void InstallEarly();

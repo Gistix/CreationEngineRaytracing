@@ -430,8 +430,8 @@ namespace Pass::Raster::GPUDriven
 		UpdateSunShadowDepth();
 
 #if defined(FALLOUT4)
-		// The cascade cameras the shadow views are built from must be this frame's
-		Hooks::UpdateSunShadowCamerasEarly();
+		// The shadow cameras the shadow views are built from must be this frame's
+		Hooks::UpdateShadowCamerasEarly();
 #endif
 
 		const auto& camera = *Scene::GetSingleton()->GetCameraData();

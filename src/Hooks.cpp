@@ -1005,6 +1005,45 @@ namespace Hooks
 			static inline bool skipNext = false;
 		};
 
+		// BSShadowFrustumLight::UpdateCamerasI (vtable slot 14): places a spot light's shadow camera, sizes its map by the
+		// distance to the main camera and tests its visibility. DeferredLightsImpl calls it right before rendering the
+		// light, after the raster drew the map.
+		struct SpotUpdateCameras
+		{
+			struct Fit
+			{
+				RE::BSShadowLight* light;
+				bool visible;
+			};
+
+			static bool thunk(RE::BSShadowLight* a_light, void* a_camera)
+			{
+				for (auto& fit : fits) {
+					if (fit.light == a_light) {
+						fit.light = nullptr;
+						return fit.visible;
+					}
+				}
+
+				// Other scenes have cameras of their own
+				if (auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0)) {
+					for (auto& light : shadowSceneNode->shadowLights) {
+						if (light.get() == a_light) {
+							lastCamera = a_camera;
+							break;
+						}
+					}
+				}
+
+				return func(a_light, a_camera);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+
+			static inline void* lastCamera = nullptr;
+			// World lights fitted early this frame, the game's own call takes the result
+			static inline eastl::vector<Fit> fits;
+		};
+
 		// BSShadowDirectionalLight::Render. The raster already put the world sun's cascades into these shadow maps: the
 		// game still runs its render (it builds the matrices the lighting reads) but must not clear them.
 		struct SunRender
@@ -1087,7 +1126,27 @@ namespace Hooks
 		};
 	}
 
-	void UpdateSunShadowCamerasEarly()
+	static void UpdateSpotShadowCamerasEarly()
+	{
+		using Hook = ShadowCasters::SpotUpdateCameras;
+
+		Hook::fits.clear();
+
+		auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+		if (!shadowSceneNode || !Hook::func.address() || !Hook::lastCamera)
+			return;
+
+		for (auto& light : shadowSceneNode->shadowLights) {
+			auto* spot = RE::fallout_cast<RE::BSShadowFrustumLight*>(light.get());
+			if (!spot || !spot->light || !spot->spotConeGeometry || !spot->shadowMapData || !spot->shadowMapData->camera)
+				continue;
+
+			const bool visible = Hook::func(spot, Hook::lastCamera);
+			Hook::fits.push_back({ spot, visible });
+		}
+	}
+
+	static void UpdateSunShadowCamerasEarly()
 	{
 		using Hook = ShadowCasters::SunUpdateCameras;
 
@@ -1105,6 +1164,12 @@ namespace Hooks
 
 		Hook::lastResult = Hook::func(sun, Hook::lastCamera);
 		Hook::skipNext = true;
+	}
+
+	void UpdateShadowCamerasEarly()
+	{
+		UpdateSunShadowCamerasEarly();
+		UpdateSpotShadowCamerasEarly();
 	}
 #endif
 
@@ -1263,6 +1328,10 @@ namespace Hooks
 		{
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShadowDirectionalLight[0] };
 			ShadowCasters::SunUpdateCameras::func = vtbl.write_vfunc(0xE, ShadowCasters::SunUpdateCameras::thunk);
+		}
+		{
+			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::BSShadowFrustumLight[0] };
+			ShadowCasters::SpotUpdateCameras::func = vtbl.write_vfunc(0xE, ShadowCasters::SpotUpdateCameras::thunk);
 		}
 		stl::detour_thunk<ShadowCasters::SunRender>(RE::ID::BSShadowDirectionalLight::Render);
 		stl::detour_thunk<ShadowCasters::ShadowMapViewport>(RE::ID::BSGraphics::RenderTargetManager::SetCurrentViewportForceToRenderTargetDimensions);
