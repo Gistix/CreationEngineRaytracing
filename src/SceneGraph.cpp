@@ -55,6 +55,7 @@ void SceneGraph::Initialize()
 	m_InstanceLightList = Util::CreateStructuredRingBuffer<uint32_t>(device, Constants::INSTANCE_LIGHT_LIST_MAX, "Instance Light List", true);
 	m_InstanceLightCounter = Util::CreateStructuredRingBuffer<uint32_t>(device, 1, "Instance Light Counter", true);
 	m_LightBuffer = Util::CreateStructuredRingBuffer<LightData>(device, Constants::LIGHTS_MAX, "Light Buffer");
+	m_LightRemapBuffer = Util::CreateStructuredRingBuffer<uint2>(device, Constants::LIGHTS_MAX, "Light Remap Buffer");
 
 	m_MeshManager = eastl::make_unique<MeshManager>();
 	m_BLASManager = eastl::make_unique<BLASManager>(device);
@@ -346,14 +347,25 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 
 	uint numLights = 0;
 
+	m_LightUpdate++;
+	m_LightRemapData.fill(uint2{ UINT32_MAX, UINT32_MAX });
+
 	for (auto& [bsLight, light] : m_Lights)
 	{
+		const uint32_t prevIndex = light.m_Index;
+
 		light.m_Active = true;
 		light.m_Index = static_cast<uint16_t>(numLights);
 
 		auto niLight = bsLight->light.get();
 		if (!niLight)
 			continue;
+
+		if (light.m_IndexUpdate != 0 && light.m_IndexUpdate + 1 == m_LightUpdate) {
+			m_LightRemapData[prevIndex].x = numLights;
+			m_LightRemapData[numLights].y = prevIndex;
+		}
+		light.m_IndexUpdate = m_LightUpdate;
 
 		bool isSpotLight = false;
 		RE::TESObjectLIGH* ligh = nullptr;
@@ -480,6 +492,9 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 	}
 
 	commandList->writeBuffer(GetLightBuffer(), m_LightData.data(), numLights * sizeof(LightData));
+
+	if (Scene::GetSingleton()->m_Settings.ReSTIRDI.Enabled)
+		commandList->writeBuffer(GetLightRemapBuffer(), m_LightRemapData.data(), sizeof(m_LightRemapData));
 }
 
 void SceneGraph::OnDestroy(RE::BSTriShape* bsTriShape)

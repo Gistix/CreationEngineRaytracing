@@ -20,6 +20,8 @@ namespace Constants
 
 	static constexpr uint32_t LIGHTS_MAX = 1024;
 
+	static constexpr uint32_t RESTIR_DI_NEIGHBOR_OFFSETS = 8192; // Power of two
+
 	// Global capacity of the per-instance light index list produced on the GPU.
 	static constexpr uint32_t INSTANCE_LIGHT_LIST_MAX = 1u << 20;
 

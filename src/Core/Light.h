@@ -13,6 +13,9 @@ struct Light
 	// Light data index
 	uint16_t m_Index;
 
+	// SceneGraph light update that last assigned m_Index, 0 if never
+	uint64_t m_IndexUpdate = 0;
+
 	// Instances that are affected by the light, calculated from instance node worldBound center + radius and light position + radius
 	eastl::hash_set<BLASCluster*> m_Instances;
 

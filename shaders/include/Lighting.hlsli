@@ -231,24 +231,77 @@ float GetLightSampleWeight(Surface surface, Light light)
     return atten * intensity;
 }
 
-// Get irradiance for point light without BRDF evaluation
-int GetPointLightIrradiance(in InstanceLightData lightData, in Surface surface, out float3 irradiance, out float3 lr, out float dist, inout uint randomSeed)
-{   
+// Unshadowed irradiance of a point or spot light at a position, and the direction and distance to its center
+float3 EvalPointLight(in Light light, in float3 position, out float3 l, out float dist, inout float lightSourceAngle)
+{
+    const bool isLinear = (light.Flags & LightFlags::LinearLight) != 0;
+    light.Color = (half3)PointLightToLinear(light.Color, isLinear);
+
+    l = (light.Position - position);
+    dist = length(l);
+    l /= dist;
+
+    return light.Color * light.Fade * GetAttenuation(light, l, dist, lightSourceAngle);
+}
+
+// Jitters a direction towards a light's center over the light's angular size
+float3 SamplePointLightDirection(in float3 l, in float lightSourceAngle, inout uint randomSeed)
+{
+    // The sampler takes the cone half-angle as a fraction of 90 degrees
+    return TangentToWorld(l, SampleCosineHemisphereScaled(randomSeed, lightSourceAngle * (2.0f / K_PI)));
+}
+
+// Number of point lights that can reach the instance
+uint GetPointLightCount(in InstanceLightData lightData)
+{
 #if defined(GLOBAL_LIGHTS)
-    const uint lightCount = Raytracing.NumLights;
+    return Raytracing.NumLights;
 #else
-    const uint lightCount = lightData.LightCount;
+    return lightData.LightCount;
 #endif
-    
-    if (lightCount == 0)
+}
+
+// Whether a position is inside the range of any of the instance's point lights, they have no effect past it.
+// Long lists aren't searched and count as in range.
+bool IsAnyPointLightInRange(in InstanceLightData lightData, in float3 position)
+{
+    static const uint kMaxSearch = 64;
+
+    const uint lightCount = GetPointLightCount(lightData);
+    if (lightCount > kMaxSearch)
+        return true;
+
+    for (uint i = 0; i < lightCount; i++)
     {
-        irradiance = float3(0, 0, 0);
-        lr = float3(0, 0, 0);
-        dist = 0.0f;
-        return -1;
+#if defined(GLOBAL_LIGHTS)
+        const uint lightID = i;
+#else
+        const uint lightID = InstanceLightList[lightData.LightOffset + i];
+#endif
+        const float dist = length(Lights[lightID].Position - position);
+
+        // Same cutoffs as GetPointAttenuation
+        const bool inRange = (Lights[lightID].Flags & LightFlags::ISL) != 0 ?
+            dist < Lights[lightID].Radius :
+            dist * Lights[lightID].InvRadius < 1.0f;
+
+        if (inRange)
+            return true;
     }
 
-    float lightWeight = float(lightCount);
+    return false;
+}
+
+// Picks one of the instance's point lights, lightWeight is the inverse of its probability.
+// Returns -1 when no light reaches the surface.
+int SelectPointLight(in InstanceLightData lightData, in Surface surface, out float lightWeight, inout uint randomSeed)
+{
+    lightWeight = 0.0f;
+
+    const uint lightCount = GetPointLightCount(lightData);
+
+    if (lightCount == 0)
+        return -1;
 
 #if defined(RIS)
 #   if defined(GLOBAL_LIGHTS)
@@ -286,18 +339,13 @@ int GetPointLightIrradiance(in InstanceLightData lightData, in Surface surface, 
     }
     
     if (totalWeight == 0.0f)
-    {
-        irradiance = float3(0, 0, 0);
-        lr = float3(0, 0, 0);
-        dist = 0.0f;    
         return -1;
-    }
 
     float risWeight = (totalWeight / max(selectedWeight, 1e-7f)) / float(candidateCount);
 
-    lightWeight *= risWeight;
+    lightWeight = float(lightCount) * risWeight;
 
-    Light light = Lights[selectedLightID];
+    return selectedLightID;
 #else
 
     const uint lightIdx = min(uint(Random(randomSeed) * lightCount), lightCount - 1);
@@ -308,28 +356,30 @@ int GetPointLightIrradiance(in InstanceLightData lightData, in Surface surface, 
     const uint lightID = InstanceLightList[lightData.LightOffset + lightIdx];
 #   endif
     
-    Light light = Lights[lightID];
-#endif
+    lightWeight = float(lightCount);
 
-    const bool isLinear = (light.Flags & LightFlags::LinearLight) != 0;
-    light.Color = (half3)PointLightToLinear(light.Color, isLinear);
-
-    lr = (light.Position - surface.Position);
-    dist = length(lr);
-    lr /= dist;
-
-    float lightSourceAngle = 0.005f;
-
-    float atten = GetAttenuation(light, lr, dist, lightSourceAngle);
-    irradiance = light.Color * light.Fade * atten * lightWeight;
-    // The sampler takes the cone half-angle as a fraction of 90 degrees
-    lr = TangentToWorld(lr, SampleCosineHemisphereScaled(randomSeed, lightSourceAngle * (2.0f / K_PI)));
-    
-#if defined(RIS)
-    return selectedLightID;
-#else
     return lightID;
 #endif
+}
+
+// Get irradiance for point light without BRDF evaluation
+int GetPointLightIrradiance(in InstanceLightData lightData, in Surface surface, out float3 irradiance, out float3 lr, out float dist, inout uint randomSeed)
+{
+    irradiance = float3(0, 0, 0);
+    lr = float3(0, 0, 0);
+    dist = 0.0f;
+
+    float lightWeight;
+    const int lightID = SelectPointLight(lightData, surface, lightWeight, randomSeed);
+
+    if (lightID < 0)
+        return -1;
+
+    float lightSourceAngle = 0.005f;
+    irradiance = EvalPointLight(Lights[lightID], surface.Position, lr, dist, lightSourceAngle) * lightWeight;
+    lr = SamplePointLightDirection(lr, lightSourceAngle, randomSeed);
+
+    return lightID;
 }
 
 // Evaluate analytical lights for delta lobes specifically.
@@ -446,7 +496,8 @@ float3 EvalDeltaLobeLighting(in Surface surface, in BRDFContext brdfContext, in 
 // to its unshadowed contribution) plus one towards the point light.
 // Secondary hits: a single shadow ray, towards one candidate (moon/sun, second moon or point light) picked
 // proportionally to its unshadowed contribution.
-float3 EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface surface, in BRDFContext brdfContext, in Instance instance, in StandardBSDF bsdf, inout uint randomSeed, bool isPrimary)
+// evalPointLights is false when ReSTIR DI resolves the point lights of a primary hit instead.
+float3 EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface surface, in BRDFContext brdfContext, in Instance instance, in StandardBSDF bsdf, inout uint randomSeed, bool isPrimary, bool evalPointLights = true)
 {
     const float directionalMult = isPrimary ? 1.0f : Raytracing.Directional;
     const float pointMult = isPrimary ? 1.0f : Raytracing.Point;
@@ -466,10 +517,12 @@ float3 EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface 
         dir1Direct = EvalLight(dir1L, type, feature, surface, brdfContext, bsdf) * dir1Irradiance * directionalMult;
     }
 
-    float3 pointIrradiance;
-    float3 pointDir;
-    float pointDist;
-    int lightIndex = GetPointLightIrradiance(instance.LightData, surface, pointIrradiance, pointDir, pointDist, randomSeed);
+    float3 pointIrradiance = 0.0f;
+    float3 pointDir = 0.0f;
+    float pointDist = 0.0f;
+    int lightIndex = -1;
+    if (evalPointLights)
+        lightIndex = GetPointLightIrradiance(instance.LightData, surface, pointIrradiance, pointDir, pointDist, randomSeed);
 
     float3 pointDirect = 0.0f;
     if (lightIndex >= 0)
@@ -509,7 +562,7 @@ float3 EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface 
     return radiance;
 }
 
-void EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface surface, in BRDFContext brdfContext, in Instance instance, in StandardBSDF bsdf, inout uint randomSeed, bool isPrimary, out float3 outDiffuse, out float3 outSpecular)
+void EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface surface, in BRDFContext brdfContext, in Instance instance, in StandardBSDF bsdf, inout uint randomSeed, bool isPrimary, out float3 outDiffuse, out float3 outSpecular, bool evalPointLights = true)
 {
     const float directionalMult = isPrimary ? 1.0f : Raytracing.Directional;
     const float pointMult = isPrimary ? 1.0f : Raytracing.Point;
@@ -537,10 +590,12 @@ void EvaluateDirectRadiance(in uint16_t type, in uint16_t feature, in Surface su
         dir1Specular *= dir1Irradiance;
     }
 
-    float3 pointIrradiance;
-    float3 pointDir;
-    float pointDist;
-    int lightIndex = GetPointLightIrradiance(instance.LightData, surface, pointIrradiance, pointDir, pointDist, randomSeed);
+    float3 pointIrradiance = 0.0f;
+    float3 pointDir = 0.0f;
+    float pointDist = 0.0f;
+    int lightIndex = -1;
+    if (evalPointLights)
+        lightIndex = GetPointLightIrradiance(instance.LightData, surface, pointIrradiance, pointDir, pointDist, randomSeed);
 
     float3 pointDiffuse = 0.0f;
     float3 pointSpecular = 0.0f;

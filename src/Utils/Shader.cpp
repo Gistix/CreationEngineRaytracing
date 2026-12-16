@@ -83,6 +83,9 @@ namespace Util
 
 				if (settings.ReSTIRGI.Enabled)
 					defines.emplace_back(L"RESTIR_GI");
+
+				if (settings.ReSTIRDI.Enabled)
+					defines.emplace_back(L"RESTIR_DI");
 			}
 
 			return defines;
@@ -140,6 +143,26 @@ namespace Util
 			return defines;
 		}
 
+		eastl::vector<ShaderDefine> GetReSTIRDIDefines(const Settings& settings)
+		{
+			eastl::vector<ShaderDefine> defines = GetRaytracingDefines(settings, false, false);
+
+			defines.emplace_back(L"PATHTRACING", L"1");
+
+			if (settings.GeneralSettings.Denoiser == Denoiser::NRD_Reblur) {
+				defines.emplace_back(L"NRD", L"1");
+				defines.emplace_back(L"NRD_REBLUR", L"1");
+				defines.emplace_back(L"NRD_NORMAL_ENCODING", L"4");
+				defines.emplace_back(L"NRD_ROUGHNESS_ENCODING", L"1");
+			} else if (settings.GeneralSettings.Denoiser == Denoiser::NRD_Relax) {
+				defines.emplace_back(L"NRD", L"1");
+				defines.emplace_back(L"NRD_RELAX", L"1");
+				defines.emplace_back(L"NRD_NORMAL_ENCODING", L"4");
+				defines.emplace_back(L"NRD_ROUGHNESS_ENCODING", L"1");
+			}
+
+			return defines;
+		}
 
 		eastl::vector<ShaderDefine> GetDebugDefines(const Settings& settings)
 		{

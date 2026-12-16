@@ -28,6 +28,7 @@
 #include "Pass/Raytracing/GBuffer.h"
 #include "Pass/Raytracing/PathTracing.h"
 #include "Pass/Raytracing/ReSTIRGIPass.h"
+#include "Pass/Raytracing/ReSTIRDIPass.h"
 #include "Pass/Raytracing/Debug.h"
 #include "Pass/Raster/GBuffer.h"
 #include "Pass/Raster/WaterNormals.h"
@@ -159,7 +160,8 @@ void Scene::UpdateMode(Mode mode)
 		auto sharc = eastl::make_unique<Pass::SHaRC>(renderer, tlasPtr);
 		auto* sharcPtr = sharc.get();
 
-		auto ptPass = eastl::make_unique<Pass::PathTracing>(renderer, tlasPtr, sharcPtr);
+		auto restirDI = eastl::make_unique<Pass::Raytracing::ReSTIRDIPass>(renderer, tlasPtr);
+		auto ptPass = eastl::make_unique<Pass::PathTracing>(renderer, tlasPtr, sharcPtr, restirDI.get());
 		auto restirGI = eastl::make_unique<Pass::Raytracing::ReSTIRGIPass>(renderer, tlasPtr);
 		auto postProcess = eastl::make_unique<Pass::Utility::PostProcess>(renderer, Mode::PathTracing, tlasPtr);
 		auto nrdReblurPass = eastl::make_unique<Pass::NRD::NRDIntegration>(renderer, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR, Mode::PathTracing);
@@ -177,6 +179,7 @@ void Scene::UpdateMode(Mode mode)
 		renderGraph->AddNode({ true, "PathTracing", eastl::move(ptPass) });
 		// After PathTracing: depth culling uses this frame's PT depth (the game depth is a frame old here)
 		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility) });
+		renderGraph->AddNode({ true, "ReSTIRDI", eastl::move(restirDI) });
 		renderGraph->AddNode({ true, "ReSTIRGI", eastl::move(restirGI) });
 		renderGraph->AddNode({ true, "Post Process", eastl::move(postProcess) });
 		renderGraph->AddNode({ true, "NRD Reblur Radiance", eastl::move(nrdReblurPass) });

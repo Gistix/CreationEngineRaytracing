@@ -100,6 +100,11 @@ class SceneGraph
 	eastl::array<LightData, Constants::LIGHTS_MAX> m_LightData;
 	RingBuffer m_LightBuffer;
 
+	// Light index remap between frames: x = previous to current, y = current to previous
+	eastl::array<uint2, Constants::LIGHTS_MAX> m_LightRemapData;
+	RingBuffer m_LightRemapBuffer;
+	uint64_t m_LightUpdate = 0;
+
 	// Mesh slot → InstanceID remap (ByteAddressBuffer, one packed uint32_t per entry: (instanceID << 16) | geometrySlot)
 	eastl::array<uint32_t, Constants::NUM_MESHES_MAX> m_MeshSlotRemapData;
 	RingBuffer m_MeshSlotRemapBuffer;
@@ -240,6 +245,7 @@ public:
 	inline auto& GetAnimatedPositionWriteDescriptors() const { return m_AnimatedPositionWriteDescriptors; }
 
 	nvrhi::IBuffer* GetLightBuffer() const { return m_LightBuffer.current(); }
+	nvrhi::IBuffer* GetLightRemapBuffer() const { return m_LightRemapBuffer.current(); }
 	nvrhi::IBuffer* GetMeshBuffer() const { return m_MeshManager->GetMeshBuffer(); }
 	nvrhi::IBuffer* GetInstanceBuffer() const { return m_InstanceBuffer.current(); }
 	nvrhi::IBuffer* GetInstanceBoundBuffer() const { return m_InstanceBoundBuffer.current(); }

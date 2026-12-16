@@ -1,12 +1,13 @@
 #include "PathTracing.h"
+#include "ReSTIRDIPass.h"
 #include "Renderer.h"
 #include "Scene.h"
 #include "ShaderCache.h"
 
 namespace Pass
 {
-	PathTracing::PathTracing(Renderer* renderer, SceneTLAS* sceneTLAS, SHaRC* sharc)
-		: RenderPass(renderer), m_SceneTLAS(sceneTLAS), m_SHaRC(sharc)
+	PathTracing::PathTracing(Renderer* renderer, SceneTLAS* sceneTLAS, SHaRC* sharc, Raytracing::ReSTIRDIPass* restirDI)
+		: RenderPass(renderer), m_SceneTLAS(sceneTLAS), m_SHaRC(sharc), m_ReSTIRDI(restirDI)
 	{
 		auto device = renderer->GetDevice();
 
@@ -32,6 +33,7 @@ namespace Pass
 
 		m_UseStablePlanes = settings.AdvancedSettings.StablePlanes;
 		m_UseRestirGI = settings.ReSTIRGI.Enabled;
+		m_UseRestirDI = settings.ReSTIRDI.Enabled;
 
 		m_SceneTLAS->GetTopLevelAS().AddListener(this);
 	}
@@ -51,6 +53,7 @@ namespace Pass
 	{
 		m_UseStablePlanes = settings.AdvancedSettings.StablePlanes;
 		m_UseRestirGI = settings.ReSTIRGI.Enabled;
+		m_UseRestirDI = settings.ReSTIRDI.Enabled;
 
 		auto defines = Util::Shader::GetPathTracingDefines(settings, m_SHaRC != nullptr, false);
 
@@ -143,6 +146,9 @@ namespace Pass
 			// ReSTIR GI: Packed primary surface data (ping-pong StructuredBuffer)
 			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(17)); // SurfaceDataBuffer
 		}
+
+		if (m_UseRestirDI)
+			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(18)); // ReSTIR DI surfaces
 
 #if defined(NVAPI)
 		// The NVAPI shader extension slot is D3D12-only; Vulkan uses SPIR-V SER intrinsics.
@@ -387,6 +393,9 @@ namespace Pass
 			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(16, rgi->secondaryGBufferSpecularF0Roughness));
 			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(17, rgi->surfaceDataBuffer));
 		}
+
+		if (m_UseRestirDI)
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(18, m_ReSTIRDI->GetSurfaceDataBuffer()));
 
 #if defined(NVAPI)
 		if (!renderer->IsVulkan() && !m_UseRayQuery)

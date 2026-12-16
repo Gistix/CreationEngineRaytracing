@@ -114,6 +114,7 @@ namespace Pass::Common
 		hashCombine(&settings.WaterSettings, sizeof(settings.WaterSettings));
 		hashCombine(&settings.ExperimentalSettings, sizeof(settings.ExperimentalSettings));
 		hashCombine(&settings.ReSTIRGI, sizeof(settings.ReSTIRGI));
+		hashCombine(&settings.ReSTIRDI, sizeof(settings.ReSTIRDI));
 
 		if (hash != m_PrevSettingsHash) {
 			m_PrevSettingsHash = hash;

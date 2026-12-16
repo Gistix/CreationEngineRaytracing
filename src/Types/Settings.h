@@ -292,6 +292,32 @@ struct ReSTIRGISettings
 	bool EnableFinalMIS = false;
 };
 
+// Resampled direct lighting for point and spot lights at primary hits (path tracing only)
+struct ReSTIRDISettings
+{
+	bool Enabled = false;
+
+	// Temporal
+	int MaxHistoryLength = 20;
+	bool EnablePermutationSampling = true;
+
+	// Spatial
+	int SpatialNumSamples = 2;
+	int DisocclusionNumSamples = 8;
+	float SpatialSamplingRadius = 32.0f;
+
+	// Surface similarity
+	float DepthThreshold = 0.1f;
+	float NormalThreshold = 0.5f;
+
+	// Boiling filter
+	bool EnableBoilingFilter = true;
+	float BoilingFilterStrength = 0.2f;
+
+	// Drops occluded samples from the history: less noise in shadows, but darkens around shadow edges
+	bool DiscardInvisibleSamples = false;
+};
+
 enum struct PTCullMode : uint32_t
 {
 	Disabled = 0,
@@ -359,6 +385,7 @@ struct Settings
 	ReSTIRGISettings ReSTIRGI;
 	DebugSettings DebugSettings;
 	VolumetricSettings VolumetricSettings;
+	ReSTIRDISettings ReSTIRDI;
 };
 
 struct RendererSettings

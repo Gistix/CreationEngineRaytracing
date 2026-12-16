@@ -59,6 +59,47 @@ float3 GetUnderwaterAbsorption()
 #endif
 }
 
+#if defined(RESTIR_DI)
+// ReSTIR DI rebuilds the surface from DISurfaceData, which only covers the base diffuse and specular lobes
+bool IsReSTIRDISupported(in Surface surface, in uint16_t feature)
+{
+    bool supported = feature != Feature::kHairTint &&
+        surface.CoatStrength <= 0.0f &&
+        surface.FuzzWeight <= 0.0f &&
+        surface.DiffTrans <= 0.0f &&
+        surface.SpecTrans <= 0.0f &&
+        !any(surface.TransmissionColor > 0.0f);
+#   if defined(SUBSURFACE_SCATTERING)
+    supported = supported && surface.SubsurfaceData.HasSubsurface == 0;
+#   endif
+#   if defined(GLINT)
+    supported = supported && surface.GlintLogMicrofacetDensity <= 0.0f;
+#   endif
+    return supported;
+}
+
+DISurfaceData MakeDISurface(in Surface surface, in BRDFContext brdfContext, in Instance instance, in uint16_t type, in uint16_t feature, in float3 throughput, inout uint randomSeed)
+{
+    DISurfaceData d;
+    d.posW             = surface.Position;
+    d.packedNormal     = PSD_PackOct(surface.Normal);
+    d.packedGeomNormal = PSD_PackOct(surface.GeomNormal);
+    d.packedFaceNormal = PSD_PackOct(surface.FaceNormal);
+    d.packedViewDir    = PSD_PackOct(brdfContext.ViewDirection);
+    d.diffuseAlbedo    = PSD_PackColor(surface.DiffuseAlbedo);
+    d.specularF0       = PSD_PackColor(surface.F0);
+    d.roughMetallic    = f32tof16(surface.Roughness) | (f32tof16(surface.Metallic) << 16);
+    d.material         = uint(feature) | (uint(type) << 16);
+    d.throughput       = PSD_PackColor(throughput);
+    d.viewDepth        = ScreenToViewDepth(computeClipDepthCameraRelative(surface.CameraRelativePosition), Camera.CameraData);
+    d.pad              = 0;
+
+    const int lightIndex = SelectPointLight(instance.LightData, surface, d.lightWeight, randomSeed);
+    d.lightIndex       = lightIndex < 0 ? DI_INVALID_LIGHT : uint(lightIndex);
+    return d;
+}
+#endif
+
 #if USE_RAY_QUERY
 WAVE_SIZE(32)
 [numthreads(THREAD_GROUP_SIZE, THREAD_GROUP_SIZE, 1)]
@@ -113,6 +154,12 @@ void Main()
     uint surfBufIdx = (Camera.FrameIndex % 2) * (size.x * size.y) + idx.y * size.x + idx.x;
     SurfaceDataBuffer[surfBufIdx] = PSD_Empty();
 #   endif
+#endif
+
+#if defined(RESTIR_DI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
+    // Same for ReSTIR DI
+    const uint diSurfaceIdx = DI_GetSurfaceIndex(idx, size, Camera.FrameIndex, false);
+    DISurfaces[diSurfaceIdx].viewDepth = -1.0f;
 #endif
     
     RayDesc sourceRay = SetupPrimaryRay(idx, size, Camera);
@@ -624,6 +671,7 @@ void Main()
     bool fillInsideWater = false;
     float3 fillWaterAbsorption = float3(0.0f, 0.0f, 0.0f);
     float3 fillPlaneThp = float3(1.0f, 1.0f, 1.0f); // plane's stored throughput, used as initial bounce throughput
+    bool fillIsPrimaryHit = false; // false when the plane starts behind a mirror or glass
     float fillSceneLength = 0;
     {
         float3 fillRayOrigin, fillRayDir, fillThp;
@@ -699,6 +747,7 @@ void Main()
         AdjustShadingNormal(sourceSurface, sourceBRDFContext, true, false);
         sourceBSDF = StandardBSDF::make(sourceSurface, sourceSurface.Normal, sourceBRDFContext.ViewDirection, sourceIsEnter);
         fillPlaneThp = fillThp;
+        fillIsPrimaryHit = fillVertexIndex == 1;
 #if defined(NRD)
         depthVS = ScreenToViewDepth(computeClipDepthCameraRelative(sourceSurface.CameraRelativePosition), Camera.CameraData);
 #endif
@@ -777,6 +826,31 @@ void Main()
     return;
 #endif     
     
+    // Point lights of supported primary hits are resolved by the ReSTIR DI pass, which adds them to the output
+    bool evalPointLights = true;
+#if defined(RESTIR_DI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
+    {
+#   if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
+        const bool diPrimaryHit = fillIsPrimaryHit;
+        const float3 diThroughput = fillPlaneThp;
+#   else
+        const bool diPrimaryHit = true;
+        const float3 diThroughput = Camera.IsUnderwater != 0 ? exp(-underwaterAbsorption * sourcePayload.hitDistance) : float3(1.0f, 1.0f, 1.0f);
+#   endif
+        const bool diNonDelta = (sourceBSDF.GetLobes(sourceSurface) & (uint)LobeType::NonDelta) != 0;
+        // With a single light there is nothing to resample, it's always the one picked
+        const bool diManyLights = GetPointLightCount(sourceInstance.LightData) > 1;
+
+        if (diPrimaryHit && diManyLights && diNonDelta && IsReSTIRDISupported(sourceSurface, sourceMaterial.Feature))
+        {
+            // Instances list every light touching their bounds, most don't reach every pixel
+            if (IsAnyPointLightInRange(sourceInstance.LightData, sourceSurface.Position))
+                DISurfaces[diSurfaceIdx] = MakeDISurface(sourceSurface, sourceBRDFContext, sourceInstance, sourceMaterial.Type, sourceMaterial.Feature, diThroughput, randomSeed);
+            evalPointLights = false;
+        }
+    }
+#endif
+
     // Handle direct lighting, with special treatment for delta lobes.
     // For non-delta lobes: standard NEE (EvaluateDirectRadiance) evaluates BSDF at sampled light directions.
     // For delta lobes: EvalDeltaLobeLighting checks if delta reflection/refraction directions fall within
@@ -805,7 +879,7 @@ void Main()
             }
             else
 #endif
-                EvaluateDirectRadiance(sourceMaterial.Type, sourceMaterial.Feature, sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true, directDiffuse, directSpecular);
+                EvaluateDirectRadiance(sourceMaterial.Type, sourceMaterial.Feature, sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true, directDiffuse, directSpecular, evalPointLights);
         }
         
         // Delta lobe lighting: check if delta reflection/refraction directions see any analytical lights.
@@ -834,7 +908,7 @@ void Main()
             }
             else
 #endif
-                direct += EvaluateDirectRadiance(sourceMaterial.Type, sourceMaterial.Feature, sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true);
+                direct += EvaluateDirectRadiance(sourceMaterial.Type, sourceMaterial.Feature, sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true, evalPointLights);
         }
         
         // Delta lobe lighting: check if delta reflection/refraction directions see any analytical lights.

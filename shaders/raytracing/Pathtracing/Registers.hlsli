@@ -7,6 +7,7 @@
 #include "interop/RaytracingData.hlsli"
 #include "interop/SharedData.hlsli"
 #include "interop/PackedSurfaceData.hlsli"
+#include "interop/DISurfaceData.hlsli"
 
 #include "interop/Vertex.hlsli"
 #include "interop/Triangle.hlsli"
@@ -71,6 +72,11 @@ VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> SecondaryGBufSpecularRough  : r
 
 // ReSTIR GI: Packed primary surface data (ping-pong StructuredBuffer)
 RWStructuredBuffer<PackedSurfaceData>       SurfaceDataBuffer           : register(u17);
+#   endif
+
+#   if defined(RESTIR_DI)
+// ReSTIR DI: primary surface and light candidate (ping-pong StructuredBuffer)
+RWStructuredBuffer<DISurfaceData>           DISurfaces                  : register(u18);
 #   endif
 #endif
 

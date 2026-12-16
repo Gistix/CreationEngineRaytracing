@@ -17,6 +17,8 @@
 
 namespace Pass
 {
+	namespace Raytracing { class ReSTIRDIPass; }
+
 	class PathTracing : public RenderPass, ITLASUpdateListener
 	{
 		// Reference mode (original single-pass) pipeline
@@ -49,15 +51,18 @@ namespace Pass
 
 		SHaRC* m_SHaRC;
 
+		Raytracing::ReSTIRDIPass* m_ReSTIRDI;
+
 		eastl::vector<ShaderDefine> m_Defines;
 
 		eastl::array<bool, Constants::MAX_FRAMES_IN_FLIGHT> m_BindingSetDirty {};
 		bool m_UseStablePlanes = false;  // Toggle for stable planes vs reference mode
 		bool m_UseRestirGI = false;
+		bool m_UseRestirDI = false;
 		bool m_UseRayQuery = true;  // Backend snapshot used by the current layout/pipeline (see Renderer::UseRayQuery)
 	public:
 		void SceneTexturesChanged() override { m_BindingSetDirty.fill(true); }
-		PathTracing(Renderer* renderer, SceneTLAS* m_SceneTLAS, SHaRC* sharc);
+		PathTracing(Renderer* renderer, SceneTLAS* m_SceneTLAS, SHaRC* sharc, Raytracing::ReSTIRDIPass* restirDI);
 
 		virtual void Initialize() override;
 
