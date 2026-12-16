@@ -238,8 +238,8 @@ namespace Util
 					if (walk == Walk::kShadowCaster)
 						return CullMode::kSkip;
 
-					// The sun cascades CERT renders are still fitted to the game's shadow receiver bounds
-					return collectsBounds ? CullMode::kTest : CullMode::kSkip;
+					// The result also sets the object's visibility flag and calls its visibility callbacks
+					return CullMode::kTest;
 				}
 
 				return CullMode::kNone;

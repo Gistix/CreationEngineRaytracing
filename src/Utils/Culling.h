@@ -39,7 +39,7 @@ namespace Util
 			{
 				kNone,  // Original
 				kSkip,  // Culled geometry skips its test, counts as visible
-				kTest   // Culled geometry is tested, only for the shadow receiver bounds
+				kTest   // Culled geometry is tested, for the object's visibility and the shadow receiver bounds
 			};
 
 			CullMode GetCullMode(Walk walk, bool collectsBounds);
