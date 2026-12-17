@@ -445,6 +445,23 @@ namespace Pass::NRD
 		UpdateSettings(settings);
 	}
 
+	static void SetRelaxHistoryLength(nrd::RelaxSettings& relaxSettings, uint32_t diffuseMaxFrames, uint32_t specularMaxFrames, uint32_t historyFixFrames)
+	{
+		// The slow history is clamped to the fast one, with fewer frames than this it's too noisy and the output boils
+		constexpr uint32_t kMinFastFrames = 6;
+
+		const uint32_t diffuseFastFrames = eastl::min(eastl::max(diffuseMaxFrames / 6, kMinFastFrames), diffuseMaxFrames - 1);
+		const uint32_t specularFastFrames = eastl::min(eastl::max(specularMaxFrames / 6, kMinFastFrames), specularMaxFrames - 1);
+
+		relaxSettings.diffuseMaxAccumulatedFrameNum = diffuseMaxFrames;
+		relaxSettings.specularMaxAccumulatedFrameNum = specularMaxFrames;
+		relaxSettings.diffuseMaxFastAccumulatedFrameNum = diffuseFastFrames;
+		relaxSettings.specularMaxFastAccumulatedFrameNum = specularFastFrames;
+
+		// Must be [0; 3] and less than the fast history
+		relaxSettings.historyFixFrameNum = eastl::min(eastl::min(historyFixFrames, 3u), eastl::min(diffuseFastFrames, specularFastFrames) - 1);
+	}
+
 	void NRDIntegration::UpdateSettings(const Settings& settings)
 	{
 		auto& commonSettings = settings.NRDSettings;
@@ -460,12 +477,7 @@ namespace Pass::NRD
 				nrd::GetMaxAccumulatedFrameNum(relaxSettings.specularAccumulationSeconds, smoothedFPS),
 				4u, nrd::RELAX_MAX_HISTORY_FRAME_NUM);
 
-			m_RelaxSettings.diffuseMaxAccumulatedFrameNum = diffuseMaxFrames;
-			m_RelaxSettings.specularMaxAccumulatedFrameNum = specularMaxFrames;
-			m_RelaxSettings.diffuseMaxFastAccumulatedFrameNum =
-				eastl::clamp(diffuseMaxFrames / 6, 2u, diffuseMaxFrames - 1);
-			m_RelaxSettings.specularMaxFastAccumulatedFrameNum =
-				eastl::clamp(specularMaxFrames / 6, 2u, specularMaxFrames - 1);
+			SetRelaxHistoryLength(m_RelaxSettings, diffuseMaxFrames, specularMaxFrames, commonSettings.historyFixFrameNum);
 
 			m_RelaxSettings.antilagSettings.accelerationAmount = eastl::clamp(relaxSettings.antilagAccelerationAmount, 0.0f, 1.0f);
 			m_RelaxSettings.antilagSettings.spatialSigmaScale = eastl::max(relaxSettings.antilagSpatialSigmaScale, 0.0f);
@@ -479,7 +491,6 @@ namespace Pass::NRD
 			m_RelaxSettings.normalEdgeStoppingRelaxation = eastl::max(relaxSettings.normalEdgeStoppingRelaxation, 0.0f);
 			m_RelaxSettings.roughnessEdgeStoppingRelaxation = eastl::max(relaxSettings.roughnessEdgeStoppingRelaxation, 0.0f);
 
-			m_RelaxSettings.historyFixFrameNum = eastl::min(commonSettings.historyFixFrameNum, 3u);
 			m_RelaxSettings.historyFixBasePixelStride = eastl::max(commonSettings.historyFixBasePixelStride, 1u);
 			m_RelaxSettings.historyFixAlternatePixelStride = eastl::max(commonSettings.historyFixAlternatePixelStride, 1u);
 			m_RelaxSettings.fastHistoryClampingSigmaScale = eastl::clamp(commonSettings.fastHistoryClampingSigmaScale, 1.0f, 3.0f);
@@ -558,12 +569,7 @@ namespace Pass::NRD
 
 			if (m_RelaxSettings.diffuseMaxAccumulatedFrameNum != diffuseMaxFrames ||
 				m_RelaxSettings.specularMaxAccumulatedFrameNum != specularMaxFrames) {
-				m_RelaxSettings.diffuseMaxAccumulatedFrameNum = diffuseMaxFrames;
-				m_RelaxSettings.specularMaxAccumulatedFrameNum = specularMaxFrames;
-				m_RelaxSettings.diffuseMaxFastAccumulatedFrameNum =
-					eastl::clamp(diffuseMaxFrames / 6, 2u, diffuseMaxFrames - 1);
-				m_RelaxSettings.specularMaxFastAccumulatedFrameNum =
-					eastl::clamp(specularMaxFrames / 6, 2u, specularMaxFrames - 1);
+				SetRelaxHistoryLength(m_RelaxSettings, diffuseMaxFrames, specularMaxFrames, Scene::GetSingleton()->m_Settings.NRDSettings.historyFixFrameNum);
 				m_SettingsDirty = true;
 			}
 		}

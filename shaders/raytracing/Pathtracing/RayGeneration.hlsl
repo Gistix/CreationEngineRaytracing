@@ -1576,8 +1576,7 @@ void Main()
     diffHitDist *= diffPathNum > 0 ? 1.0f / float(diffPathNum) : 0.0f;
     diffuseRadiance /= MAX_SAMPLES;
     specularRadiance /= MAX_SAMPLES;
-    diffHitDist = max(diffHitDist, 1e-6f);
-    specHitDist = max(specHitDist, 1e-6f);
+    // A lobe that was not sampled must stay at exactly 0, NRD reconstructs its hit distance from the neighbours
 #else
     radiance /= MAX_SAMPLES;
 #endif        

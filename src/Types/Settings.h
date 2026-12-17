@@ -110,8 +110,9 @@ struct NRDRelaxSettings
 {
 	// Accumulation time in seconds (per NRD best practices: accumulate in seconds, not frames).
 	// Converted to max accumulated frames dynamically based on smoothed FPS.
-	float diffuseAccumulationSeconds = 0.33f;
-	float specularAccumulationSeconds = 0.25f;
+	// Shorter times boil at low frame rates, 0.8 s is close to REBLUR's 30 frames at 36 FPS.
+	float diffuseAccumulationSeconds = 0.8f;
+	float specularAccumulationSeconds = 0.8f;
 
 	// [0; RELAX_MAX_HISTORY_FRAME_NUM] - maximum number of linearly accumulated frames
 	uint32_t diffuseMaxAccumulatedFrameNum = 30;
@@ -126,8 +127,8 @@ struct NRDRelaxSettings
 	float diffusePhiLuminance = 2.0f;
 	float specularPhiLuminance = 1.0f;
 
-	// [2; 8] - number of iterations for A-Trous wavelet transform (default 4 to compensate for shorter temporal history)
-	uint32_t atrousIterationNum = 4;
+	// [2; 8] - number of iterations for A-Trous wavelet transform
+	uint32_t atrousIterationNum = 5;
 
 	// (>= 0) - how much variance we inject to specular if reprojection confidence is low
 	float specularVarianceBoost = 0.0f;
@@ -142,7 +143,7 @@ struct NRDRelaxSettings
 	bool enableRoughnessEdgeStopping = true;
 
 	// Antilag settings (accelerates slow history toward fast history on motion/deltas)
-	float antilagAccelerationAmount = 0.4f;
+	float antilagAccelerationAmount = 0.3f;
 	float antilagSpatialSigmaScale = 4.5f;
 	float antilagTemporalSigmaScale = 0.5f;
 	float antilagResetAmount = 0.5f;
