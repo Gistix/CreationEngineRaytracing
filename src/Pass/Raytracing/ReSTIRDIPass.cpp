@@ -46,7 +46,7 @@ namespace Pass::Raytracing
 			sizeof(ReSTIRDIData), "ReSTIR DI Data", Constants::MAX_CB_VERSIONS));
 
 		const auto& settings = Scene::GetSingleton()->m_Settings;
-		m_Defines = Util::Shader::GetReSTIRDIDefines(settings);
+		m_Defines = Util::Shader::GetReSTIRDefines(settings);
 		m_Enabled = settings.ReSTIRDI.Enabled;
 
 		m_SceneTLAS->GetTopLevelAS().AddListener(this);
@@ -79,8 +79,8 @@ namespace Pass::Raytracing
 
 	void ReSTIRDIPass::CreateNeighborOffsets(nvrhi::ICommandList* commandList)
 	{
-		eastl::vector<uint8_t> offsets(Constants::RESTIR_DI_NEIGHBOR_OFFSETS * 2);
-		rtxdi::FillNeighborOffsetBuffer(offsets.data(), Constants::RESTIR_DI_NEIGHBOR_OFFSETS);
+		eastl::vector<uint8_t> offsets(Constants::RESTIR_NEIGHBOR_OFFSETS * 2);
+		rtxdi::FillNeighborOffsetBuffer(offsets.data(), Constants::RESTIR_NEIGHBOR_OFFSETS);
 
 		nvrhi::BufferDesc desc;
 		desc.byteSize = offsets.size();
@@ -212,7 +212,7 @@ namespace Pass::Raytracing
 	{
 		m_Enabled = settings.ReSTIRDI.Enabled;
 
-		auto defines = Util::Shader::GetReSTIRDIDefines(settings);
+		auto defines = Util::Shader::GetReSTIRDefines(settings);
 		if (defines != m_Defines) {
 			m_Defines = defines;
 
@@ -336,7 +336,7 @@ namespace Pass::Raytracing
 
 		ReSTIRDIData data{};
 		data.reservoirBufferParams = rtxdi::CalculateReservoirBufferParameters(maxResolution.x, maxResolution.y, rtxdi::CheckerboardMode::Off);
-		data.runtimeParams.neighborOffsetMask = Constants::RESTIR_DI_NEIGHBOR_OFFSETS - 1;
+		data.runtimeParams.neighborOffsetMask = Constants::RESTIR_NEIGHBOR_OFFSETS - 1;
 		data.runtimeParams.frameIndex = frameIndex32;
 
 		data.boilingFilterParams.enableBoilingFilter = settings.EnableBoilingFilter;

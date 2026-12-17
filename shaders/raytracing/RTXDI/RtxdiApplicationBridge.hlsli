@@ -6,20 +6,23 @@
 //   ReSTIR GI reads it back and reconstructs Surface + BRDFContext for BRDF eval.
 //   NO GBuffer reconstruction heuristics.
 
-#include "ReSTIRGI/Registers.hlsli"
-#if defined(SKYRIM)
-#   include "interop/Material/Skyrim/LightingMaterialData.hlsli"
-#elif defined(FALLOUT4)
-#   include "interop/Material/Fallout4/LightingMaterialData.hlsli"
-#endif
+#include "raytracing/RTXDI/ReSTIRGI/Registers.hlsli"
 
-// Include advanced settings for DIFFUSE_MODE defaults
-#include "raytracing/include/AdvancedSettings.hlsli"
+#include "include/Common.hlsli"
+#include "raytracing/include/Common.hlsli"
+#include "include/WaveSize.hlsli"
+#include "raytracing/include/Payload.hlsli"
+#include "raytracing/include/Geometry.hlsli"
 
-// Full BSDF system
-#include "raytracing/include/Materials/BSDF.hlsli"
-#include "include/Common/Color.hlsli"
-#include "raytracing/include/RayOffset.hlsli"
+#include "raytracing/include/Materials/TexLODHelpers.hlsli"
+
+#include "include/Surface.hlsli"
+#include "include/SurfaceMaker.hlsli"
+
+#include "include/Lighting.hlsli"
+
+#include "raytracing/include/Transparency.hlsli"
+#include "raytracing/include/Rays.hlsli"
 
 // RTXDI types
 #include <Rtxdi/GI/Reservoir.hlsli>
@@ -48,6 +51,13 @@ struct RAB_Surface
         return bsdf.Eval(wiLocal, woLocal);
     }
 
+    void EvalDiffuseAndSpecular(float3 wo, out float3 diffuse, out float3 specular)
+    {
+        float3 wi = brdfContext.ViewDirection;
+        DefaultBSDF bsdf = DefaultBSDF::make(surface.Normal, wi, surface, true);
+        bsdf.EvalDiffuseAndSpecular(surface.ToLocal(wi), surface.ToLocal(wo), diffuse, specular);
+    }
+
     // Evaluate BSDF with roughness clamped to a minimum value.
     // Used for roughness-aware MIS weight computation in final shading.
     float4 EvalRoughnessClamp(float minRoughness, float3 wo)
@@ -69,7 +79,7 @@ static const float RAB_BACKGROUND_DEPTH = 1e4f;
 // ---------------------------------------------------------------------------
 Surface PSD_UnpackToSurface(PackedSurfaceData d)
 {
-    Surface s;
+    Surface s = (Surface)0;
     s.Primary      = true;
     s.Position     = d.posW;
     s.Normal       = PSD_UnpackOct(d.packedNormal);
@@ -110,6 +120,7 @@ Surface PSD_UnpackToSurface(PackedSurfaceData d)
     s.CoatTangent        = s.Tangent;
     s.CoatBitangent      = s.Bitangent;
     s.MipLevel           = 0;
+    s.PositionError      = CalculatePositionError(d.posW);
 
     return s;
 }
@@ -179,6 +190,23 @@ bool RAB_IsHairSurface(RAB_Surface rab)
 bool RAB_IsUnsupportedGISurface(RAB_Surface rab)
 {
     return RAB_IsHairSurface(rab) || rab.hasSpecularTransmission;
+}
+
+// The path tracer's sample of this pixel. Empty (pdf of zero) samples don't count towards the history.
+RTXDI_GIReservoir LoadInitialReservoir(uint2 pixelPosition)
+{
+    const float4 radiancePdf = SecondaryRadiance[pixelPosition];
+    if (radiancePdf.w <= 0.0f)
+        return RTXDI_EmptyGIReservoir();
+
+    const float4 positionNormal = SecondaryPositionNormal[pixelPosition];
+    return RTXDI_MakeGIReservoir(positionNormal.xyz, PSD_UnpackOct(asuint(positionNormal.w)), radiancePdf.xyz, radiancePdf.w);
+}
+
+// xy = motion in pixels, z = linear view depth delta
+float3 LoadMotion(uint2 pixelPosition)
+{
+    return MotionVectors[pixelPosition].xyz * float3(Camera.RenderSize, 1.0f);
 }
 
 float RAB_GetSurfaceLinearDepth(RAB_Surface rab)
@@ -259,48 +287,41 @@ float RAB_GetGISampleTargetPdfForSurface(float3 samplePosition, float3 sampleRad
 }
 
 // ---------------------------------------------------------------------------
-// Jacobian validation (following RTXPT: reject > 10 or < 1/10, clamp to [1/3, 3])
+// Jacobian validation (following RTXPT: reject > 10 or < 1/10, clamp to 3).
+// Unlike RTXPT there is no lower clamp: it adds energy on every reuse, which builds up to fireflies.
 // ---------------------------------------------------------------------------
 bool RAB_ValidateGISampleWithJacobian(inout float jacobian)
 {
     if (jacobian > 10.0 || jacobian < 1.0 / 10.0)
         return false;
 
-    jacobian = clamp(jacobian, 1.0 / 3.0, 3.0);
+    jacobian = min(jacobian, 3.0);
     return true;
 }
 
 // ---------------------------------------------------------------------------
-// Visibility ray setup following RTXPT's pattern
+// Visibility between a surface and a sample, alpha tested like the path tracer's shadow rays
 // ---------------------------------------------------------------------------
+float3 GetSampleVisibility(RAB_Surface rab, float3 samplePosition, inout uint randomSeed)
+{
+    const bool behindSurface = dot(samplePosition - rab.surface.Position, rab.surface.FaceNormal) < 0.0f;
+    const float3 origin = OffsetRay(rab.surface.Position, rab.surface.FaceNormal, rab.surface.PositionError, behindSurface);
+
+    const float3 toSample = samplePosition - origin;
+    const float dist = length(toSample);
+
+    // Stop short of the sample's own surface. World positions are only precise to about a hundredth of a unit.
+    const float tmax = dist - max(dist * 0.002f, 0.05f);
+    if (tmax <= 0.0f)
+        return 1.0f;
+
+    return TraceRayShadowFromPoint(Scene, origin, toSample / dist, 0.0f, tmax, RAY_FLAG_NONE, randomSeed);
+}
+
 bool RAB_GetConservativeVisibility(RAB_Surface rab, float3 samplePosition)
 {
-    float3 toSample = samplePosition - rab.surface.Position;
-    float dist = length(toSample);
-
-    if (dist < 1e-4)
-        return true;
-
-    bool behindSurface = dot(toSample, rab.surface.FaceNormal) < 0;
-    float3 origin = OffsetRayAlt(rab.surface.Position, rab.surface.FaceNormal, behindSurface);
-
-    float3 offsetToSample = samplePosition - origin;
-    float offsetDist = length(offsetToSample);
-
-    if (offsetDist < 1e-4)
-        return true;
-
-    RayDesc ray;
-    ray.Origin    = origin;
-    ray.Direction = offsetToSample / offsetDist;
-    ray.TMin      = 0.0;
-    ray.TMax      = max(0.0, offsetDist - 0.001);
-
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER> rayQuery;
-    rayQuery.TraceRayInline(SceneBVH, RAY_FLAG_CULL_NON_OPAQUE, 0xFF, ray);
-    rayQuery.Proceed();
-
-    return rayQuery.CommittedStatus() == COMMITTED_NOTHING;
+    uint randomSeed = asuint(samplePosition.x) ^ reversebits(asuint(samplePosition.y)) ^ Camera.FrameIndex;
+    return any(GetSampleVisibility(rab, samplePosition, randomSeed) > 0.0f);
 }
 
 bool RAB_GetTemporalConservativeVisibility(RAB_Surface surface, RAB_Surface temporalSurface, float3 samplePosition)

@@ -143,7 +143,7 @@ namespace Util
 			return defines;
 		}
 
-		eastl::vector<ShaderDefine> GetReSTIRDIDefines(const Settings& settings)
+		eastl::vector<ShaderDefine> GetReSTIRDefines(const Settings& settings)
 		{
 			eastl::vector<ShaderDefine> defines = GetRaytracingDefines(settings, false, false);
 

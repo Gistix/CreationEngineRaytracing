@@ -17,7 +17,11 @@
 
 namespace Pass
 {
-	namespace Raytracing { class ReSTIRDIPass; }
+	namespace Raytracing
+	{
+		class ReSTIRDIPass;
+		class ReSTIRGIPass;
+	}
 
 	class PathTracing : public RenderPass, ITLASUpdateListener
 	{
@@ -52,6 +56,7 @@ namespace Pass
 		SHaRC* m_SHaRC;
 
 		Raytracing::ReSTIRDIPass* m_ReSTIRDI;
+		Raytracing::ReSTIRGIPass* m_ReSTIRGI;
 
 		eastl::vector<ShaderDefine> m_Defines;
 
@@ -62,7 +67,7 @@ namespace Pass
 		bool m_UseRayQuery = true;  // Backend snapshot used by the current layout/pipeline (see Renderer::UseRayQuery)
 	public:
 		void SceneTexturesChanged() override { m_BindingSetDirty.fill(true); }
-		PathTracing(Renderer* renderer, SceneTLAS* m_SceneTLAS, SHaRC* sharc, Raytracing::ReSTIRDIPass* restirDI);
+		PathTracing(Renderer* renderer, SceneTLAS* m_SceneTLAS, SHaRC* sharc, Raytracing::ReSTIRDIPass* restirDI, Raytracing::ReSTIRGIPass* restirGI);
 
 		virtual void Initialize() override;
 

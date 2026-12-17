@@ -1,13 +1,14 @@
 #include "PathTracing.h"
 #include "ReSTIRDIPass.h"
+#include "ReSTIRGIPass.h"
 #include "Renderer.h"
 #include "Scene.h"
 #include "ShaderCache.h"
 
 namespace Pass
 {
-	PathTracing::PathTracing(Renderer* renderer, SceneTLAS* sceneTLAS, SHaRC* sharc, Raytracing::ReSTIRDIPass* restirDI)
-		: RenderPass(renderer), m_SceneTLAS(sceneTLAS), m_SHaRC(sharc), m_ReSTIRDI(restirDI)
+	PathTracing::PathTracing(Renderer* renderer, SceneTLAS* sceneTLAS, SHaRC* sharc, Raytracing::ReSTIRDIPass* restirDI, Raytracing::ReSTIRGIPass* restirGI)
+		: RenderPass(renderer), m_SceneTLAS(sceneTLAS), m_SHaRC(sharc), m_ReSTIRDI(restirDI), m_ReSTIRGI(restirGI)
 	{
 		auto device = renderer->GetDevice();
 
@@ -136,16 +137,8 @@ namespace Pass
 			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(12));
 		}
 
-		if (m_UseRestirGI) {
-			// ReSTIR GI: Secondary G-Buffer UAVs
-			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(13)); // SecondaryGBufPositionNormal
-			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(14)); // SecondaryGBufRadiance
-			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(15)); // SecondaryGBufDiffuseAlbedo
-			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(16)); // SecondaryGBufSpecularRough
-
-			// ReSTIR GI: Packed primary surface data (ping-pong StructuredBuffer)
-			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(17)); // SurfaceDataBuffer
-		}
+		if (m_UseRestirGI)
+			Raytracing::ReSTIRGIPass::AddPathTracerBindings(globalBindingLayoutDesc);
 
 		if (m_UseRestirDI)
 			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(18)); // ReSTIR DI surfaces
@@ -383,16 +376,8 @@ namespace Pass
 			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(12, sp->stableRadiance));
 		}
 
-		if (m_UseRestirGI) {
-			auto* rgi = renderer->GetReSTIRGIResources();
-
-			// ReSTIR GI: Secondary G-Buffer UAVs
-			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(13, rgi->secondaryGBufferPositionNormal));
-			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(14, rgi->secondaryGBufferRadiance));
-			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(15, rgi->secondaryGBufferDiffuseAlbedo));
-			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(16, rgi->secondaryGBufferSpecularF0Roughness));
-			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(17, rgi->surfaceDataBuffer));
-		}
+		if (m_UseRestirGI)
+			m_ReSTIRGI->AddPathTracerBindings(bindingSetDesc);
 
 		if (m_UseRestirDI)
 			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(18, m_ReSTIRDI->GetSurfaceDataBuffer()));

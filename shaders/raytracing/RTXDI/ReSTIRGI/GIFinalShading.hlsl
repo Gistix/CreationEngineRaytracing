@@ -1,13 +1,19 @@
 // ReSTIR GI Final Shading Compute Shader
-// Reads the final GI reservoir and applies the indirect illumination to the output.
+// Shades the final GI reservoir and adds the result to the path tracer's output.
 
-#include "../RtxdiApplicationBridge.hlsli"
-#include <Rtxdi/GI/Reservoir.hlsli>
-#include "include/ColorConversions.hlsli"
-#include "include/WaveSize.hlsli"
+#include "raytracing/RTXDI/RtxdiApplicationBridge.hlsli"
+
+#if defined(NRD)
+#   include "include/NRD.hlsli"
+#endif
+
+#include "raytracing/RTXDI/AddRadiance.hlsli"
 
 static const float kMaxBrdfValue = 1e4;
 static const float kMISRoughness = 0.2;
+
+// Decorrelates alpha testing from the path tracer's, which uses the plain frame index
+static const uint kSeedSalt = 0x2545F491u;
 
 float GetMISWeight(float3 roughBrdf, float3 trueBrdf)
 {
@@ -19,99 +25,67 @@ float GetMISWeight(float3 roughBrdf, float3 trueBrdf)
 
 WAVE_SIZE(32)
 [numthreads(8, 8, 1)]
-void Main(uint2 GlobalIndex : SV_DispatchThreadID)
+void Main(uint2 idx : SV_DispatchThreadID)
 {
-    if (any(GlobalIndex >= Camera.RenderSize))
-        return;
+    const RTXDI_GIParameters giParams = ReSTIRGI.giParams;
 
-    const RTXDI_GIParameters giParams = g_ReSTIRGI.giParams;
-    const RTXDI_RuntimeParameters runtimeParams = g_ReSTIRGI.runtimeParams;
-
-    RAB_Surface rab = RAB_GetGBufferSurface(GlobalIndex, false);
-
+    // Empty when out of bounds
+    const RAB_Surface rab = RAB_GetGBufferSurface(idx, false);
     if (!RAB_IsSurfaceValid(rab))
         return;
 
-    if (RAB_IsUnsupportedGISurface(rab))
-        return;
+    const bool finalMIS = giParams.finalShadingParams.enableFinalMIS;
 
-    // Load the final reservoir
-    RTXDI_GIReservoir finalReservoir = RTXDI_LoadGIReservoir(
+    float3 diffuse = 0.0f;
+    float3 specular = 0.0f;
+
+    const RTXDI_GIReservoir finalReservoir = RTXDI_LoadGIReservoir(
         giParams.reservoirBufferParams,
-        GlobalIndex,
+        idx,
         giParams.bufferIndices.finalShadingInputBufferIndex);
 
-    if (!RTXDI_IsValidGIReservoir(finalReservoir))
-        return;
-
-    // Reconstruct initial reservoir from secondary surface data
-    RTXDI_GIReservoir initialReservoir = RTXDI_EmptyGIReservoir();
+    if (RTXDI_IsValidGIReservoir(finalReservoir) && finalReservoir.weightSum > 0.0f)
     {
-        float4 posNormal = SecondaryPositionNormal[GlobalIndex];
-        float4 radPdf = SecondaryRadiance[GlobalIndex];
-        if (radPdf.w > 0)
+        float3 radiance = finalReservoir.radiance * finalReservoir.weightSum;
+
+        if (giParams.finalShadingParams.enableFinalVisibility)
         {
-            float3 sampleNormal = DecodeNormal(half2(
-                f16tof32(asuint(posNormal.w) & 0xFFFF),
-                f16tof32(asuint(posNormal.w) >> 16)));
-            initialReservoir = RTXDI_MakeGIReservoir(posNormal.xyz, sampleNormal, radPdf.xyz, radPdf.w);
+            uint randomSeed = InitRandomSeed(idx, Camera.RenderSize, Camera.FrameIndex ^ kSeedSalt);
+            radiance *= GetSampleVisibility(rab, finalReservoir.position, randomSeed);
         }
+
+        const float3 L = normalize(finalReservoir.position - rab.surface.Position);
+
+        float3 finalDiffuse, finalSpecular;
+        rab.EvalDiffuseAndSpecular(L, finalDiffuse, finalSpecular);
+
+        if (finalMIS)
+            radiance *= 1.0 - GetMISWeight(rab.EvalRoughnessClamp(kMISRoughness, L).rgb, finalDiffuse + finalSpecular);
+
+        diffuse += finalDiffuse * radiance;
+        specular += finalSpecular * radiance;
     }
 
-    // Compute direction and distance to final reservoir sample
-    float3 L = finalReservoir.position - rab.surface.Position;
-    float hitDistance = length(L);
-    L /= hitDistance;
+    // Already known to be visible, the path tracer found it from this pixel
+    const RTXDI_GIReservoir initialReservoir = LoadInitialReservoir(idx);
 
-    float3 finalRadiance = finalReservoir.radiance * finalReservoir.weightSum;
-
-    // Optional final visibility check
-    if (giParams.finalShadingParams.enableFinalVisibility)
+    if (finalMIS && RTXDI_IsValidGIReservoir(initialReservoir))
     {
-        if (!RAB_GetConservativeVisibility(rab, finalReservoir.position))
-            finalRadiance = 0;
+        const float3 L = normalize(initialReservoir.position - rab.surface.Position);
+
+        float3 initialDiffuse, initialSpecular;
+        rab.EvalDiffuseAndSpecular(L, initialDiffuse, initialSpecular);
+
+        const float3 radiance = initialReservoir.radiance * initialReservoir.weightSum *
+            GetMISWeight(rab.EvalRoughnessClamp(kMISRoughness, L).rgb, initialDiffuse + initialSpecular);
+
+        diffuse += initialDiffuse * radiance;
+        specular += initialSpecular * radiance;
     }
 
-    float4 bsdfEval = rab.Eval(L);
+    // Reflectance of the mirrors and glass in front of the surface, and ambient occlusion
+    const float3 throughput = Throughput[idx].rgb;
 
-    // Delta chain throughput: accounts for mirror/glass reflectance along the delta path
-    // before reaching the first non-delta surface. Stored as luminance in DiffuseAlbedo.a.
-    float deltaThpLum = SecondaryDiffuseAlbedo[GlobalIndex].a;
-    float deltaThp = (deltaThpLum > 0) ? deltaThpLum : 1.0;
-
-    float3 finalGI;
-
-    if (giParams.finalShadingParams.enableFinalMIS)
-    {
-        // Direction and BSDF for the initial sample
-        float3 L0 = initialReservoir.position - rab.surface.Position;
-        float hitDistance0 = length(L0);
-        L0 /= hitDistance0;
-
-        float4 bsdfEval0 = rab.Eval(L0);
-
-        // Roughness-clamped BRDF for MIS weight computation
-        float4 roughBrdf  = rab.EvalRoughnessClamp(kMISRoughness, L);
-        float4 roughBrdf0 = rab.EvalRoughnessClamp(kMISRoughness, L0);
-
-        const float finalWeight   = 1.0 - GetMISWeight(roughBrdf.rgb, bsdfEval.rgb);
-        const float initialWeight = GetMISWeight(roughBrdf0.rgb, bsdfEval0.rgb);
-
-        const float3 initialRadiance = initialReservoir.radiance * initialReservoir.weightSum;
-
-        finalGI = deltaThp * (bsdfEval.rgb * finalRadiance * finalWeight + bsdfEval0.rgb * initialRadiance * initialWeight);
-    }
-    else
-    {
-        finalGI = deltaThp * bsdfEval.rgb * finalRadiance;
-    }
-
-    if (any(isinf(finalGI)) || any(isnan(finalGI)))
-        finalGI = 0;
-
-    // Read-modify-write MainTexture: reverse gamma, add GI, re-encode gamma
-    float4 currentColor = OutputRadiance[GlobalIndex];
-    float3 linearColor = LLGammaToTrueLinear(currentColor.rgb);
-    linearColor += finalGI;
-    OutputRadiance[GlobalIndex] = float4(LLTrueLinearToGamma(linearColor), currentColor.a);
+    if (any((diffuse + specular) > 0.0f))
+        AddRadiance(idx, diffuse * throughput, specular * throughput);
 }

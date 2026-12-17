@@ -4,7 +4,7 @@
 // Packed primary surface data for ReSTIR GI.
 // Written by path tracer into a ping-pong StructuredBuffer,
 // read by ReSTIR GI passes to reconstruct Surface + BRDFContext.
-// 52 bytes per pixel (13 uints).
+// 64 bytes per pixel.
 
 #ifdef __cplusplus
 #include <cstdint>
@@ -133,7 +133,7 @@ PackedSurfaceData PSD_Pack(
     uint materialFeature, bool hasSpecularTransmission,
     float viewDepth)
 {
-    PackedSurfaceData d;
+    PackedSurfaceData d = (PackedSurfaceData)0;
     d.posW             = position;
     d.packedNormal     = PSD_PackOct(normal);
     d.packedTangent    = PSD_PackOct(tangent);

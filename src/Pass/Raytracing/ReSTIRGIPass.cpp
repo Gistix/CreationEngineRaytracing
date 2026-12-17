@@ -1,242 +1,413 @@
 #include "ReSTIRGIPass.h"
 #include "Renderer.h"
 #include "Scene.h"
-#include "Constants.h"
-
-#include "ReSTIRGIData.hlsli"
-#include "Utils/Shader.h"
 #include "ShaderUtils.h"
+#include "Util.h"
+#include "Utils/Shader.h"
+
+#include <Rtxdi/RtxdiUtils.h>
+
+#include "interop/ReSTIRGIData.hlsli"
+#include "interop/PackedSurfaceData.hlsli"
 
 namespace Pass::Raytracing
 {
+	namespace
+	{
+		bool UsesNRD(const Settings& settings)
+		{
+			return settings.GeneralSettings.Denoiser == Denoiser::NRD_Reblur ||
+				settings.GeneralSettings.Denoiser == Denoiser::NRD_Relax;
+		}
+	}
+
 	ReSTIRGIPass::ReSTIRGIPass(Renderer* renderer, SceneTLAS* sceneTLAS)
 		: RenderPass(renderer), m_SceneTLAS(sceneTLAS)
 	{
-		m_Defines = Util::Shader::GetRaytracingDefines(Scene::GetSingleton()->m_Settings, false, false);
+		auto device = renderer->GetDevice();
 
-		auto resolution = renderer->GetResolution();
-
-		rtxdi::ReSTIRGIStaticParameters staticParams;
-		staticParams.RenderWidth = resolution.x;
-		staticParams.RenderHeight = resolution.y;
-		staticParams.CheckerboardSamplingMode = rtxdi::CheckerboardMode::Off;
-
-		m_Context = eastl::make_unique<rtxdi::ReSTIRGIContext>(staticParams);
-
-		m_LinearWrapSampler = renderer->GetDevice()->createSampler(
+		m_LinearWrapSampler = device->createSampler(
 			nvrhi::SamplerDesc()
 			.setAllAddressModes(nvrhi::SamplerAddressMode::Wrap)
 			.setAllFilters(true));
 
-		m_ConstantBuffer = renderer->GetDevice()->createBuffer(
-			nvrhi::utils::CreateVolatileConstantBufferDesc(
-				sizeof(ReSTIRGIData), "ReSTIR GI Data", Constants::MAX_CB_VERSIONS));
+		m_LinearClampSampler = device->createSampler(
+			nvrhi::SamplerDesc()
+			.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp)
+			.setAllFilters(true));
 
-		SettingsChanged(Scene::GetSingleton()->m_Settings);
+		m_PointWrapSampler = device->createSampler(
+			nvrhi::SamplerDesc()
+			.setAllAddressModes(nvrhi::SamplerAddressMode::Wrap)
+			.setAllFilters(false));
+
+		m_ConstantBuffer = device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
+			sizeof(ReSTIRGIData), "ReSTIR GI Data", Constants::MAX_CB_VERSIONS));
+
+		const auto& settings = Scene::GetSingleton()->m_Settings;
+		m_Defines = Util::Shader::GetReSTIRDefines(settings);
+		m_Enabled = settings.ReSTIRGI.Enabled;
+
+		CreateContext();
+
+		m_SceneTLAS->GetTopLevelAS().AddListener(this);
 	}
 
-	void ReSTIRGIPass::Initialize()
+	void ReSTIRGIPass::CreateContext()
 	{
-		CreateBindingLayout();
-		CreatePipeline();
-	}
+		const uint2 resolution = GetRenderer()->GetResolution();
 
-	void ReSTIRGIPass::CreateBindingLayout()
-	{
-		nvrhi::BindingLayoutDesc desc;
-		desc.visibility = nvrhi::ShaderType::Compute;
-		desc.bindings = {
-			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),    // b0: CameraData
-			nvrhi::BindingLayoutItem::VolatileConstantBuffer(1),    // b1: ReSTIRGIData
-			nvrhi::BindingLayoutItem::VolatileConstantBuffer(2),    // b2: FeatureData
-			nvrhi::BindingLayoutItem::RayTracingAccelStruct(0),     // t0: SceneBVH
-			nvrhi::BindingLayoutItem::Texture_SRV(1),               // t1: CurrentDepth
-			nvrhi::BindingLayoutItem::Texture_SRV(2),               // t2: CurrentNormals
-			nvrhi::BindingLayoutItem::Texture_SRV(3),               // t3: PreviousDepth
-			nvrhi::BindingLayoutItem::Texture_SRV(4),               // t4: PreviousNormals
-			nvrhi::BindingLayoutItem::Texture_SRV(5),               // t5: SecondaryPositionNormal
-			nvrhi::BindingLayoutItem::Texture_SRV(6),               // t6: SecondaryRadiance
-			nvrhi::BindingLayoutItem::Texture_SRV(7),               // t7: SecondaryDiffuseAlbedo
-			nvrhi::BindingLayoutItem::Texture_SRV(8),               // t8: SecondarySpecularRoughness
-			nvrhi::BindingLayoutItem::TypedBuffer_SRV(9),           // t9: NeighborOffsets
-			nvrhi::BindingLayoutItem::Texture_SRV(10),              // t10: MotionVectors
-			nvrhi::BindingLayoutItem::Texture_SRV(11),              // t11: PrimaryDiffuseAlbedo
-			nvrhi::BindingLayoutItem::Texture_SRV(12),              // t12: PrimarySpecularAlbedo
-			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13),     // t13: SurfaceDataBuffer (packed primary surface ping-pong)
-			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),      // u0: GIReservoirs
-			nvrhi::BindingLayoutItem::Texture_UAV(1),               // u1: OutputRadiance
-			nvrhi::BindingLayoutItem::Sampler(0),                   // s0
-		};
-		m_BindingLayout = GetRenderer()->GetDevice()->createBindingLayout(desc);
-	}
-
-	void ReSTIRGIPass::CreatePipeline()
-	{
-		if (!m_BindingLayout)
-			CreateBindingLayout();
-
-		auto device = GetRenderer()->GetDevice();
-
-		auto defines = Util::Shader::GetDXCDefines(m_Defines);
-		defines.emplace_back(DxcDefine{ L"USE_RAY_QUERY", L"1" });
-
-		auto createPipeline = [&](const wchar_t* shaderPath, const char* stageName, nvrhi::ShaderHandle& shader, nvrhi::ComputePipelineHandle& pipeline) {
-			shader = nullptr;
-			pipeline = nullptr;
-
-			winrt::com_ptr<IDxcBlob> blob;
-			ShaderUtils::CompileShader(blob, shaderPath, defines, ShaderStage::Compute);
-			if (!blob) {
-				logger::error("ReSTIRGIPass::CreatePipeline - Failed to compile {} shader.", stageName);
-				return;
-			}
-
-			shader = device->createShader({ nvrhi::ShaderType::Compute, "", "Main" }, blob->GetBufferPointer(), blob->GetBufferSize());
-			if (!shader) {
-				logger::error("ReSTIRGIPass::CreatePipeline - Failed to create {} shader.", stageName);
-				return;
-			}
-
-			pipeline = device->createComputePipeline(
-				nvrhi::ComputePipelineDesc()
-				.setComputeShader(shader)
-				.addBindingLayout(m_BindingLayout));
-			if (!pipeline) {
-				logger::error("ReSTIRGIPass::CreatePipeline - Failed to create {} pipeline.", stageName);
-			}
-		};
-
-		createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GITemporalResampling.hlsl", "temporal resampling", m_TemporalShader, m_TemporalPipeline);
-		createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GISpatialResampling.hlsl", "spatial resampling", m_SpatialShader, m_SpatialPipeline);
-		createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GIFusedResampling.hlsl", "fused spatiotemporal resampling", m_FusedShader, m_FusedPipeline);
-		createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GIFinalShading.hlsl", "final shading", m_FinalShadingShader, m_FinalShadingPipeline);
-	}
-
-	void ReSTIRGIPass::ResolutionChanged(uint2 resolution)
-	{
 		rtxdi::ReSTIRGIStaticParameters staticParams;
 		staticParams.RenderWidth = resolution.x;
 		staticParams.RenderHeight = resolution.y;
 		staticParams.CheckerboardSamplingMode = rtxdi::CheckerboardMode::Off;
 
 		m_Context = eastl::make_unique<rtxdi::ReSTIRGIContext>(staticParams);
+
+		ApplySettings(Scene::GetSingleton()->m_Settings);
+	}
+
+	void ReSTIRGIPass::ApplySettings(const Settings& settings)
+	{
+		const auto& restirGI = settings.ReSTIRGI;
+
+		const auto mode = static_cast<rtxdi::ReSTIRGI_ResamplingMode>(restirGI.ResamplingMode);
+		if (mode != m_Context->GetResamplingMode()) {
+			// Each mode keeps its history in a different reservoir array
+			ResetHistory();
+			m_Context->SetResamplingMode(mode);
+		}
+
+		const bool temporal = mode != rtxdi::ReSTIRGI_ResamplingMode::None && mode != rtxdi::ReSTIRGI_ResamplingMode::Spatial;
+		const auto maxHistoryLength = static_cast<uint32_t>(std::max(restirGI.MaxHistoryLength, 0));
+		const auto maxReservoirAge = static_cast<uint32_t>(std::clamp(restirGI.MaxReservoirAge, 0, 255));
+		const auto numSpatialSamples = static_cast<uint32_t>(std::clamp(restirGI.SpatialNumSamples, 0, 26));
+
+		auto temporalParams = rtxdi::GetDefaultReSTIRGITemporalResamplingParams();
+		temporalParams.depthThreshold = restirGI.TemporalDepthThreshold;
+		temporalParams.normalThreshold = restirGI.TemporalNormalThreshold;
+		temporalParams.maxHistoryLength = maxHistoryLength;
+		// The temporal pass also creates the initial reservoirs, an age of zero rejects all history
+		temporalParams.maxReservoirAge = temporal ? maxReservoirAge : 0;
+		temporalParams.enablePermutationSampling = restirGI.EnablePermutationSampling;
+		temporalParams.enableFallbackSampling = restirGI.EnableFallbackSampling;
+		temporalParams.biasCorrectionMode = static_cast<RTXDI_GIBiasCorrectionMode>(restirGI.TemporalBiasCorrection);
+		m_Context->SetTemporalResamplingParameters(temporalParams);
+
+		auto spatialParams = rtxdi::GetDefaultReSTIRGISpatialResamplingParams();
+		spatialParams.depthThreshold = restirGI.SpatialDepthThreshold;
+		spatialParams.normalThreshold = restirGI.SpatialNormalThreshold;
+		spatialParams.numSamples = numSpatialSamples;
+		spatialParams.samplingRadius = restirGI.SpatialSamplingRadius;
+		spatialParams.biasCorrectionMode = static_cast<RTXDI_GIBiasCorrectionMode>(restirGI.SpatialBiasCorrection);
+		m_Context->SetSpatialResamplingParameters(spatialParams);
+
+		auto fusedParams = rtxdi::GetDefaultReSTIRGISpatioTemporalResamplingParams();
+		fusedParams.depthThreshold = restirGI.TemporalDepthThreshold;
+		fusedParams.normalThreshold = restirGI.TemporalNormalThreshold;
+		fusedParams.maxHistoryLength = maxHistoryLength;
+		fusedParams.maxReservoirAge = maxReservoirAge;
+		fusedParams.enablePermutationSampling = restirGI.EnablePermutationSampling;
+		fusedParams.enableFallbackSampling = restirGI.EnableFallbackSampling;
+		fusedParams.biasCorrectionMode = static_cast<RTXDI_GIBiasCorrectionMode>(restirGI.TemporalBiasCorrection);
+		fusedParams.numSamples = numSpatialSamples;
+		fusedParams.samplingRadius = restirGI.SpatialSamplingRadius;
+		m_Context->SetSpatioTemporalResamplingParameters(fusedParams);
+
+		auto boilingParams = rtxdi::GetDefaultReSTIRGIBoilingFilterParams();
+		boilingParams.enableBoilingFilter = restirGI.EnableBoilingFilter;
+		boilingParams.boilingFilterStrength = restirGI.BoilingFilterStrength;
+		m_Context->SetBoilingFilterParameters(boilingParams);
+
+		auto finalParams = rtxdi::GetDefaultReSTIRGIFinalShadingParams();
+		finalParams.enableFinalVisibility = restirGI.EnableFinalVisibility;
+		finalParams.enableFinalMIS = restirGI.EnableFinalMIS;
+		m_Context->SetFinalShadingParameters(finalParams);
+	}
+
+	void ReSTIRGIPass::CreateBuffers()
+	{
+		auto device = GetRenderer()->GetDevice();
+		const uint2 resolution = GetRenderer()->GetResolution();
+
+		nvrhi::BufferDesc bufferDesc;
+		bufferDesc.canHaveUAVs = true;
+		bufferDesc.keepInitialState = true;
+		bufferDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
+
+		bufferDesc.structStride = sizeof(RTXDI_PackedGIReservoir);
+		bufferDesc.byteSize = 2ull * m_Context->GetReservoirBufferParameters().reservoirArrayPitch * bufferDesc.structStride;
+		bufferDesc.debugName = "ReSTIR GI Reservoir Buffer";
+		m_ReservoirBuffer = device->createBuffer(bufferDesc);
+
+		bufferDesc.structStride = sizeof(PackedSurfaceData);
+		bufferDesc.byteSize = 2ull * resolution.x * resolution.y * bufferDesc.structStride;
+		bufferDesc.debugName = "ReSTIR GI Surface Data Buffer";
+		m_SurfaceDataBuffer = device->createBuffer(bufferDesc);
+
+		nvrhi::TextureDesc textureDesc;
+		textureDesc.width = resolution.x;
+		textureDesc.height = resolution.y;
+		textureDesc.isUAV = true;
+		textureDesc.keepInitialState = true;
+		textureDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
+
+		textureDesc.format = nvrhi::Format::RGBA32_FLOAT;
+		textureDesc.debugName = "ReSTIR GI Secondary Position/Normal";
+		m_SecondaryPositionNormal = device->createTexture(textureDesc);
+
+		textureDesc.debugName = "ReSTIR GI Secondary Radiance";
+		m_SecondaryRadiance = device->createTexture(textureDesc);
+
+		textureDesc.format = nvrhi::Format::RGBA16_FLOAT;
+		textureDesc.debugName = "ReSTIR GI Throughput";
+		m_Throughput = device->createTexture(textureDesc);
+
+		logger::info("ReSTIR GI buffers created ({}x{})", resolution.x, resolution.y);
+	}
+
+	void ReSTIRGIPass::CreateNeighborOffsets(nvrhi::ICommandList* commandList)
+	{
+		eastl::vector<uint8_t> offsets(Constants::RESTIR_NEIGHBOR_OFFSETS * 2);
+		rtxdi::FillNeighborOffsetBuffer(offsets.data(), Constants::RESTIR_NEIGHBOR_OFFSETS);
+
+		nvrhi::BufferDesc desc;
+		desc.byteSize = offsets.size();
+		desc.format = nvrhi::Format::RG8_SNORM;
+		desc.canHaveTypedViews = true;
+		desc.keepInitialState = true;
+		desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		desc.debugName = "ReSTIR GI Neighbor Offsets";
+		m_NeighborOffsetBuffer = GetRenderer()->GetDevice()->createBuffer(desc);
+
+		commandList->writeBuffer(m_NeighborOffsetBuffer, offsets.data(), offsets.size());
+	}
+
+	void ReSTIRGIPass::ReleaseBuffers()
+	{
+		m_ReservoirBuffer = nullptr;
+		m_SurfaceDataBuffer = nullptr;
+		m_SecondaryPositionNormal = nullptr;
+		m_SecondaryRadiance = nullptr;
+		m_Throughput = nullptr;
+		m_BindingSets.fill(nullptr);
 		m_BindingSetDirty.fill(true);
+		ResetHistory();
+	}
+
+	uint64_t ReSTIRGIPass::GetAllocatedMemory() const
+	{
+		uint64_t bytes = 0;
+		for (const auto& buffer : { m_ReservoirBuffer, m_SurfaceDataBuffer, m_NeighborOffsetBuffer })
+			if (buffer)
+				bytes += buffer->getDesc().byteSize;
+		for (const auto& texture : { m_SecondaryPositionNormal, m_SecondaryRadiance, m_Throughput })
+			if (texture)
+				bytes += GetRenderer()->GetDevice()->getTextureMemoryRequirements(texture).size;
+		return bytes;
+	}
+
+	void ReSTIRGIPass::AddPathTracerBindings(nvrhi::BindingLayoutDesc& layoutDesc)
+	{
+		layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(13));          // Secondary position/normal
+		layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(14));          // Secondary radiance
+		layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(15));          // Throughput
+		layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(17)); // Surfaces
+	}
+
+	void ReSTIRGIPass::AddPathTracerBindings(nvrhi::BindingSetDesc& bindingSetDesc)
+	{
+		if (!m_ReservoirBuffer)
+			CreateBuffers();
+
+		bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(13, m_SecondaryPositionNormal));
+		bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(14, m_SecondaryRadiance));
+		bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(15, m_Throughput));
+		bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(17, m_SurfaceDataBuffer));
+	}
+
+	void ReSTIRGIPass::CreateBindingLayout()
+	{
+		nvrhi::BindingLayoutDesc layoutDesc;
+		layoutDesc.visibility = nvrhi::ShaderType::Compute;
+		layoutDesc.bindings = {
+			nvrhi::BindingLayoutItem::Sampler(0),
+			nvrhi::BindingLayoutItem::Sampler(1),
+			nvrhi::BindingLayoutItem::Sampler(2),
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(1),
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(2),
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(4),    // ReSTIR GI data
+			nvrhi::BindingLayoutItem::RayTracingAccelStruct(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(1),
+			nvrhi::BindingLayoutItem::Texture_SRV(2),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(3),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(4),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(5),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(6),      // Surfaces
+			nvrhi::BindingLayoutItem::Texture_SRV(7),               // Secondary position/normal
+			nvrhi::BindingLayoutItem::TypedBuffer_SRV(8),           // Neighbor offsets
+			nvrhi::BindingLayoutItem::Texture_SRV(9),               // Motion vectors
+			nvrhi::BindingLayoutItem::Texture_SRV(12),              // Secondary radiance
+			nvrhi::BindingLayoutItem::Texture_SRV(13),              // Water displacement
+			nvrhi::BindingLayoutItem::Texture_SRV(14),
+			nvrhi::BindingLayoutItem::Texture_SRV(15),              // Projection noise
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(16),     // Transforms
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(17),     // Instance light list
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(18),     // Precomputed Sobol Buffer
+			nvrhi::BindingLayoutItem::RawBuffer_SRV(19),            // MeshSlotRemap
+			nvrhi::BindingLayoutItem::RawBuffer_SRV(20),            // PropertiesBuffer
+			nvrhi::BindingLayoutItem::Texture_SRV(21),              // Throughput
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(23),     // Grass transforms
+			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),      // Reservoirs
+			nvrhi::BindingLayoutItem::Texture_UAV(1)                // Output
+		};
+
+		if (UsesNRD(Scene::GetSingleton()->m_Settings)) {
+			layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(10)); // Diffuse factor
+			layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(11)); // Specular factor
+			layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(2));  // Diffuse radiance
+			layoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_UAV(3));  // Specular radiance
+		}
+
+		m_BindingLayout = GetRenderer()->GetDevice()->createBindingLayout(layoutDesc);
+	}
+
+	void ReSTIRGIPass::CreatePipeline()
+	{
+		m_BindingSets.fill(nullptr);
+		m_BindingSetDirty.fill(true);
+		ResetHistory();
+
+		CreateBindingLayout();
+
+		auto device = GetRenderer()->GetDevice();
+		auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+
+		auto defines = Util::Shader::GetDXCDefines(m_Defines);
+		defines.emplace_back(L"USE_RAY_QUERY", L"1");
+
+		auto createPipeline = [&](const wchar_t* shaderPath, const char* name) -> nvrhi::ComputePipelineHandle {
+			winrt::com_ptr<IDxcBlob> blob;
+			ShaderUtils::CompileShader(blob, shaderPath, defines, ShaderStage::Compute);
+			if (!blob) {
+				logger::error("ReSTIRGIPass::CreatePipeline - Failed to compile {} shader.", name);
+				return nullptr;
+			}
+
+			auto shader = device->createShader({ nvrhi::ShaderType::Compute, name, "Main" }, blob->GetBufferPointer(), blob->GetBufferSize());
+			if (!shader) {
+				logger::error("ReSTIRGIPass::CreatePipeline - Failed to create {} shader.", name);
+				return nullptr;
+			}
+
+			auto pipeline = device->createComputePipeline(nvrhi::ComputePipelineDesc()
+				.setComputeShader(shader)
+				.addBindingLayout(m_BindingLayout)
+				.addBindingLayout(sceneGraph->GetTriangleDescriptors()->m_Layout)
+				.addBindingLayout(sceneGraph->GetVertexDescriptors()->m_Layout)
+				.addBindingLayout(sceneGraph->GetMaterialDescriptors()->m_Layout)
+				.addBindingLayout(sceneGraph->GetTextureDescriptors()->m_Layout)
+				.addBindingLayout(sceneGraph->GetCubemapDescriptors()->m_Layout)
+				.addBindingLayout(sceneGraph->GetDynamicVertexDescriptors()->m_Layout));
+			if (!pipeline)
+				logger::error("ReSTIRGIPass::CreatePipeline - Failed to create {} pipeline.", name);
+
+			return pipeline;
+		};
+
+		m_TemporalPipeline = createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GITemporalResampling.hlsl", "ReSTIR GI Temporal");
+		m_SpatialPipeline = createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GISpatialResampling.hlsl", "ReSTIR GI Spatial");
+		m_FusedPipeline = createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GIFusedResampling.hlsl", "ReSTIR GI Fused");
+		m_FinalShadingPipeline = createPipeline(L"data/shaders/raytracing/RTXDI/ReSTIRGI/GIFinalShading.hlsl", "ReSTIR GI Final Shading");
 	}
 
 	void ReSTIRGIPass::SettingsChanged(const Settings& settings)
 	{
-		auto defines = Util::Shader::GetRaytracingDefines(settings, false, false);
-
-		if (defines != m_Defines) {
-			m_Defines = defines;
-			CreatePipeline();
-			m_BindingSetDirty.fill(true);
-		}
-
 		m_Enabled = settings.ReSTIRGI.Enabled;
 
-		if (!m_Enabled) {
-			m_BindingSets.fill(nullptr);
-			m_BindingSetDirty.fill(true);
-			m_LightingRevision = UINT64_MAX;
-			return;
+		ApplySettings(settings);
+
+		auto defines = Util::Shader::GetReSTIRDefines(settings);
+		if (defines != m_Defines) {
+			m_Defines = defines;
+
+			// Recreated by Initialize when next enabled
+			if (m_Initialized && m_Enabled)
+				CreatePipeline();
+			else
+				m_Initialized = false;
 		}
 
-		m_ResamplingMode = static_cast<rtxdi::ReSTIRGI_ResamplingMode>(settings.ReSTIRGI.ResamplingMode);
-		m_Context->SetResamplingMode(m_ResamplingMode);
+		if (!m_Enabled)
+			ReleaseBuffers();
+	}
 
-		// Temporal parameters
-		{
-			RTXDI_GITemporalResamplingParameters tparams = rtxdi::GetDefaultReSTIRGITemporalResamplingParams();
-			tparams.depthThreshold = settings.ReSTIRGI.TemporalDepthThreshold;
-			tparams.normalThreshold = settings.ReSTIRGI.TemporalNormalThreshold;
-			tparams.maxHistoryLength = settings.ReSTIRGI.MaxHistoryLength;
-			tparams.maxReservoirAge = settings.ReSTIRGI.MaxReservoirAge;
-			tparams.enablePermutationSampling = settings.ReSTIRGI.EnablePermutationSampling ? 1 : 0;
-			tparams.enableFallbackSampling = settings.ReSTIRGI.EnableFallbackSampling ? 1 : 0;
-			tparams.biasCorrectionMode = static_cast<RTXDI_GIBiasCorrectionMode>(settings.ReSTIRGI.TemporalBiasCorrection);
-			m_Context->SetTemporalResamplingParameters(tparams);
-		}
+	void ReSTIRGIPass::ResolutionChanged([[maybe_unused]] uint2 resolution)
+	{
+		// Recreated at the new size on next use
+		ReleaseBuffers();
+		CreateContext();
+	}
 
-		// Spatial parameters
-		{
-			RTXDI_GISpatialResamplingParameters sparams = rtxdi::GetDefaultReSTIRGISpatialResamplingParams();
-			sparams.depthThreshold = settings.ReSTIRGI.SpatialDepthThreshold;
-			sparams.normalThreshold = settings.ReSTIRGI.SpatialNormalThreshold;
-			sparams.numSamples = settings.ReSTIRGI.SpatialNumSamples;
-			sparams.samplingRadius = settings.ReSTIRGI.SpatialSamplingRadius;
-			sparams.biasCorrectionMode = static_cast<RTXDI_GIBiasCorrectionMode>(settings.ReSTIRGI.SpatialBiasCorrection);
-			m_Context->SetSpatialResamplingParameters(sparams);
-		}
-
-		// Spatiotemporal fused parameters
-		{
-			RTXDI_GISpatioTemporalResamplingParameters stparams = rtxdi::GetDefaultReSTIRGISpatioTemporalResamplingParams();
-			stparams.depthThreshold = settings.ReSTIRGI.TemporalDepthThreshold;
-			stparams.normalThreshold = settings.ReSTIRGI.TemporalNormalThreshold;
-			stparams.maxHistoryLength = settings.ReSTIRGI.MaxHistoryLength;
-			stparams.maxReservoirAge = settings.ReSTIRGI.MaxReservoirAge;
-			stparams.enablePermutationSampling = settings.ReSTIRGI.EnablePermutationSampling ? 1 : 0;
-			stparams.enableFallbackSampling = settings.ReSTIRGI.EnableFallbackSampling ? 1 : 0;
-			stparams.biasCorrectionMode = static_cast<RTXDI_GIBiasCorrectionMode>(settings.ReSTIRGI.TemporalBiasCorrection);
-			stparams.numSamples = settings.ReSTIRGI.SpatialNumSamples;
-			stparams.samplingRadius = settings.ReSTIRGI.SpatialSamplingRadius;
-			m_Context->SetSpatioTemporalResamplingParameters(stparams);
-		}
-
-		// Boiling filter
-		{
-			RTXDI_BoilingFilterParameters bparams = rtxdi::GetDefaultReSTIRGIBoilingFilterParams();
-			bparams.enableBoilingFilter = settings.ReSTIRGI.EnableBoilingFilter ? 1 : 0;
-			bparams.boilingFilterStrength = settings.ReSTIRGI.BoilingFilterStrength;
-			m_Context->SetBoilingFilterParameters(bparams);
-		}
-
-		// Final shading
-		{
-			RTXDI_GIFinalShadingParameters fparams = rtxdi::GetDefaultReSTIRGIFinalShadingParams();
-			fparams.enableFinalVisibility = settings.ReSTIRGI.EnableFinalVisibility ? 1 : 0;
-			fparams.enableFinalMIS = settings.ReSTIRGI.EnableFinalMIS ? 1 : 0;
-			m_Context->SetFinalShadingParameters(fparams);
-		}
+	void ReSTIRGIPass::ReloadShaders()
+	{
+		if (m_Initialized)
+			CreatePipeline();
 	}
 
 	void ReSTIRGIPass::CheckBindings()
 	{
-		uint32_t currentSlot = GetRenderer()->GetCurrentSlot();
+		const uint32_t currentSlot = GetRenderer()->GetCurrentSlot();
+
 		if (!m_BindingSetDirty[currentSlot] && m_BindingSets[currentSlot])
 			return;
 
 		auto* renderer = GetRenderer();
 		auto* scene = Scene::GetSingleton();
-		auto* giRes = renderer->GetReSTIRGIResources();
-		auto* renderTargets = renderer->GetRenderTargets();
-
+		auto* sceneGraph = scene->GetSceneGraph();
 		auto& textureManager = renderer->RenderTargetManager();
 
 		nvrhi::BindingSetDesc bindingSetDesc;
 		bindingSetDesc.bindings = {
-			nvrhi::BindingSetItem::ConstantBuffer(0, scene->GetCameraBuffer()),
-			nvrhi::BindingSetItem::ConstantBuffer(1, m_ConstantBuffer),
-			nvrhi::BindingSetItem::ConstantBuffer(2, scene->GetFeatureBuffer()),
-			nvrhi::BindingSetItem::RayTracingAccelStruct(0, m_SceneTLAS->GetTopLevelAS().GetHandle()),
-			nvrhi::BindingSetItem::Texture_SRV(1, textureManager.GetTexture(RenderTarget::ClipDepth)),
-			nvrhi::BindingSetItem::Texture_SRV(2, renderTargets->normalRoughness),
-			nvrhi::BindingSetItem::Texture_SRV(3, giRes->prevGBufferDepth),
-			nvrhi::BindingSetItem::Texture_SRV(4, giRes->prevGBufferNormals),
-			nvrhi::BindingSetItem::Texture_SRV(5, giRes->secondaryGBufferPositionNormal),
-			nvrhi::BindingSetItem::Texture_SRV(6, giRes->secondaryGBufferRadiance),
-			nvrhi::BindingSetItem::Texture_SRV(7, giRes->secondaryGBufferDiffuseAlbedo),
-			nvrhi::BindingSetItem::Texture_SRV(8, giRes->secondaryGBufferSpecularF0Roughness),
-			nvrhi::BindingSetItem::TypedBuffer_SRV(9, giRes->neighborOffsetBuffer),
-			nvrhi::BindingSetItem::Texture_SRV(10, textureManager.GetTexture(RenderTarget::MotionVectors3D)),
-			nvrhi::BindingSetItem::Texture_SRV(11, textureManager.GetTexture(RenderTarget::DiffuseAlbedo)),
-			nvrhi::BindingSetItem::Texture_SRV(12, textureManager.GetTexture(RenderTarget::RRSpecularAlbedo)),
-			nvrhi::BindingSetItem::StructuredBuffer_SRV(13, giRes->surfaceDataBuffer),
-			nvrhi::BindingSetItem::StructuredBuffer_UAV(0, giRes->reservoirBuffer),
-			nvrhi::BindingSetItem::Texture_UAV(1, renderer->GetMainTexture()),
 			nvrhi::BindingSetItem::Sampler(0, m_LinearWrapSampler),
+			nvrhi::BindingSetItem::Sampler(1, m_LinearClampSampler),
+			nvrhi::BindingSetItem::Sampler(2, m_PointWrapSampler),
+			nvrhi::BindingSetItem::ConstantBuffer(0, scene->GetCameraBuffer()),
+			nvrhi::BindingSetItem::ConstantBuffer(1, m_SceneTLAS->GetRaytracingBuffer()),
+			nvrhi::BindingSetItem::ConstantBuffer(2, scene->GetFeatureBuffer()),
+			nvrhi::BindingSetItem::ConstantBuffer(4, m_ConstantBuffer),
+			nvrhi::BindingSetItem::RayTracingAccelStruct(0, m_SceneTLAS->GetTopLevelAS().GetHandle()),
+			nvrhi::BindingSetItem::Texture_SRV(1, scene->GetSkyHemiTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(2, scene->GetFlowMapTexture()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(3, sceneGraph->GetLightBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(4, sceneGraph->GetInstanceBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(5, sceneGraph->GetMeshBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(6, m_SurfaceDataBuffer),
+			nvrhi::BindingSetItem::Texture_SRV(7, m_SecondaryPositionNormal),
+			nvrhi::BindingSetItem::TypedBuffer_SRV(8, m_NeighborOffsetBuffer),
+			nvrhi::BindingSetItem::Texture_SRV(9, textureManager.GetTexture(RenderTarget::MotionVectors3D)),
+			nvrhi::BindingSetItem::Texture_SRV(12, m_SecondaryRadiance),
+			nvrhi::BindingSetItem::Texture_SRV(13, renderer->GetWaterDisplacementTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(14, scene->GetSkinDetailNormalTexture()),
+			nvrhi::BindingSetItem::Texture_SRV(15, scene->GetProjNoiseTexture()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(16, sceneGraph->GetTransformBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(17, sceneGraph->GetInstanceLightList()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(18, scene->GetSobolBuffer()),
+			nvrhi::BindingSetItem::RawBuffer_SRV(19, sceneGraph->GetMeshSlotRemapBuffer()),
+			nvrhi::BindingSetItem::RawBuffer_SRV(20, sceneGraph->GetPropertiesBuffer()),
+			nvrhi::BindingSetItem::Texture_SRV(21, m_Throughput),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(23, sceneGraph->GetMeshManager()->GetInstanceTransformBuffer()),
+			nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ReservoirBuffer),
+			nvrhi::BindingSetItem::Texture_UAV(1, renderer->GetMainTexture())
 		};
+
+		if (UsesNRD(scene->m_Settings)) {
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(10, textureManager.GetTexture(RenderTarget::DiffuseFactor)));
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(11, textureManager.GetTexture(RenderTarget::SpecularFactor)));
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(2, textureManager.GetTexture(RenderTarget::DiffuseRadiance)));
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_UAV(3, textureManager.GetTexture(RenderTarget::SpecularRadiance)));
+		}
 
 		m_BindingSets[currentSlot] = renderer->GetDevice()->createBindingSet(bindingSetDesc, m_BindingLayout);
 		m_BindingSetDirty[currentSlot] = false;
@@ -244,161 +415,108 @@ namespace Pass::Raytracing
 
 	void ReSTIRGIPass::FillConstantBuffer(nvrhi::ICommandList* commandList)
 	{
-		m_Context->SetFrameIndex(m_Context->GetFrameIndex() + 1);
+		const uint32_t frameIndex = Scene::GetSingleton()->GetCameraData()->FrameIndex;
+		m_Context->SetFrameIndex(frameIndex);
 
-		ReSTIRGIData cbData;
-		cbData.giParams.reservoirBufferParams = m_Context->GetReservoirBufferParameters();
-		cbData.giParams.bufferIndices = m_Context->GetBufferIndices();
-		cbData.giParams.temporalResamplingParams = m_Context->GetTemporalResamplingParameters();
-		cbData.giParams.boilingFilterParams = m_Context->GetBoilingFilterParameters();
-		cbData.giParams.spatialResamplingParams = m_Context->GetSpatialResamplingParameters();
-		cbData.giParams.spatioTemporalResamplingParams = m_Context->GetSpatioTemporalResamplingParameters();
-		cbData.giParams.finalShadingParams = m_Context->GetFinalShadingParameters();
+		ReSTIRGIData data{};
+		auto& params = data.giParams;
+		params.reservoirBufferParams = m_Context->GetReservoirBufferParameters();
+		params.bufferIndices = m_Context->GetBufferIndices();
+		params.temporalResamplingParams = m_Context->GetTemporalResamplingParameters();
+		params.boilingFilterParams = m_Context->GetBoilingFilterParameters();
+		params.spatialResamplingParams = m_Context->GetSpatialResamplingParameters();
+		params.spatioTemporalResamplingParams = m_Context->GetSpatioTemporalResamplingParameters();
+		params.finalShadingParams = m_Context->GetFinalShadingParameters();
 
-		// Fill runtime parameters
-		cbData.runtimeParams.neighborOffsetMask = 8191; // 8192 - 1
-		cbData.runtimeParams.activeCheckerboardField = 0; // No checkerboard
-		cbData.runtimeParams.frameIndex = m_Context->GetFrameIndex();
-		cbData.runtimeParams.pad2 = 0;
+		// The context only sets this for the temporal parameters
+		params.spatioTemporalResamplingParams.uniformRandomNumber = params.temporalResamplingParams.uniformRandomNumber;
 
-		// Set uniform random number for permutation sampling
-		auto& tparams = cbData.giParams.temporalResamplingParams;
-		tparams.uniformRandomNumber = m_Context->GetFrameIndex();
+		const auto mode = m_Context->GetResamplingMode();
+		if (mode == rtxdi::ReSTIRGI_ResamplingMode::None || mode == rtxdi::ReSTIRGI_ResamplingMode::Spatial) {
+			// The context leaves these at the previous mode's values. The temporal pass still runs to
+			// create the initial reservoirs, where the next pass reads them.
+			params.bufferIndices.temporalResamplingInputBufferIndex = 1;
+			params.bufferIndices.temporalResamplingOutputBufferIndex = 0;
+		}
 
-		commandList->writeBuffer(m_ConstantBuffer, &cbData, sizeof(cbData));
-	}
+		data.runtimeParams.neighborOffsetMask = Constants::RESTIR_NEIGHBOR_OFFSETS - 1;
+		data.runtimeParams.frameIndex = frameIndex;
 
-	void ReSTIRGIPass::CopyCurrentGBufferToPrevious(nvrhi::ICommandList* commandList)
-	{
-		auto* renderer = GetRenderer();
-		auto* giRes = renderer->GetReSTIRGIResources();
-		auto* renderTargets = renderer->GetRenderTargets();
-
-		auto& textureManager = renderer->RenderTargetManager();
-
-		// Copy current depth to previous
-		commandList->copyTexture(giRes->prevGBufferDepth, nvrhi::TextureSlice(), textureManager.GetTexture(RenderTarget::ClipDepth), nvrhi::TextureSlice());
-
-		// Copy current normals to previous (from PathTracing UAV3 output)
-		commandList->copyTexture(giRes->prevGBufferNormals, nvrhi::TextureSlice(), renderTargets->normalRoughness, nvrhi::TextureSlice());
+		commandList->writeBuffer(m_ConstantBuffer, &data, sizeof(data));
 	}
 
 	void ReSTIRGIPass::Execute(nvrhi::ICommandList* commandList)
 	{
-		if (!m_Enabled)
+		if (!m_Enabled || !m_TemporalPipeline || !m_SpatialPipeline || !m_FusedPipeline || !m_FinalShadingPipeline)
 			return;
 
-		if (m_ResamplingMode == rtxdi::ReSTIRGI_ResamplingMode::None)
-			return;
+		auto* renderer = GetRenderer();
+		auto* scene = Scene::GetSingleton();
 
-		// Deferred neighbor offset upload (must happen on an open command list)
-		auto* giRes = GetRenderer()->GetReSTIRGIResources();
-		const auto revision = Scene::GetSingleton()->GetLightingRevision();
-		if (m_LightingRevision != revision) {
-			commandList->clearBufferUInt(giRes->reservoirBuffer, 0);
-			m_LightingRevision = revision;
-		}
-		if (giRes->needsNeighborOffsetUpload)
-		{
-			commandList->beginTrackingBufferState(giRes->neighborOffsetBuffer, nvrhi::ResourceStates::Common);
-			commandList->writeBuffer(giRes->neighborOffsetBuffer, giRes->neighborOffsetData.data(), giRes->neighborOffsetData.size());
-			commandList->setPermanentBufferState(giRes->neighborOffsetBuffer, nvrhi::ResourceStates::ShaderResource);
-			giRes->needsNeighborOffsetUpload = false;
-			giRes->neighborOffsetData.clear();
-			giRes->neighborOffsetData.shrink_to_fit();
-		}
+		if (!m_ReservoirBuffer)
+			CreateBuffers();
+
+		if (!m_NeighborOffsetBuffer)
+			CreateNeighborOffsets(commandList);
+
+		const uint64_t frameIndex = renderer->GetFrameIndex();
+		const uint2 resolution = renderer->GetDynamicResolution();
+		const auto lightingRevision = scene->GetLightingRevision();
+
+		const bool historyValid = m_LastFrameIndex != Constants::INVALID_FRAME_INDEX &&
+			frameIndex == m_LastFrameIndex + 1 &&
+			m_LastResolution == resolution &&
+			m_LightingRevision == lightingRevision;
+
+		if (!historyValid)
+			commandList->clearBufferUInt(m_ReservoirBuffer, 0);
+
+		m_LastFrameIndex = frameIndex;
+		m_LastResolution = resolution;
+		m_LightingRevision = lightingRevision;
 
 		CheckBindings();
 
-		uint32_t currentSlot = GetRenderer()->GetCurrentSlot();
-
+		const uint32_t currentSlot = renderer->GetCurrentSlot();
 		if (!m_BindingSets[currentSlot])
 			return;
 
 		FillConstantBuffer(commandList);
 
-		auto resolution = GetRenderer()->GetDynamicResolution();
-		auto threadGroupSize = Util::Math::GetDispatchCount(resolution, 8);
+		auto* sceneGraph = scene->GetSceneGraph();
 
-		nvrhi::BindingSetVector bindings = { m_BindingSets[currentSlot] };
+		nvrhi::ComputeState state;
+		state.bindings = {
+			m_BindingSets[currentSlot],
+			sceneGraph->GetTriangleDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetVertexDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetMaterialDescriptors()->m_DescriptorTable,
+			sceneGraph->GetTextureDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetCubemapDescriptors()->m_DescriptorTable->GetDescriptorTable(),
+			sceneGraph->GetDynamicVertexDescriptors()->m_DescriptorTable
+		};
 
-		switch (m_ResamplingMode)
-		{
-		case rtxdi::ReSTIRGI_ResamplingMode::Temporal:
-		{
-			if (m_TemporalPipeline) {
-				nvrhi::ComputeState state;
-				state.pipeline = m_TemporalPipeline;
-				state.bindings = bindings;
-				commandList->setComputeState(state);
-				commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
-			}
-			break;
-		}
+		const auto groups = Util::Math::GetDispatchCount(resolution, 8);
 
-		case rtxdi::ReSTIRGI_ResamplingMode::Spatial:
-		{
-			// Spatial only: still need to create initial reservoirs,
-			// so run temporal (which creates them) then spatial
-			if (m_TemporalPipeline) {
-				nvrhi::ComputeState state;
-				state.pipeline = m_TemporalPipeline;
-				state.bindings = bindings;
-				commandList->setComputeState(state);
-				commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
-			}
-			if (m_SpatialPipeline) {
-				nvrhi::ComputeState state;
-				state.pipeline = m_SpatialPipeline;
-				state.bindings = bindings;
-				commandList->setComputeState(state);
-				commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
-			}
-			break;
-		}
+		auto dispatch = [&](nvrhi::IComputePipeline* pipeline) {
+			// Not placed automatically: nvrhi skips the bindings when only the pipeline changes
+			nvrhi::utils::BufferUavBarrier(commandList, m_ReservoirBuffer);
 
-		case rtxdi::ReSTIRGI_ResamplingMode::TemporalAndSpatial:
-		{
-			if (m_TemporalPipeline) {
-				nvrhi::ComputeState state;
-				state.pipeline = m_TemporalPipeline;
-				state.bindings = bindings;
-				commandList->setComputeState(state);
-				commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
-			}
-			if (m_SpatialPipeline) {
-				nvrhi::ComputeState state;
-				state.pipeline = m_SpatialPipeline;
-				state.bindings = bindings;
-				commandList->setComputeState(state);
-				commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
-			}
-			break;
-		}
-
-		case rtxdi::ReSTIRGI_ResamplingMode::FusedSpatiotemporal:
-		{
-			if (m_FusedPipeline) {
-				nvrhi::ComputeState state;
-				state.pipeline = m_FusedPipeline;
-				state.bindings = bindings;
-				commandList->setComputeState(state);
-				commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
-			}
-			break;
-		}
-		}
-
-		// Final shading pass
-		if (m_FinalShadingPipeline) {
-			nvrhi::ComputeState state;
-			state.pipeline = m_FinalShadingPipeline;
-			state.bindings = bindings;
+			state.pipeline = pipeline;
 			commandList->setComputeState(state);
-			commandList->dispatch(threadGroupSize.x, threadGroupSize.y);
+			commandList->dispatch(groups.x, groups.y);
+		};
+
+		const auto mode = m_Context->GetResamplingMode();
+		if (mode == rtxdi::ReSTIRGI_ResamplingMode::FusedSpatiotemporal) {
+			dispatch(m_FusedPipeline);
+		} else {
+			dispatch(m_TemporalPipeline);
+
+			if (mode == rtxdi::ReSTIRGI_ResamplingMode::Spatial || mode == rtxdi::ReSTIRGI_ResamplingMode::TemporalAndSpatial)
+				dispatch(m_SpatialPipeline);
 		}
 
-		// Copy current G-buffer data to previous frame buffers for next frame's temporal resampling
-		CopyCurrentGBufferToPrevious(commandList);
+		dispatch(m_FinalShadingPipeline);
 	}
 }

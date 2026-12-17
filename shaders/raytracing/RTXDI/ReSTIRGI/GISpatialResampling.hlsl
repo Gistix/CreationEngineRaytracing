@@ -1,54 +1,55 @@
 // ReSTIR GI Spatial Resampling Compute Shader
 // Combines GI reservoirs from spatially neighboring pixels.
 
-#include "../RtxdiApplicationBridge.hlsli"
+#include "raytracing/RTXDI/RtxdiApplicationBridge.hlsli"
 #include <Rtxdi/GI/SpatialResampling.hlsli>
-#include "include/WaveSize.hlsli"
+#include <Rtxdi/GI/BoilingFilter.hlsli>
 
 WAVE_SIZE(32)
 [numthreads(8, 8, 1)]
-void Main(uint2 GlobalIndex : SV_DispatchThreadID)
+void Main(uint2 idx : SV_DispatchThreadID, uint2 localIdx : SV_GroupThreadID)
 {
-    if (any(GlobalIndex >= Camera.RenderSize))
-        return;
+    const RTXDI_GIParameters giParams = ReSTIRGI.giParams;
+    const RTXDI_RuntimeParameters runtimeParams = ReSTIRGI.runtimeParams;
 
-    const RTXDI_GIParameters giParams = g_ReSTIRGI.giParams;
-    const RTXDI_RuntimeParameters runtimeParams = g_ReSTIRGI.runtimeParams;
+    // Empty when out of bounds
+    const RAB_Surface surface = RAB_GetGBufferSurface(idx, false);
 
-    RAB_Surface surface = RAB_GetGBufferSurface(GlobalIndex, false);
+    RTXDI_GIReservoir reservoir = RTXDI_EmptyGIReservoir();
 
-    if (!RAB_IsSurfaceValid(surface))
+    [branch]
+    if (RAB_IsSurfaceValid(surface))
     {
-        RTXDI_StoreGIReservoir(RTXDI_EmptyGIReservoir(),
+        // Output of the temporal pass
+        const RTXDI_GIReservoir inputReservoir = RTXDI_LoadGIReservoir(
             giParams.reservoirBufferParams,
-            GlobalIndex,
-            giParams.bufferIndices.spatialResamplingOutputBufferIndex);
-        return;
+            idx,
+            giParams.bufferIndices.spatialResamplingInputBufferIndex);
+
+        // pass=1 for a different sequence than temporal
+        RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(idx, runtimeParams.frameIndex, 1);
+
+        reservoir = RTXDI_GISpatialResampling(
+            idx,
+            surface,
+            giParams.bufferIndices.spatialResamplingInputBufferIndex,
+            inputReservoir,
+            rng,
+            runtimeParams,
+            giParams.reservoirBufferParams,
+            giParams.spatialResamplingParams);
     }
 
-    // Load the input reservoir (output of temporal pass)
-    RTXDI_GIReservoir inputReservoir = RTXDI_LoadGIReservoir(
-        giParams.reservoirBufferParams,
-        GlobalIndex,
-        giParams.bufferIndices.spatialResamplingInputBufferIndex);
+    // Also filtered by the temporal pass, this catches the outliers made by spatial reuse
+    // before they are shaded and become history. Has group barriers, every thread must get here.
+    if (giParams.boilingFilterParams.enableBoilingFilter)
+        RTXDI_GIBoilingFilter(localIdx, giParams.boilingFilterParams.boilingFilterStrength, reservoir);
 
-    // Initialize random sampler (use pass=1 for different sequence than temporal)
-    RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(GlobalIndex, runtimeParams.frameIndex, 1);
+    if (any(idx >= Camera.RenderSize))
+        return;
 
-    // Perform spatial resampling
-    RTXDI_GIReservoir spatialResult = RTXDI_GISpatialResampling(
-        GlobalIndex,
-        surface,
-        giParams.bufferIndices.spatialResamplingInputBufferIndex,
-        inputReservoir,
-        rng,
-        runtimeParams,
+    RTXDI_StoreGIReservoir(reservoir,
         giParams.reservoirBufferParams,
-        giParams.spatialResamplingParams);
-
-    // Store spatial result (finalization is done inside the library)
-    RTXDI_StoreGIReservoir(spatialResult,
-        giParams.reservoirBufferParams,
-        GlobalIndex,
+        idx,
         giParams.bufferIndices.spatialResamplingOutputBufferIndex);
 }

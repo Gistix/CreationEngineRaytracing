@@ -64,11 +64,10 @@ VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> StableRadianceUAV           : r
 #   endif
 
 #   if defined(RESTIR_GI)
-// ReSTIR GI: Secondary G-Buffer UAVs (written during FILL pass for GI initial samples)
+// ReSTIR GI: initial sample of each pixel
 VK_STORAGE_FORMAT("rgba32f") RWTexture2D<float4> SecondaryGBufPositionNormal : register(u13);
 VK_STORAGE_FORMAT("rgba32f") RWTexture2D<float4> SecondaryGBufRadiance       : register(u14);
-VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> SecondaryGBufDiffuseAlbedo  : register(u15);
-VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> SecondaryGBufSpecularRough  : register(u16);
+VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> GIThroughput                : register(u15);
 
 // ReSTIR GI: Packed primary surface data (ping-pong StructuredBuffer)
 RWStructuredBuffer<PackedSurfaceData>       SurfaceDataBuffer           : register(u17);

@@ -144,33 +144,6 @@ namespace VRAMTracker
 			}
 		}
 
-		if (renderer->m_ReSTIRGIResources) {
-			auto* rgi = renderer->m_ReSTIRGIResources.get();
-			auto addBuf = [&](const char* label, nvrhi::IBuffer* buf) {
-				if (buf) {
-					uint64_t sz = buf->getDesc().byteSize;
-					entries.emplace_back(label, sz);
-					totalBytes += sz;
-				}
-			};
-			auto addTex = [&](const char* label, nvrhi::ITexture* tex) {
-				if (tex) {
-					uint64_t sz = device->getTextureMemoryRequirements(tex).size;
-					entries.emplace_back(label, sz);
-					totalBytes += sz;
-				}
-			};
-			addBuf("ReSTIR GI Reservoirs", rgi->reservoirBuffer);
-			addBuf("ReSTIR GI Neighbor Offsets", rgi->neighborOffsetBuffer);
-			addBuf("ReSTIR GI Surface Data", rgi->surfaceDataBuffer);
-			addTex("ReSTIR GI Secondary PositionNormal", rgi->secondaryGBufferPositionNormal);
-			addTex("ReSTIR GI Secondary Radiance", rgi->secondaryGBufferRadiance);
-			addTex("ReSTIR GI Secondary DiffuseAlbedo", rgi->secondaryGBufferDiffuseAlbedo);
-			addTex("ReSTIR GI Secondary SpecularF0Roughness", rgi->secondaryGBufferSpecularF0Roughness);
-			addTex("ReSTIR GI Prev Linear Depth", rgi->prevGBufferDepth);
-			addTex("ReSTIR GI Prev Normals", rgi->prevGBufferNormals);
-		}
-
 		entries.emplace_back("Total Render Targets & Buffers", totalBytes);
 		return totalBytes;
 	}

@@ -59,9 +59,13 @@ float3 GetUnderwaterAbsorption()
 #endif
 }
 
-#if defined(RESTIR_DI)
-// ReSTIR DI rebuilds the surface from DISurfaceData, which only covers the base diffuse and specular lobes
-bool IsReSTIRDISupported(in Surface surface, in uint16_t feature)
+#if defined(RESTIR_GI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
+#   define RESTIR_GI_CAPTURE 1
+#endif
+
+#if defined(RESTIR_DI) || defined(RESTIR_GI)
+// The ReSTIR passes rebuild the surface from packed data, which only covers the base diffuse and specular lobes
+bool IsReSTIRSupported(in Surface surface, in uint16_t feature)
 {
     bool supported = feature != Feature::kHairTint &&
         surface.CoatStrength <= 0.0f &&
@@ -77,7 +81,52 @@ bool IsReSTIRDISupported(in Surface surface, in uint16_t feature)
 #   endif
     return supported;
 }
+#endif
 
+#if defined(RESTIR_GI_CAPTURE)
+// Sky samples need a position too: far enough that the direction is the same for every pixel reusing it
+static const float kGISkyDistance = 1e6f;
+
+// Indirect sample of a pixel: everything the path gathers from its second vertex on
+struct GISample
+{
+    float3 position;
+    float3 normal;
+    float3 radiance;
+    float3 throughput;  // Up to the second vertex, divided out of the radiance
+    float pdf;
+    bool started;
+
+    // Paths that find nothing still count as samples, leaving them out would brighten the others
+    static GISample make(Surface surface)
+    {
+        GISample s;
+        s.position = surface.Position + surface.Normal;
+        s.normal = -surface.Normal;
+        s.radiance = 0.0f;
+        s.throughput = 0.0f;
+        s.pdf = 1.0f;
+        s.started = false;
+        return s;
+    }
+
+    void Start(float3 samplePosition, float3 sampleNormal, float3 scatterThroughput, float samplePdf)
+    {
+        position = samplePosition;
+        normal = sampleNormal;
+        throughput = scatterThroughput;
+        pdf = samplePdf;
+        started = true;
+    }
+
+    void Add(float3 sampleRadiance, float3 pathThroughput)
+    {
+        radiance += sampleRadiance * pathThroughput / max(throughput, 1e-10f);
+    }
+};
+#endif
+
+#if defined(RESTIR_DI)
 DISurfaceData MakeDISurface(in Surface surface, in BRDFContext brdfContext, in Instance instance, in uint16_t type, in uint16_t feature, in float3 throughput, inout uint randomSeed)
 {
     DISurfaceData d;
@@ -147,13 +196,10 @@ void Main()
 
 #endif    
 
-    // ReSTIR GI: Write empty packed surface (overwritten below on valid hit).
-    // BUILD mode does not write (FILL follows immediately and writes the real data).
-#if defined(RESTIR_GI)    
-#   if !(defined(SHARC) && SHARC_UPDATE) && (PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES)
-    uint surfBufIdx = (Camera.FrameIndex % 2) * (size.x * size.y) + idx.y * size.x + idx.x;
-    SurfaceDataBuffer[surfBufIdx] = PSD_Empty();
-#   endif
+    // ReSTIR GI: empty until a supported surface is hit
+#if defined(RESTIR_GI_CAPTURE)
+    const uint giSurfaceIdx = (Camera.FrameIndex % 2) * (size.x * size.y) + idx.y * size.x + idx.x;
+    SurfaceDataBuffer[giSurfaceIdx].viewDepth = -1.0f;
 #endif
 
 #if defined(RESTIR_DI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
@@ -429,17 +475,6 @@ void Main()
     depthVS = ScreenToViewDepth(depth, Camera.CameraData);
     ViewDepth[idx] = depthVS;
 #   endif
-    
-#       if defined(RESTIR_GI)    
-    // Write packed surface data for ReSTIR GI (REFERENCE mode)
-    SurfaceDataBuffer[surfBufIdx] = PSD_Pack(
-        sourceSurface.Position, sourceSurface.Normal, sourceSurface.Tangent, sourceSurface.Bitangent,
-        sourceSurface.FaceNormal, sourceBRDFContext.ViewDirection,
-        sourceSurface.DiffuseAlbedo, sourceSurface.F0,
-        sourceSurface.Roughness, sourceSurface.Metallic,
-        sourceMaterial.Feature, sourceSurface.SpecTrans > 0.0f,
-        primarySceneDistance);
-#       endif  
 #   endif   
 #endif   
     
@@ -751,10 +786,6 @@ void Main()
 #if defined(NRD)
         depthVS = ScreenToViewDepth(computeClipDepthCameraRelative(sourceSurface.CameraRelativePosition), Camera.CameraData);
 #endif
-
-        // SurfaceDataBuffer for ReSTIR GI is now written in the bounce loop
-        // at the scattering surface just before the first non-delta BSDF sample,
-        // so that delta surfaces (mirrors/glass) are skipped correctly.
     }
 
     // Update GBuffer with the stable plane's base surface data (used by DLSS-RR).
@@ -841,13 +872,43 @@ void Main()
         // With a single light there is nothing to resample, it's always the one picked
         const bool diManyLights = GetPointLightCount(sourceInstance.LightData) > 1;
 
-        if (diPrimaryHit && diManyLights && diNonDelta && IsReSTIRDISupported(sourceSurface, sourceMaterial.Feature))
+        if (diPrimaryHit && diManyLights && diNonDelta && IsReSTIRSupported(sourceSurface, sourceMaterial.Feature))
         {
             // Instances list every light touching their bounds, most don't reach every pixel
             if (IsAnyPointLightInRange(sourceInstance.LightData, sourceSurface.Position))
                 DISurfaces[diSurfaceIdx] = MakeDISurface(sourceSurface, sourceBRDFContext, sourceInstance, sourceMaterial.Type, sourceMaterial.Feature, diThroughput, randomSeed);
             evalPointLights = false;
         }
+    }
+#endif
+
+    // Indirect lighting of supported surfaces is resolved by the ReSTIR GI pass, which adds it to the output.
+    // Behind a mirror or glass this is the stable plane's surface; without stable planes only primary hits are used.
+#if defined(RESTIR_GI_CAPTURE)
+    const bool giSurface = LIGHTING_MODE != LIGHTING_MODE_DIFFUSE && Raytracing.EnableReSTIRGI &&
+        (sourceBSDF.GetLobes(sourceSurface) & (uint)LobeType::NonDelta) != 0 &&
+        IsReSTIRSupported(sourceSurface, sourceMaterial.Feature);
+
+    if (giSurface)
+    {
+        // Matches the view depth delta of the motion vectors
+        float giDepth = ScreenToViewDepth(computeClipDepthCameraRelative(sourceSurface.CameraRelativePosition), Camera.CameraData);
+#   if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
+        if (!fillIsPrimaryHit)
+            giDepth = fillSceneLength;
+        float3 giThroughput = fillPlaneThp;
+#   else
+        float3 giThroughput = Camera.IsUnderwater != 0 ? exp(-underwaterAbsorption * sourcePayload.hitDistance) : float3(1.0f, 1.0f, 1.0f);
+#   endif
+
+        SurfaceDataBuffer[giSurfaceIdx] = PSD_Pack(
+            sourceSurface.Position, sourceSurface.Normal, sourceSurface.Tangent, sourceSurface.Bitangent,
+            sourceSurface.FaceNormal, sourceBRDFContext.ViewDirection,
+            sourceSurface.DiffuseAlbedo, sourceSurface.F0,
+            sourceSurface.Roughness, sourceSurface.Metallic,
+            sourceMaterial.Feature, false,
+            giDepth);
+        GIThroughput[idx] = float4(giThroughput * sourceSurface.AO, 1.0f);
     }
 #endif
 
@@ -1006,19 +1067,10 @@ void Main()
         bool isSpecularSample = false;
         uint diffuseBounceCount = 0;
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-#   if defined(RESTIR_GI)
-        // ReSTIR GI: multi-bounce secondary radiance accumulation
-        float3 giSecRadiance = 0;
-        float3 giSecThroughput = 0;
-        float giSecPdf = 0;
-        bool giSecStarted = false;
-        Surface giScatterSurface = (Surface)0;
-        float3 giScatterViewDir = 0;
-        float3 giScatterThp = 0;
-        uint giScatterFeature = Feature::kDefault;
-        bool giScatterHasSpecularTransmission = false;
-#   endif
+#if defined(RESTIR_GI_CAPTURE)
+        GISample giSample = GISample::make(surface);
+        float3 giScatterThroughput = 0.0f;
+        float giScatterPdf = 0.0f;
 #endif
 
         // Water volume tracking for Beer-Lambert absorption
@@ -1051,22 +1103,6 @@ void Main()
         {
             BSDFSample bsdfSample;
             bool isPrimaryReplacement = false;
-
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-#   if defined(RESTIR_GI)
-            // ReSTIR GI: snapshot the current scattering surface for SurfaceDataBuffer.
-            // Updated each iteration until giSecStarted; the final snapshot is the
-            // surface from which the first non-delta ray was emitted.
-            if (Raytracing.EnableReSTIRGI && !giSecStarted)
-            {
-                giScatterSurface = surface;
-                giScatterViewDir = brdfContext.ViewDirection;
-                giScatterThp = throughput;
-                giScatterFeature = material.Feature;
-                giScatterHasSpecularTransmission = surface.SpecTrans > 0.0f;
-            }
-#   endif
-#endif
 
 #if LIGHTING_MODE == LIGHTING_MODE_DIFFUSE
             float2 scatterSamples = GenerateScatterBSDFSamples2D(idx, sampleIndex, j + 1, diffuseBounceCount);
@@ -1132,6 +1168,15 @@ void Main()
 #   else    // RAW_RADIANCE
             throughput *= bsdfSample.weight;
 #   endif   // !RAW_RADIANCE
+
+#   if defined(RESTIR_GI_CAPTURE)
+            // Absorption comes after this, so it ends up in the sample's radiance
+            if (giSurface && j == 0 && !isDelta)
+            {
+                giScatterThroughput = throughput;
+                giScatterPdf = bsdfSample.pdf;
+            }
+#   endif
 #endif  
             
 #if defined(SHARC) && SHARC_UPDATE
@@ -1147,9 +1192,16 @@ void Main()
 #       endif            
 #   endif
             
+#   if defined(RESTIR_GI_CAPTURE)
+            // The boost of surviving a dark surface would be reused by brighter ones, as fireflies
+            const bool allowRoulette = !giSurface || j > 0;
+#   else
+            const bool allowRoulette = true;
+#   endif
+
 #   if RUSSIAN_ROULETTE == 1
             const float rrVal = 1.0f - min(1.0f, Color::RGBToLuminance(throughputColor));              
-            const float rrProb = min(rrVal, 0.95f);
+            const float rrProb = allowRoulette ? min(rrVal, 0.95f) : 0.0f;
 
             if (Random(randomSeed) < rrProb)
                 break;
@@ -1160,7 +1212,7 @@ void Main()
             float rrProb = saturate(0.85 - rrVal);
             rrProb *= rrProb;
 
-            rrProb = saturate(rrProb + max(0, ((float)j / (float)MAX_BOUNCES - 0.4f)));
+            rrProb = allowRoulette ? saturate(rrProb + max(0, ((float)j / (float)MAX_BOUNCES - 0.4f))) : 0.0f;
 
             if (Random(randomSeed) < rrProb)
                 break;
@@ -1212,19 +1264,22 @@ void Main()
             {
                 float3 skyIrradiance = SampleSky(SkyHemisphere, direction) * Raytracing.Sky;
 
+#if defined(RESTIR_GI_CAPTURE)
+                if (j == 0 && giScatterPdf > 0.0f)
+                    giSample.Start(surface.Position + direction * kGISkyDistance, -direction, giScatterThroughput, giScatterPdf);
+
+                // ReSTIR GI owns everything past the second vertex
+                if (giSample.started)
+                {
+                    giSample.Add(skyIrradiance, throughput);
+                    break;
+                }
+#endif
+
 #if defined(SHARC) && SHARC_UPDATE
                 SharcUpdateMiss(sharcParameters, sharcState, skyIrradiance);
 #elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
                 // In FILL mode: skip sky if on stable branch (already captured in BUILD)
-#   if defined(RESTIR_GI)
-                if (giSecStarted)
-                {
-                    // ReSTIR GI owns this radiance — divert, don't accumulate into fillPathL
-                    float3 relTp = throughput / max(giSecThroughput, 1e-10);
-                    giSecRadiance += skyIrradiance * relTp;
-                }
-                else
-#   endif
                 if (!fillState.hasFlag(kStablePlaneFlag_OnBranch))
                 {
                     float specAvg = isSpecular ? Color::RGBToLuminance(skyIrradiance * throughput) : 0;
@@ -1247,18 +1302,18 @@ void Main()
             [loop]
             for (uint effectBouncePass = 0; effectBouncePass < 16 && material.Type == Type::Effect; effectBouncePass++)
             {
+#if defined(RESTIR_GI_CAPTURE)
+                if (giSample.started)
+                    giSample.Add(surface.Emissive, throughput);
+                else
+#endif
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-#   if defined(RESTIR_GI)
-                if (!giSecStarted && !fillState.hasFlag(kStablePlaneFlag_OnBranch) && any(surface.Emissive > 0))
-#   else
                 if (!fillState.hasFlag(kStablePlaneFlag_OnBranch) && any(surface.Emissive > 0))
-#   endif
                 {
                     float specAvg = isSpecular ? Color::RGBToLuminance(surface.Emissive * throughput) : 0;
                     fillPathL += float4(surface.Emissive * throughput, specAvg);
                     sampleRadiance += surface.Emissive * throughput;
                 }
-                // Effect emissive after giSecStarted is captured via the main giSecRadiance accumulation
 #else
                 sampleRadiance += surface.Emissive * throughput;
 #endif
@@ -1291,17 +1346,21 @@ void Main()
             if (effectMiss)
             {
                 float3 skyIrradiance = SampleSky(SkyHemisphere, direction) * Raytracing.Sky;
+
+#if defined(RESTIR_GI_CAPTURE)
+                if (j == 0 && giScatterPdf > 0.0f)
+                    giSample.Start(surface.Position + direction * kGISkyDistance, -direction, giScatterThroughput, giScatterPdf);
+
+                if (giSample.started)
+                {
+                    giSample.Add(skyIrradiance, throughput);
+                    break;
+                }
+#endif
+
 #if defined(SHARC) && SHARC_UPDATE
                 SharcUpdateMiss(sharcParameters, sharcState, skyIrradiance);
 #elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-#   if defined(RESTIR_GI)
-                if (giSecStarted)
-                {
-                    float3 relTp = throughput / max(giSecThroughput, 1e-10);
-                    giSecRadiance += skyIrradiance * relTp;
-                }
-                else
-#   endif
                 if (!fillState.hasFlag(kStablePlaneFlag_OnBranch))
                 {
                     float specAvg = isSpecular ? Color::RGBToLuminance(skyIrradiance * throughput) : 0;
@@ -1316,34 +1375,13 @@ void Main()
 #endif
             
             // ReSTIR GI: capture secondary surface geometry before SHaRC may terminate the path
-#if defined(RESTIR_GI)              
-#   if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES     
-            if (Raytracing.EnableReSTIRGI && !giSecStarted && !arrivedViaDelta &&
-                giScatterFeature != Feature::kHairTint && material.Feature != Feature::kHairTint &&
-                !giScatterHasSpecularTransmission && surface.SpecTrans <= 0.0f)
+#if defined(RESTIR_GI_CAPTURE)
+            // The lighting of hair and transmissive surfaces depends too much on the view direction to be reused
+            if (j == 0 && giScatterPdf > 0.0f && material.Feature != Feature::kHairTint && surface.SpecTrans <= 0.0f)
             {
-                // Write SurfaceDataBuffer with the scattering surface (primary for GI)
-                SurfaceDataBuffer[surfBufIdx] = PSD_Pack(
-                    giScatterSurface.Position, giScatterSurface.Normal,
-                    giScatterSurface.Tangent, giScatterSurface.Bitangent,
-                    giScatterSurface.FaceNormal, giScatterViewDir,
-                    giScatterSurface.DiffuseAlbedo, giScatterSurface.F0,
-                    giScatterSurface.Roughness, giScatterSurface.Metallic,
-                    giScatterFeature, giScatterHasSpecularTransmission,
-                    fillSceneLength);
-
-                // Write secondary surface geometry (the hit surface)
-                float3 captureNormal = dot(surface.FaceNormal, -direction) >= 0.0f ? surface.Normal : -surface.Normal;
-                half2 encodedN = EncodeNormal((half3)captureNormal);
-                uint packedNorm = f32tof16(encodedN.x) | (f32tof16(encodedN.y) << 16);
-                SecondaryGBufPositionNormal[idx] = float4(surface.Position, asfloat(packedNorm));
-                SecondaryGBufDiffuseAlbedo[idx] = float4(surface.DiffuseAlbedo, Color::RGBToLuminance(giScatterThp));
-                SecondaryGBufSpecularRough[idx] = float4(surface.F0, surface.Roughness);
-                giSecStarted = true;
-                giSecThroughput = throughput;
-                giSecPdf = bsdfSample.pdf;
+                const float3 captureNormal = dot(surface.FaceNormal, -direction) >= 0.0f ? surface.Normal : -surface.Normal;
+                giSample.Start(surface.Position, captureNormal, giScatterThroughput, giScatterPdf);
             }
-#   endif
 #endif
 
 #if defined(SHARC)
@@ -1375,15 +1413,15 @@ void Main()
             float3 sharcRadiance;
             if (!arrivedViaDelta && isValidHit && SharcGetCachedRadiance(sharcParameters, sharcHitData, sharcRadiance, false))
             {
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-#   if defined(RESTIR_GI)
-                if (giSecStarted)
+#if defined(RESTIR_GI_CAPTURE)
+                if (giSample.started)
                 {
-                    float3 relTp = throughput / max(giSecThroughput, 1e-10);
-                    giSecRadiance += sharcRadiance * relTp;
+                    giSample.Add(sharcRadiance, throughput);
+                    break;
                 }
-                else
-#   endif
+#endif
+
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
                 if (!fillState.hasFlag(kStablePlaneFlag_OnBranch))
                 {
                     float specAvg = isSpecular ? Color::RGBToLuminance(sharcRadiance * throughput) : 0;
@@ -1453,16 +1491,15 @@ void Main()
                 directRadiance += EvalDeltaLobeLighting(surface, instance, bounceDeltaLobes, randomSeed, surface.Primary);
             }
             
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-#   if defined(RESTIR_GI)
-            if (giSecStarted)
+#if defined(RESTIR_GI_CAPTURE)
+            if (giSample.started)
             {
-                // ReSTIR GI owns radiance from secondary surface onward — divert everything
-                float3 relTp = throughput / max(giSecThroughput, 1e-10);
-                giSecRadiance += (directRadiance + surface.Emissive) * relTp;
+                giSample.Add(directRadiance + surface.Emissive, throughput);
+                continue;
             }
-            else
-#   endif
+#endif
+
+#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
             {
                 float3 bounceRadiance = 0;
                 // NEE/direct radiance: always accumulated (not captured in BUILD)
@@ -1495,15 +1532,15 @@ void Main()
 #if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
         // Commit remaining radiance to the current plane at path end
         spCtx.CommitDenoiserRadiance(idx, fillState.planeIndex, fillPathL);
-
-#   if defined(RESTIR_GI)       
-        // Write accumulated secondary radiance for ReSTIR GI
-        if (giSecStarted)
-            SecondaryGBufRadiance[idx] = float4(giSecRadiance, giSecPdf);
-        else
-            SecondaryGBufRadiance[idx] = float4(0, 0, 0, 0);
-#   endif
 #endif        
+
+#if defined(RESTIR_GI_CAPTURE)
+        if (giSurface)
+        {
+            SecondaryGBufPositionNormal[idx] = float4(giSample.position, asfloat(PSD_PackOct(giSample.normal)));
+            SecondaryGBufRadiance[idx] = float4(select(isfinite(giSample.radiance), giSample.radiance, 0.0f), giSample.pdf);
+        }
+#endif
 
 #if defined(NRD)
 #   if defined(NRD_REBLUR)
