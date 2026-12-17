@@ -64,11 +64,11 @@ float3 GetUnderwaterAbsorption()
 #endif
 
 #if defined(RESTIR_DI) || defined(RESTIR_GI)
-// The ReSTIR passes rebuild the surface from packed data, which only covers the base diffuse and specular lobes
-bool IsReSTIRSupported(in Surface surface, in uint16_t feature)
+// The ReSTIR passes rebuild the surface from packed data, which only covers the base diffuse and specular lobes,
+// and hair for ReSTIR GI
+bool IsReSTIRSupported(in Surface surface)
 {
-    bool supported = feature != Feature::kHairTint &&
-        surface.CoatStrength <= 0.0f &&
+    bool supported = surface.CoatStrength <= 0.0f &&
         surface.FuzzWeight <= 0.0f &&
         surface.DiffTrans <= 0.0f &&
         surface.SpecTrans <= 0.0f &&
@@ -872,7 +872,7 @@ void Main()
         // With a single light there is nothing to resample, it's always the one picked
         const bool diManyLights = GetPointLightCount(sourceInstance.LightData) > 1;
 
-        if (diPrimaryHit && diManyLights && diNonDelta && IsReSTIRSupported(sourceSurface, sourceMaterial.Feature))
+        if (diPrimaryHit && diManyLights && diNonDelta && sourceMaterial.Feature != Feature::kHairTint && IsReSTIRSupported(sourceSurface))
         {
             // Instances list every light touching their bounds, most don't reach every pixel
             if (IsAnyPointLightInRange(sourceInstance.LightData, sourceSurface.Position))
@@ -887,7 +887,7 @@ void Main()
 #if defined(RESTIR_GI_CAPTURE)
     const bool giSurface = LIGHTING_MODE != LIGHTING_MODE_DIFFUSE && Raytracing.EnableReSTIRGI &&
         (sourceBSDF.GetLobes(sourceSurface) & (uint)LobeType::NonDelta) != 0 &&
-        IsReSTIRSupported(sourceSurface, sourceMaterial.Feature);
+        IsReSTIRSupported(sourceSurface);
 
     if (giSurface)
     {
@@ -908,7 +908,7 @@ void Main()
             sourceSurface.Roughness, sourceSurface.Metallic,
             sourceMaterial.Feature, false,
             giDepth);
-        GIThroughput[idx] = float4(giThroughput * sourceSurface.AO, 1.0f);
+        GIThroughput[idx] = float4(giThroughput, sourceSurface.AO);
     }
 #endif
 
@@ -1376,8 +1376,12 @@ void Main()
             
             // ReSTIR GI: capture secondary surface geometry before SHaRC may terminate the path
 #if defined(RESTIR_GI_CAPTURE)
-            // The lighting of hair and transmissive surfaces depends too much on the view direction to be reused
-            if (j == 0 && giScatterPdf > 0.0f && material.Feature != Feature::kHairTint && surface.SpecTrans <= 0.0f)
+            // The lighting of hair and transmissive surfaces depends too much on the view direction to be reused.
+            // Hair still does it for itself: most rays leaving it hit more hair, there would be little left to resample.
+            const bool giReusableHit = surface.SpecTrans <= 0.0f &&
+                (material.Feature != Feature::kHairTint || sourceMaterial.Feature == Feature::kHairTint);
+
+            if (j == 0 && giScatterPdf > 0.0f && giReusableHit)
             {
                 const float3 captureNormal = dot(surface.FaceNormal, -direction) >= 0.0f ? surface.Normal : -surface.Normal;
                 giSample.Start(surface.Position, captureNormal, giScatterThroughput, giScatterPdf);

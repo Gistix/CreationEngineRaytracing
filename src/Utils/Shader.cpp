@@ -148,6 +148,7 @@ namespace Util
 			eastl::vector<ShaderDefine> defines = GetRaytracingDefines(settings, false, false);
 
 			defines.emplace_back(L"PATHTRACING", L"1");
+			defines.emplace_back(L"HAIR_MODE", static_cast<int>(settings.AdvancedSettings.HairBSDF));
 
 			if (settings.GeneralSettings.Denoiser == Denoiser::NRD_Reblur) {
 				defines.emplace_back(L"NRD", L"1");

@@ -36,6 +36,9 @@ void Main(uint2 idx : SV_DispatchThreadID)
 
     const bool finalMIS = giParams.finalShadingParams.enableFinalMIS;
 
+    // Reflectance of the mirrors and glass in front of the surface, and its ambient occlusion
+    const float4 throughputAO = Throughput[idx];
+
     float3 diffuse = 0.0f;
     float3 specular = 0.0f;
 
@@ -60,7 +63,9 @@ void Main(uint2 idx : SV_DispatchThreadID)
         rab.EvalDiffuseAndSpecular(L, finalDiffuse, finalSpecular);
 
         if (finalMIS)
-            radiance *= 1.0 - GetMISWeight(rab.EvalRoughnessClamp(kMISRoughness, L).rgb, finalDiffuse + finalSpecular);
+            radiance *= 1.0 - GetMISWeight(rab.EvalRoughnessClamp(kMISRoughness, L), finalDiffuse + finalSpecular);
+
+        radiance *= rab.GetAO(throughputAO.a, L);
 
         diffuse += finalDiffuse * radiance;
         specular += finalSpecular * radiance;
@@ -77,15 +82,13 @@ void Main(uint2 idx : SV_DispatchThreadID)
         rab.EvalDiffuseAndSpecular(L, initialDiffuse, initialSpecular);
 
         const float3 radiance = initialReservoir.radiance * initialReservoir.weightSum *
-            GetMISWeight(rab.EvalRoughnessClamp(kMISRoughness, L).rgb, initialDiffuse + initialSpecular);
+            GetMISWeight(rab.EvalRoughnessClamp(kMISRoughness, L), initialDiffuse + initialSpecular) *
+            rab.GetAO(throughputAO.a, L);
 
         diffuse += initialDiffuse * radiance;
         specular += initialSpecular * radiance;
     }
 
-    // Reflectance of the mirrors and glass in front of the surface, and ambient occlusion
-    const float3 throughput = Throughput[idx].rgb;
-
     if (any((diffuse + specular) > 0.0f))
-        AddRadiance(idx, diffuse * throughput, specular * throughput);
+        AddRadiance(idx, diffuse * throughputAO.rgb, specular * throughputAO.rgb);
 }

@@ -40,35 +40,62 @@ struct RAB_Surface
     bool hasSpecularTransmission;
     float viewDepth;
 
-    // Evaluate the default BSDF. Unsupported surfaces opt out of ReSTIR GI before this is used.
-    // Returns float4(diffuse+specular, specularAvg).
-    float4 Eval(float3 wo)
+    // Evaluate the default or hair BSDF. Unsupported surfaces opt out of ReSTIR GI before this is used.
+    // Hair matches how the path tracer samples it: same argument order, and same denoiser channel.
+    void EvalSurface(Surface s, float3 wo, out float3 diffuse, out float3 specular)
     {
-        float3 wi = brdfContext.ViewDirection;
-        float3 wiLocal = surface.ToLocal(wi);
-        float3 woLocal = surface.ToLocal(wo);
-        DefaultBSDF bsdf = DefaultBSDF::make(surface.Normal, wi, surface, true);
-        return bsdf.Eval(wiLocal, woLocal);
+        const float3 wi = brdfContext.ViewDirection;
+        const float3 wiLocal = s.ToLocal(wi);
+        const float3 woLocal = s.ToLocal(wo);
+
+#if HAIR_MODE == HAIR_MODE_CHIANG_BSDF
+        if (materialFeature == Feature::kHairTint)
+        {
+            HairChiangBSDF bsdf = HairChiangBSDF::make(wi, s);
+            diffuse = bsdf.Eval(woLocal, wiLocal).rgb;
+            specular = 0.0f;
+            return;
+        }
+#elif HAIR_MODE == HAIR_MODE_FARFIELD_BCSDF
+        if (materialFeature == Feature::kHairTint)
+        {
+            HairFarFieldBCSDF bsdf = HairFarFieldBCSDF::make(wi, s);
+            diffuse = 0.0f;
+            specular = bsdf.Eval(wiLocal, woLocal).rgb;
+            return;
+        }
+#endif
+        DefaultBSDF bsdf = DefaultBSDF::make(s.Normal, wi, s, true);
+        bsdf.EvalDiffuseAndSpecular(wiLocal, woLocal, diffuse, specular);
     }
 
     void EvalDiffuseAndSpecular(float3 wo, out float3 diffuse, out float3 specular)
     {
-        float3 wi = brdfContext.ViewDirection;
-        DefaultBSDF bsdf = DefaultBSDF::make(surface.Normal, wi, surface, true);
-        bsdf.EvalDiffuseAndSpecular(surface.ToLocal(wi), surface.ToLocal(wo), diffuse, specular);
+        EvalSurface(surface, wo, diffuse, specular);
+    }
+
+    float3 Eval(float3 wo)
+    {
+        float3 diffuse, specular;
+        EvalSurface(surface, wo, diffuse, specular);
+        return diffuse + specular;
+    }
+
+    // Like the path tracer, light transmitted through hair is not occluded
+    float GetAO(float ao, float3 wo)
+    {
+        return dot(surface.Normal, brdfContext.ViewDirection) * dot(surface.Normal, wo) < 0.0f ? 1.0f : ao;
     }
 
     // Evaluate BSDF with roughness clamped to a minimum value.
     // Used for roughness-aware MIS weight computation in final shading.
-    float4 EvalRoughnessClamp(float minRoughness, float3 wo)
+    float3 EvalRoughnessClamp(float minRoughness, float3 wo)
     {
         Surface roughSurface = surface;
         roughSurface.Roughness = max(roughSurface.Roughness, minRoughness);
-        float3 wi = brdfContext.ViewDirection;
-        float3 wiLocal = roughSurface.ToLocal(wi);
-        float3 woLocal = roughSurface.ToLocal(wo);
-        DefaultBSDF bsdf = DefaultBSDF::make(roughSurface.Normal, wi, roughSurface, true);
-        return bsdf.Eval(wiLocal, woLocal);
+        float3 diffuse, specular;
+        EvalSurface(roughSurface, wo, diffuse, specular);
+        return diffuse + specular;
     }
 };
 
@@ -189,7 +216,7 @@ bool RAB_IsHairSurface(RAB_Surface rab)
 
 bool RAB_IsUnsupportedGISurface(RAB_Surface rab)
 {
-    return RAB_IsHairSurface(rab) || rab.hasSpecularTransmission;
+    return rab.hasSpecularTransmission;
 }
 
 // The path tracer's sample of this pixel. Empty (pdf of zero) samples don't count towards the history.
@@ -247,9 +274,8 @@ RAB_Material RAB_GetMaterial(RAB_Surface rab)
 
 bool RAB_AreMaterialsSimilar(RAB_Material a, RAB_Material b)
 {
-    bool aIsHair = a.materialFeature == Feature::kHairTint;
-    bool bIsHair = b.materialFeature == Feature::kHairTint;
-    if (aIsHair || bIsHair || a.hasSpecularTransmission || b.hasSpecularTransmission)
+    // Hair only reuses from hair
+    if (RAB_IsHairSurface(a) != RAB_IsHairSurface(b) || a.hasSpecularTransmission || b.hasSpecularTransmission)
         return false;
 
     if (abs(a.surface.Roughness - b.surface.Roughness) > 0.5)
@@ -280,8 +306,7 @@ float RAB_GetGISampleTargetPdfForSurface(float3 samplePosition, float3 sampleRad
 
     float3 L = normalize(samplePosition - rab.surface.Position);
 
-    float4 bsdfEval = rab.Eval(L);
-    float3 reflectedRadiance = bsdfEval.rgb * sampleRadiance;
+    float3 reflectedRadiance = rab.Eval(L) * sampleRadiance;
 
     return max(0, Color::RGBToLuminance(reflectedRadiance));
 }
