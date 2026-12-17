@@ -44,7 +44,7 @@ struct HairChiangBSDF
     {
         hairMaterialData.baseColor = surface.DiffuseAlbedo * surface.DiffuseAlbedo;
         hairMaterialData.longitudinalRoughness = surface.Roughness;
-        hairMaterialData.azimuthalRoughness = surface.Roughness;
+        hairMaterialData.azimuthalRoughness = Raytracing.HairAzimuthalRoughness;
 
         hairMaterialData.ior = 1.55f; // Typical value for human hair
         hairMaterialData.eta = 1.0f / 1.55f;

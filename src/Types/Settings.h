@@ -237,6 +237,7 @@ struct AdvancedSettings
 	bool ShaderExecutionReordering = true;
 	RISSettings RIS;
 	HairBSDF HairBSDF = HairBSDF::FarFieldBCSDF;
+	float HairAzimuthalRoughness = 0.5f;
 	DiffuseBRDF DiffuseBRDF = DiffuseBRDF::Burley;
 	SSSSettings SSSSettings;
 	bool StablePlanes = false;

@@ -71,6 +71,7 @@ namespace Pass
 		m_RaytracingData->Effect = settings.LightingSettings.Effect;
 		m_RaytracingData->Sky = settings.LightingSettings.Sky;
 		m_RaytracingData->WaterAbsorptionScale = settings.WaterSettings.AbsorptionScale;
+		m_RaytracingData->HairAzimuthalRoughness = std::clamp(settings.AdvancedSettings.HairAzimuthalRoughness, 0.05f, 1.0f);
 		m_RaytracingData->EnableReSTIRGI = settings.ReSTIRGI.Enabled ? 1 : 0;
 		m_RaytracingData->ResolutionScale = scene->GetResolutionScale();
 

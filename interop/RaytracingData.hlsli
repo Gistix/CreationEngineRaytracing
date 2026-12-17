@@ -41,6 +41,7 @@ INTEROP_STRUCT(RaytracingData, 16)
     uint NumInstances;
     float2 WaterDisplacementPosition;
     float ResolutionScale;
+    float HairAzimuthalRoughness;
 #if defined(FALLOUT4)
     // Terminal and Pip-Boy screen render target and its world attached menu parameters
     uint MenuScreenTexture;
@@ -48,14 +49,12 @@ INTEROP_STRUCT(RaytracingData, 16)
     half MenuScreenEmit;
     half MenuScreenGlassDepth;
     half MenuScreenRefraction;
-    float2 Pad2;
+    float Pad2;
     // LOD land and objects inside this axis-aligned ellipsoid are discarded, as raster's clip volume does
     float3 LODClipVolumeCenter;
     uint LODClipVolumeActive;
     float3 LODClipVolumeRadii;
     float Pad3;
-#else
-    float Pad2;
 #endif
 };
 VALIDATE_CBUFFER(RaytracingData, 16);
