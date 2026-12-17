@@ -73,8 +73,23 @@ struct HairChiangBSDF
         return lobes;
     }
 
-    float4 Eval(const float3 wi, const float3 wo) // for hair, wi = light dir, wo = view dir
+    // The strand runs along the surface bitangent (local Y), while the model below has the fiber along X.
+    // This is a rotation around the normal, and keeps the sign of h from CalculateAzimuthallyDistance.
+    static float3 ToFiber(const float3 v)
     {
+        return float3(v.y, -v.x, v.z);
+    }
+
+    static float3 FromFiber(const float3 v)
+    {
+        return float3(-v.y, v.x, v.z);
+    }
+
+    float4 Eval(const float3 wiLocal, const float3 woLocal) // for hair, wi = light dir, wo = view dir
+    {
+        const float3 wi = ToFiber(wiLocal);
+        const float3 wo = ToFiber(woLocal);
+
         const float sinThetaO = wo.x;
         const float cosThetaO = Sqrt01(1.0f - sinThetaO * sinThetaO);
         const float phiO = Atan2safe(wo.z, wo.y);
@@ -145,8 +160,10 @@ struct HairChiangBSDF
         return float4(max(result, 0.0f), Average(result));
     }
 
-    bool SampleBSDF(const float3 wo, out float3 wi, out float pdf, out float3 weight, out uint lobe, out float lobeP, const float4 preGeneratedSample)
+    bool SampleBSDF(const float3 woLocal, out float3 wiLocal, out float pdf, out float3 weight, out uint lobe, out float lobeP, const float4 preGeneratedSample)
     {
+        const float3 wo = ToFiber(woLocal);
+
         float2 u[2];
         u[0] = preGeneratedSample.xy;
         u[1] = preGeneratedSample.zw;
@@ -232,7 +249,7 @@ struct HairChiangBSDF
         }
 
         const float phiI = phiO + dphi;
-        wi = float3(sinThetaI, cosThetaI * cos(phiI), cosThetaI * sin(phiI));
+        wiLocal = FromFiber(float3(sinThetaI, cosThetaI * cos(phiI), cosThetaI * sin(phiI)));
 
         pdf = 0.0f;
         [unroll]
@@ -271,7 +288,7 @@ struct HairChiangBSDF
 
         if (pdf > 1e-3f)
         {
-            weight = Eval(wi, wo).xyz / pdf;
+            weight = Eval(wiLocal, woLocal).xyz / pdf;
             // we treat R as specular, TT as diffuse transmission, TRT as diffuse reflection
             if (lobeType == HairLobeType_TT) {
                 lobe = (uint)LobeType::DiffuseTransmission;

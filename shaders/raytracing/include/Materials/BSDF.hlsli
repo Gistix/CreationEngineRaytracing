@@ -1119,7 +1119,7 @@ struct StandardBSDF
         if (feature == Feature::kHairTint)
         {
             HairChiangBSDF bsdf = HairChiangBSDF::make(wi, surface);
-            return bsdf.Eval(wiLocal, woLocal);
+            return bsdf.Eval(woLocal, wiLocal); // Takes (light, view)
         } else
 #elif HAIR_MODE == HAIR_MODE_FARFIELD_BCSDF
         if (feature == Feature::kHairTint)
@@ -1142,7 +1142,7 @@ struct StandardBSDF
         if (feature == Feature::kHairTint)
         {
             HairChiangBSDF bsdf = HairChiangBSDF::make(wi, surface);
-            float4 res = bsdf.Eval(wiLocal, woLocal);
+            float4 res = bsdf.Eval(woLocal, wiLocal); // Takes (light, view)
             outDiffuse = 0.0f;
             outSpecular = res.xyz;
             return;

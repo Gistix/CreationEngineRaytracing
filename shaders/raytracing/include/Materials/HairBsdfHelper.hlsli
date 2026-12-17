@@ -41,7 +41,7 @@ void AP(const HairMaterialInteraction hairMaterialInteraction, const float cosTh
     const float cosTheta = cosThetaI * cosGammaI;
     const float3 f = hairMaterialInteraction.fresnelApproximation ?
         evalFresnelSchlick(CalculateBaseReflectivity(1.0f, hairMaterialInteraction.ior), cosTheta).rrr :
-        evalFresnelDielectric(hairMaterialInteraction.ior, cosTheta).rrr;
+        evalFresnelDielectric(hairMaterialInteraction.eta, cosTheta).rrr;
 
     ap[0] = f;
     ap[1] = T * (float3(1.0f, 1.0f, 1.0f) - f) * (float3(1.0f, 1.0f, 1.0f) - f);
