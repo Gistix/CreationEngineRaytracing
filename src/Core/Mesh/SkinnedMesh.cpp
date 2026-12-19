@@ -200,6 +200,14 @@ bool SkinnedMesh::CreateSkinningBuffers(nvrhi::ICommandList* commandList, RE::BS
 		// exists, and the buffer is a bypass-heap one owned by this shape alone, so copying from it is safe.
 		commandList->copyBuffer(m_LiveVertexBuffer, 0, m_VertexBuffer.m_Buffer, m_VertexBuffer.m_Offset, seedSize);
 	}
+
+	// Skinning may not run before the first read (off-screen meshes), and a zero quaternion normalizes to NaN.
+	if (m_ModelSpaceNormal) {
+		// Identity (0, 0, 0, 1) as four halves
+		const eastl::vector<uint64_t> identityRotations(vertexCount, 0x3C00000000000000ull);
+		commandList->writeBuffer(m_LiveVertexBuffer, identityRotations.data(), identityRotations.size() * sizeof(uint64_t), meshVertexSize);
+	}
+
 	commandList->setBufferState(m_LiveVertexBuffer,
 		nvrhi::ResourceStates::ShaderResource | nvrhi::ResourceStates::AccelStructBuildInput);
 	commandList->commitBarriers();
