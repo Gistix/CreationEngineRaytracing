@@ -15,7 +15,7 @@ namespace Util
 			RE::TESObjectREFR* parentRefr = nullptr,
 			RE::NiAVObject* firstPersonRoot = nullptr,
 			ForkFunc&& a_forkFunc = nullptr,
-			bool inOrderedNode = false)
+			[[ maybe_unused ]] bool inOrderedNode = false)
 		{
 			auto result = CESEAdapter::RE::BSVisitControl::kContinue;
 
