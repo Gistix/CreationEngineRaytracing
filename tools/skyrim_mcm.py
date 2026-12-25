@@ -38,6 +38,8 @@ def real(id, text, help, default, low, high, step=0.01):
 
 
 def choice(id, text, help, default, *options):
+    # SkyUI ends the list at either of these
+    assert not any(option.lower() in ("none", "") for option in options), id
     return control(id, text, help, default, "enum", "ModSettingInt", options=list(options))
 
 
@@ -69,8 +71,12 @@ PAGES = {
         integer("iBounces:General", "Bounces", "Maximum indirect bounces per path.", 2, 1, 8),
         integer("iSamplesPerPixel:General", "Samples Per Pixel", "Paths traced per pixel each frame.", 1, 1, 16),
         choice("iRussianRoulette:General", "Russian Roulette", "Ends unimportant paths early.", 1, "Disabled", "Standard", "Enhanced"),
-        choice("iDenoiser:General", "Denoiser", "Accumulation is for still screenshots. DLSS uses NRD Reblur until it is supported.", 1,
-               "None", "NRD Reblur", "NRD Relax", "DLSS (not available yet)", "Accumulation"),
+        choice("iDenoiser:General", "Denoiser", "DLSS Ray Reconstruction needs an RTX GPU. Accumulation is for still screenshots.", 1,
+               "Off", "NRD Reblur", "NRD Relax", "DLSS Ray Reconstruction", "Accumulation"),
+        choice("iUpscaling:General", "Upscaling", "Only with DLSS Ray Reconstruction. Path traces at a lower resolution, the rest of the game stays native.", 0,
+               "Native (DLAA)", "Quality", "Balanced", "Performance", "Ultra Performance"),
+        choice("iReconstructionModel:General", "DLSS Model", "Only with DLSS Ray Reconstruction. Default lets DLSS choose, the others differ in quality and speed.", 0,
+               "Default", "Preset D", "Preset E", "Preset F"),
         header("Advanced"),
         toggle("bStablePlanes:General", "Stable Planes", "Separates mirror reflections and refractions for the denoiser.", False),
     ],
@@ -94,7 +100,7 @@ PAGES = {
     ],
     "Hair": [
         header("Hair"),
-        choice("iHairBSDF:Hair", "Hair BSDF", "The other hair settings do nothing with None.", 2, "None", "Chiang BSDF", "Far Field BCSDF"),
+        choice("iHairBSDF:Hair", "Hair BSDF", "The other hair settings do nothing while this is off.", 2, "Off", "Chiang BSDF", "Far Field BCSDF"),
         real("fAzimuthalRoughness:Hair", "Hair Azimuthal Roughness", "Highlight width across the strands, for Chiang BSDF.", 0.5, 0.05, 1.0),
         *group(1, toggle("bMaterialOverride:Hair", "Material Override", "Replaces the smoothness and scales the color of the game's hair materials.", True),
                real("fSmoothness:Hair", "Smoothness", "Higher values make sharper highlights.", 0.7, 0.0, 1.0),
@@ -133,7 +139,7 @@ PAGES = {
     "ReSTIR GI": [
         header("ReSTIR GI"),
         *group(1, toggle("bEnabled:ReSTIRGI", "ReSTIR GI", "Reuses indirect light samples across pixels and frames.", False),
-               choice("iResampling:ReSTIRGI", "Resampling", "Where samples are reused from.", 3, "None", "Temporal", "Spatial", "Temporal and Spatial", "Fused Spatiotemporal"),
+               choice("iResampling:ReSTIRGI", "Resampling", "Where samples are reused from.", 3, "Off", "Temporal", "Spatial", "Temporal and Spatial", "Fused Spatiotemporal"),
                integer("iMaxHistory:ReSTIRGI", "Max History Length", "Higher values are smoother but react slower to lighting changes.", 20, 1, 64),
                integer("iMaxAge:ReSTIRGI", "Max Sample Age", "Frames a sample can be reused for before it is dropped.", 100, 1, 255),
                choice("iBiasCorrection:ReSTIRGI", "Bias Correction", "Ray Traced is the most accurate around corners, but costs extra rays.", 1, "Off", "Basic", "Ray Traced"),

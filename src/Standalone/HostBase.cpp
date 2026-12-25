@@ -10,6 +10,17 @@ namespace Standalone
 	{
 		constexpr uint32_t kSkyHemisphereSize = 512;
 		constexpr uint32_t kWaterFlowMapSize = 320;
+
+		float Halton(uint32_t a_index, uint32_t a_base)
+		{
+			float fraction = 1.0f;
+			float result = 0.0f;
+			for (; a_index > 0; a_index /= a_base) {
+				fraction /= static_cast<float>(a_base);
+				result += fraction * static_cast<float>(a_index % a_base);
+			}
+			return result;
+		}
 	}
 
 	std::string HostBase::GetStatus() const
@@ -223,5 +234,98 @@ namespace Standalone
 	Composite::Inputs HostBase::GetInputs() const
 	{
 		return { m_Main.srv.get(), m_Depth.srv.get(), m_MotionVectors.srv.get() };
+	}
+
+	uint2 HostBase::GetTraceSize(Upscaling a_upscaling)
+	{
+		if (a_upscaling == Upscaling::Native)
+			return m_SceneSize;
+		if (const auto size = m_RayReconstruction.GetRenderSize(m_SceneSize, a_upscaling))
+			return *size;
+		logger::warn("[Standalone] DLSS Ray Reconstruction has no {} mode at {}x{}, using native resolution", magic_enum::enum_name(a_upscaling), m_SceneSize.x, m_SceneSize.y);
+		return m_SceneSize;
+	}
+
+	void HostBase::UpdateTraceJitter(uint2 a_traceSize)
+	{
+		// Lower resolutions need more samples to cover every output pixel
+		const float ratio = static_cast<float>(m_SceneSize.y) / a_traceSize.y;
+		const auto phases = static_cast<uint32_t>(std::ceil(8.0f * ratio * ratio));
+		m_JitterIndex = (m_JitterIndex + 1) % phases;
+		::UpdateJitter(float2{ 0.5f - Halton(m_JitterIndex + 1, 2), 0.5f - Halton(m_JitterIndex + 1, 3) });
+	}
+
+	void HostBase::CreateUpscaleTargets()
+	{
+		if (m_UpscaleOutputSRV)
+			return;
+
+#if defined(SKYRIM)
+		// Linear, unlike the game's target
+		const auto format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+#else
+		auto* sceneColor = TargetTexture(kSceneColor);
+		if (!sceneColor)
+			throw std::runtime_error("the game has no scene color target");
+		const auto format = Describe(sceneColor).Format;
+#endif
+
+		constexpr UINT storage = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		m_UpscaleColor = CreateShared(m_SceneSize.x, m_SceneSize.y, format, storage);
+		m_UpscaleMotionVectors = CreateShared(m_SceneSize.x, m_SceneSize.y, DXGI_FORMAT_R16G16_FLOAT, storage);
+		m_UpscaleOutput = CreateShared(m_SceneSize.x, m_SceneSize.y, format, storage);
+		ThrowIfFailed(m_Device11->CreateUnorderedAccessView(m_UpscaleColor.texture.get(), nullptr, m_UpscaleColorUAV.put()), "CreateUnorderedAccessView");
+		ThrowIfFailed(m_Device11->CreateUnorderedAccessView(m_UpscaleMotionVectors.texture.get(), nullptr, m_UpscaleMotionVectorsUAV.put()), "CreateUnorderedAccessView");
+		ThrowIfFailed(m_Device11->CreateShaderResourceView(m_UpscaleOutput.texture.get(), nullptr, m_UpscaleOutputSRV.put()), "CreateShaderResourceView");
+	}
+
+	bool HostBase::Upscale(uint2 a_traceSize, Upscaling a_upscaling, ReconstructionModel a_model)
+	{
+		CreateUpscaleTargets();
+
+		if (!m_Composite.UpscaleInputs(m_Context11.get(), m_PassState.get(), GetInputs(), m_UpscaleColorUAV.get(), m_UpscaleMotionVectorsUAV.get()))
+			return false;
+		if (!EvaluateReconstruction(m_UpscaleColor, m_UpscaleMotionVectors, m_UpscaleOutput, a_traceSize, a_upscaling, a_model))
+			return false;
+
+		m_Composite.UpscaledColor(m_Context11.get(), m_PassState.get(), m_UpscaleOutputSRV.get());
+		return true;
+	}
+
+	bool HostBase::EvaluateReconstruction(const SharedTarget& a_color, const SharedTarget& a_motionVectors, const SharedTarget& a_output, uint2 a_renderSize,
+		Upscaling a_upscaling, ReconstructionModel a_model)
+	{
+		void* diffuseAlbedo = nullptr;
+		void* specularAlbedo = nullptr;
+		void* specularHitDistance = nullptr;
+		::GetRRInput(diffuseAlbedo, specularAlbedo, specularHitDistance);
+
+		const auto& camera = Scene::GetSingleton()->GetCameraRuntimeData();
+		const bool reset = std::exchange(m_ResetReconstruction, false);
+		// Positions near the origin keep their precision, it can only move when the history restarts
+		if (reset)
+			m_ReconstructionOrigin = camera.posAdjust;
+
+		RayReconstruction::Inputs inputs;
+		inputs.color = a_color.native.get();
+		inputs.motionVectors = a_motionVectors.native.get();
+		inputs.output = a_output.native.get();
+		inputs.depth = m_NativeDepth.get();
+		inputs.normalRoughness = m_NormalRoughness.native.get();
+		inputs.diffuseAlbedo = static_cast<ID3D12Resource*>(diffuseAlbedo);
+		inputs.specularAlbedo = static_cast<ID3D12Resource*>(specularAlbedo);
+		inputs.specularHitDistance = static_cast<ID3D12Resource*>(specularHitDistance);
+		inputs.renderSize = a_renderSize;
+		inputs.outputSize = m_SceneSize;
+		inputs.upscaling = a_upscaling;
+		inputs.model = a_model;
+		inputs.jitter = Renderer::GetSingleton()->GetJitter();
+		inputs.worldToView = float4x4::CreateTranslation(m_ReconstructionOrigin - camera.posAdjust) * camera.viewMat;
+		inputs.viewToClip = camera.viewMat.Invert() * camera.viewProjMatrixUnjittered;
+		inputs.reset = reset;
+
+		bool succeeded = false;
+		RunOnD3D12([&] { succeeded = m_RayReconstruction.Evaluate(m_DirectQueue.get(), inputs); });
+		return succeeded;
 	}
 }

@@ -142,15 +142,46 @@
           "id": "iDenoiser:General",
           "text": "Denoiser",
           "type": "enum",
-          "help": "Accumulation is for still screenshots. DLSS uses NRD Reblur until it is supported.",
+          "help": "DLSS Ray Reconstruction needs an RTX GPU. Accumulation is for still screenshots.",
           "valueOptions": {
             "sourceType": "ModSettingInt",
             "options": [
-              "None",
+              "Off",
               "NRD Reblur",
               "NRD Relax",
-              "DLSS (not available yet)",
+              "DLSS Ray Reconstruction",
               "Accumulation"
+            ]
+          }
+        },
+        {
+          "id": "iUpscaling:General",
+          "text": "Upscaling",
+          "type": "enum",
+          "help": "Only with DLSS Ray Reconstruction. Path traces at a lower resolution, the rest of the game stays native.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Native (DLAA)",
+              "Quality",
+              "Balanced",
+              "Performance",
+              "Ultra Performance"
+            ]
+          }
+        },
+        {
+          "id": "iReconstructionModel:General",
+          "text": "DLSS Model",
+          "type": "enum",
+          "help": "Only with DLSS Ray Reconstruction. Default lets DLSS choose, the others differ in quality and speed.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Default",
+              "Preset D",
+              "Preset E",
+              "Preset F"
             ]
           }
         },
@@ -352,11 +383,11 @@
           "id": "iHairBSDF:Hair",
           "text": "Hair BSDF",
           "type": "enum",
-          "help": "The other hair settings do nothing with None.",
+          "help": "The other hair settings do nothing while this is off.",
           "valueOptions": {
             "sourceType": "ModSettingInt",
             "options": [
-              "None",
+              "Off",
               "Chiang BSDF",
               "Far Field BCSDF"
             ]
@@ -790,7 +821,7 @@
           "valueOptions": {
             "sourceType": "ModSettingInt",
             "options": [
-              "None",
+              "Off",
               "Temporal",
               "Spatial",
               "Temporal and Spatial",

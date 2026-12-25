@@ -2,6 +2,7 @@
 
 #include "PCH.h"
 
+#include "Standalone/RayReconstruction.h"
 #include "Types/Settings.h"
 
 namespace Standalone
@@ -21,6 +22,8 @@ namespace Standalone
 		struct Values
 		{
 			bool enabled = true;
+			Upscaling upscaling = Upscaling::Native;
+			ReconstructionModel reconstructionModel = ReconstructionModel::Default;
 			HairOverride hairOverride;
 			Settings settings;
 			// Only read when the game starts

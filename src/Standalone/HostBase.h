@@ -4,6 +4,7 @@
 
 #include "Composite.h"
 #include "EngineTargets.h"
+#include "RayReconstruction.h"
 #include "Types/Settings.h"
 
 namespace Standalone
@@ -52,6 +53,18 @@ namespace Standalone
 		void SetJitter(float2 a_jitter);
 
 		Composite::Inputs GetInputs() const;
+
+		// Resolution to trace at for Ray Reconstruction, the game's if DLSS doesn't support the mode
+		uint2 GetTraceSize(Upscaling a_upscaling);
+
+		// The traced image's own jitter, for a renderer extent of its own
+		void UpdateTraceJitter(uint2 a_traceSize);
+
+		// Path traced image and sky, before the game draws over them at its own resolution
+		bool Upscale(uint2 a_traceSize, Upscaling a_upscaling, ReconstructionModel a_model);
+
+		bool EvaluateReconstruction(const SharedTarget& a_color, const SharedTarget& a_motionVectors, const SharedTarget& a_output, uint2 a_renderSize,
+			Upscaling a_upscaling, ReconstructionModel a_model);
 
 		// Submits D3D12 work between the D3D11 work before and after it
 		template <class F>
@@ -126,5 +139,22 @@ namespace Standalone
 		Output m_Depth;
 		Output m_MotionVectors;
 		winrt::com_ptr<ID3D12Resource> m_NativeDepth;
+
+		RayReconstruction m_RayReconstruction;
+		bool m_ResetReconstruction = true;
+
+	private:
+		void CreateUpscaleTargets();
+
+		float3 m_ReconstructionOrigin{};
+		uint32_t m_JitterIndex = 0;
+
+		// Sized for the native resolution, a smaller trace fills their top left
+		SharedTarget m_UpscaleColor;
+		SharedTarget m_UpscaleMotionVectors;
+		SharedTarget m_UpscaleOutput;
+		winrt::com_ptr<ID3D11UnorderedAccessView> m_UpscaleColorUAV;
+		winrt::com_ptr<ID3D11UnorderedAccessView> m_UpscaleMotionVectorsUAV;
+		winrt::com_ptr<ID3D11ShaderResourceView> m_UpscaleOutputSRV;
 	};
 }

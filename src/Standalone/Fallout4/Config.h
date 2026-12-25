@@ -2,6 +2,7 @@
 
 #include "PCH.h"
 
+#include "Standalone/RayReconstruction.h"
 #include "Types/Settings.h"
 
 #include <DearModdingUI/Client.h>
@@ -16,25 +17,6 @@ namespace Standalone
 		Disabled,
 		Unshadowed,
 		Shadowed
-	};
-
-	// Trace resolution of DLSS Ray Reconstruction, which upscales to the game's
-	enum class Upscaling
-	{
-		Native,
-		Quality,
-		Balanced,
-		Performance,
-		UltraPerformance
-	};
-
-	// Ray Reconstruction model, named after NVIDIA's presets
-	enum class ReconstructionModel
-	{
-		Default,
-		D,
-		E,
-		F
 	};
 
 	// Settings of the standalone host. One table of descriptors drives both the file and the menu.

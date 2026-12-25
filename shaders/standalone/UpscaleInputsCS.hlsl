@@ -1,6 +1,7 @@
 // Builds the scene at the traced resolution for DLSS Ray Reconstruction: the fogged path traced image,
 // with the game's sky and its motion vectors where primary rays missed.
 #include "Fog.hlsli"
+#include "GameColor.hlsli"
 #include "IsFinite.hlsli"
 #include "SceneConstants.hlsli"
 
@@ -25,6 +26,7 @@ void main(uint2 id : SV_DispatchThreadID)
     float3 scene = Scene[scenePixel].rgb;
     if (!IsFinite(scene))
         scene = 0.0;
+    scene = GameToLinear(scene);
 
     const float4 traced = Traced[id];
     const float hit = saturate(traced.a);

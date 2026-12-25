@@ -2,6 +2,7 @@
 
 #include "PCH.h"
 
+#include "Config.h"
 #include "Standalone/HostBase.h"
 
 namespace Standalone
@@ -17,6 +18,12 @@ namespace Standalone
 		void Install();
 		void OnDataLoaded();
 
+		// The traced image has its own jitter with Ray Reconstruction, the game's would only shake the rest
+		bool ReplacesJitter() const { return !m_Failed && m_Reconstructing; }
+
+		// The scene of this frame is already antialiased. Asked once, before the game's post processing.
+		bool ConsumeReconstructed() { return std::exchange(m_Reconstructed, false); }
+
 		// Frame events, all on the render thread
 		void OnDeviceCreated(ID3D11Device* a_device);
 		void OnRenderTargetsCreated();
@@ -29,6 +36,7 @@ namespace Standalone
 
 		bool CreateResources();
 		void ApplySettings();
+		void ReadSettings();
 		void UpdateFeatureData();
 		void Trace();
 
@@ -46,6 +54,17 @@ namespace Standalone
 		bool m_RendererReady = false;
 		bool m_ResourcesReady = false;
 		bool m_Traced = false;
+
+		Config::Values m_Values;
+
+		// Whether Ray Reconstruction denoises, and what it traces at
+		bool m_Reconstructing = false;
+		bool m_RayReconstructionAvailable = false;
+		uint2 m_TraceSize{};
+
+		// This frame is reconstructed, and the last one was
+		bool m_Reconstructed = false;
+		bool m_HistoryValid = false;
 
 		// The game's setting while it is replaced
 		std::optional<bool> m_AmbientOcclusion;

@@ -2,13 +2,30 @@
 
 #include "PCH.h"
 
-#include "Config.h"
-
 struct NVSDK_NGX_Handle;
 struct NVSDK_NGX_Parameter;
 
 namespace Standalone
 {
+	// Trace resolution of DLSS Ray Reconstruction, which upscales to the game's
+	enum class Upscaling
+	{
+		Native,
+		Quality,
+		Balanced,
+		Performance,
+		UltraPerformance
+	};
+
+	// Ray Reconstruction model, named after NVIDIA's presets
+	enum class ReconstructionModel
+	{
+		Default,
+		D,
+		E,
+		F
+	};
+
 	// DLSS Ray Reconstruction through NGX. Denoises, antialiases and upscales in place of NRD and the game's TAA.
 	class RayReconstruction
 	{

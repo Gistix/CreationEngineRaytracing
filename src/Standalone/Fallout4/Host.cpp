@@ -13,17 +13,6 @@ namespace Standalone
 		// Plugins that drive this one through API.h
 		constexpr std::array kHosts{ L"FO4CommunityShaders.dll", L"Raytracing.dll" };
 
-		float Halton(uint32_t a_index, uint32_t a_base)
-		{
-			float fraction = 1.0f;
-			float result = 0.0f;
-			for (; a_index > 0; a_index /= a_base) {
-				fraction /= static_cast<float>(a_base);
-				result += fraction * static_cast<float>(a_index % a_base);
-			}
-			return result;
-		}
-
 		// Address of a call inside an engine function. Fails if the game's code isn't what we expect there.
 		std::uintptr_t FindCall(const char* a_name, const REL::VariantID& a_function, const std::array<std::ptrdiff_t, 3>& a_offsets, const REL::VariantID& a_target)
 		{
@@ -311,12 +300,8 @@ namespace Standalone
 			m_Values.settings.GeneralSettings.Denoiser = Denoiser::NRD_Reblur;
 
 		m_TraceSize = m_SceneSize;
-		if (m_Values.enabled && m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR && m_Values.upscaling != Upscaling::Native) {
-			if (const auto size = m_RayReconstruction.GetRenderSize(m_SceneSize, m_Values.upscaling))
-				m_TraceSize = *size;
-			else
-				logger::warn("[Standalone] DLSS Ray Reconstruction has no {} mode at {}x{}, using native resolution", magic_enum::enum_name(m_Values.upscaling), m_SceneSize.x, m_SceneSize.y);
-		}
+		if (m_Values.enabled && m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR && m_Values.upscaling != Upscaling::Native)
+			m_TraceSize = GetTraceSize(m_Values.upscaling);
 		m_Upscaling = m_TraceSize != m_SceneSize;
 		Renderer::GetSingleton()->SetRenderExtent(m_Upscaling ? m_TraceSize : uint2{});
 	}
@@ -363,11 +348,7 @@ namespace Standalone
 	void Host::UpdateJitter()
 	{
 		if (m_Upscaling) {
-			// Lower resolutions need more samples to cover every output pixel
-			const float ratio = static_cast<float>(m_SceneSize.y) / m_TraceSize.y;
-			const auto phases = static_cast<uint32_t>(std::ceil(8.0f * ratio * ratio));
-			m_JitterIndex = (m_JitterIndex + 1) % phases;
-			::UpdateJitter(float2{ 0.5f - Halton(m_JitterIndex + 1, 2), 0.5f - Halton(m_JitterIndex + 1, 3) });
+			UpdateTraceJitter(m_TraceSize);
 			return;
 		}
 
@@ -420,79 +401,11 @@ namespace Standalone
 		m_Context11->CopySubresourceRegion(m_ReconstructionColor.texture.get(), 0, 0, 0, 0, main, 0, nullptr);
 		m_Context11->CopySubresourceRegion(m_ReconstructionMotionVectors.texture.get(), 0, 0, 0, 0, motionVectors, 0, nullptr);
 
-		if (!EvaluateReconstruction(m_ReconstructionColor, m_ReconstructionMotionVectors, m_ReconstructionOutput, m_SceneSize))
+		if (!EvaluateReconstruction(m_ReconstructionColor, m_ReconstructionMotionVectors, m_ReconstructionOutput, m_SceneSize, Upscaling::Native, m_Values.reconstructionModel))
 			return false;
 
 		m_Context11->CopySubresourceRegion(main, 0, 0, 0, 0, m_ReconstructionOutput.texture.get(), 0, nullptr);
 		return true;
-	}
-
-	void Host::CreateUpscaleTargets()
-	{
-		if (m_UpscaleOutputSRV)
-			return;
-
-		auto* sceneColor = TargetTexture(kSceneColor);
-		if (!sceneColor)
-			throw std::runtime_error("the game has no scene color target");
-
-		constexpr UINT storage = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		const auto format = Describe(sceneColor).Format;
-		m_UpscaleColor = CreateShared(m_SceneSize.x, m_SceneSize.y, format, storage);
-		m_UpscaleMotionVectors = CreateShared(m_SceneSize.x, m_SceneSize.y, DXGI_FORMAT_R16G16_FLOAT, storage);
-		m_UpscaleOutput = CreateShared(m_SceneSize.x, m_SceneSize.y, format, storage);
-		ThrowIfFailed(m_Device11->CreateUnorderedAccessView(m_UpscaleColor.texture.get(), nullptr, m_UpscaleColorUAV.put()), "CreateUnorderedAccessView");
-		ThrowIfFailed(m_Device11->CreateUnorderedAccessView(m_UpscaleMotionVectors.texture.get(), nullptr, m_UpscaleMotionVectorsUAV.put()), "CreateUnorderedAccessView");
-		ThrowIfFailed(m_Device11->CreateShaderResourceView(m_UpscaleOutput.texture.get(), nullptr, m_UpscaleOutputSRV.put()), "CreateShaderResourceView");
-	}
-
-	bool Host::Upscale()
-	{
-		CreateUpscaleTargets();
-
-		if (!m_Composite.UpscaleInputs(m_Context11.get(), m_PassState.get(), GetInputs(), m_UpscaleColorUAV.get(), m_UpscaleMotionVectorsUAV.get()))
-			return false;
-		if (!EvaluateReconstruction(m_UpscaleColor, m_UpscaleMotionVectors, m_UpscaleOutput, m_TraceSize))
-			return false;
-
-		m_Composite.UpscaledColor(m_Context11.get(), m_PassState.get(), m_UpscaleOutputSRV.get());
-		return true;
-	}
-
-	bool Host::EvaluateReconstruction(const SharedTarget& a_color, const SharedTarget& a_motionVectors, const SharedTarget& a_output, uint2 a_renderSize)
-	{
-		void* diffuseAlbedo = nullptr;
-		void* specularAlbedo = nullptr;
-		void* specularHitDistance = nullptr;
-		::GetRRInput(diffuseAlbedo, specularAlbedo, specularHitDistance);
-
-		const auto& camera = Scene::GetSingleton()->GetCameraRuntimeData();
-		const bool reset = std::exchange(m_ResetReconstruction, false);
-		// Positions near the origin keep their precision, it can only move when the history restarts
-		if (reset)
-			m_ReconstructionOrigin = camera.posAdjust;
-
-		RayReconstruction::Inputs inputs;
-		inputs.color = a_color.native.get();
-		inputs.motionVectors = a_motionVectors.native.get();
-		inputs.output = a_output.native.get();
-		inputs.depth = m_NativeDepth.get();
-		inputs.normalRoughness = m_NormalRoughness.native.get();
-		inputs.diffuseAlbedo = static_cast<ID3D12Resource*>(diffuseAlbedo);
-		inputs.specularAlbedo = static_cast<ID3D12Resource*>(specularAlbedo);
-		inputs.specularHitDistance = static_cast<ID3D12Resource*>(specularHitDistance);
-		inputs.renderSize = a_renderSize;
-		inputs.outputSize = m_SceneSize;
-		inputs.upscaling = m_Upscaling ? m_Values.upscaling : Upscaling::Native;
-		inputs.model = m_Values.reconstructionModel;
-		inputs.jitter = Renderer::GetSingleton()->GetJitter();
-		inputs.worldToView = float4x4::CreateTranslation(m_ReconstructionOrigin - camera.posAdjust) * camera.viewMat;
-		inputs.viewToClip = camera.viewMat.Invert() * camera.viewProjMatrixUnjittered;
-		inputs.reset = reset;
-
-		bool succeeded = false;
-		RunOnD3D12([&] { succeeded = m_RayReconstruction.Evaluate(m_DirectQueue.get(), inputs); });
-		return succeeded;
 	}
 
 	void Host::OnPreDeferredPrePass()
@@ -541,7 +454,7 @@ namespace Standalone
 
 			if (m_Upscaling) {
 				try {
-					m_Reconstructed = Upscale();
+					m_Reconstructed = Upscale(m_TraceSize, m_Values.upscaling, m_Values.reconstructionModel);
 				} catch (const std::exception& error) {
 					// Path tracing continues with NRD
 					m_RayReconstruction.Disable(error.what());

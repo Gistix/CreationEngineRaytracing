@@ -82,7 +82,7 @@ namespace Standalone
 		template <class F>
 		void ForEachSetting(Config::Values& a_values, F&& a_visit)
 		{
-			auto& [enabled, hair, settings, renderer] = a_values;
+			auto& [enabled, upscaling, model, hair, settings, renderer] = a_values;
 
 			a_visit("bEnabled:General", enabled, 0, 1);
 			a_visit("bRenderTreeLOD:General", settings.ExperimentalSettings.RenderTreeLOD, 0, 1);
@@ -92,6 +92,8 @@ namespace Standalone
 			a_visit("iSamplesPerPixel:General", settings.RaytracingSettings.SamplesPerPixel, 1, 16);
 			a_visit("iRussianRoulette:General", settings.RaytracingSettings.RussianRoulette, 0, 2);
 			a_visit("iDenoiser:General", settings.GeneralSettings.Denoiser, 0, 4);
+			a_visit("iUpscaling:General", upscaling, 0, 4);
+			a_visit("iReconstructionModel:General", model, 0, 3);
 			a_visit("bStablePlanes:General", settings.AdvancedSettings.StablePlanes, 0, 1);
 
 			a_visit("bShaderExecutionReordering:Advanced", settings.AdvancedSettings.ShaderExecutionReordering, 0, 1);
@@ -190,6 +192,10 @@ namespace Standalone
 				return;
 
 			using T = std::remove_reference_t<decltype(a_value)>;
+			// The menu saves -1 when a list is closed without a choice
+			if (std::is_enum_v<T> && *number < 0.0f)
+				return;
+
 			const float value = std::clamp(*number, a_min, a_max);
 			if constexpr (std::is_same_v<T, bool>)
 				a_value = value != 0.0f;
@@ -204,12 +210,6 @@ namespace Standalone
 
 		// The renderer keeps the game from drawing what it replaces, only while it is enabled
 		m_Values.settings.Enabled = m_Values.enabled;
-
-		auto& denoiser = m_Values.settings.GeneralSettings.Denoiser;
-		if (denoiser == Denoiser::DLSS_RR) {
-			logger::warn("[Standalone] DLSS Ray Reconstruction is not available in standalone Skyrim yet, using NRD Reblur");
-			denoiser = Denoiser::NRD_Reblur;
-		}
 	}
 
 	bool Config::Update()

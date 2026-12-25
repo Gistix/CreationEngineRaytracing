@@ -1,7 +1,6 @@
 #include "Host.h"
 
 #include "API.h"
-#include "Config.h"
 #include "Renderer.h"
 #include "Scene.h"
 #include "SkyCube.h"
@@ -59,27 +58,51 @@ namespace Standalone
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// Address of the blended decals call. Fails if the game's code isn't what we expect there.
-		std::uintptr_t FindBlendedDecalsCall()
+		// Picks this frame's jitter, before the camera is built with it
+		struct Main_UpdateJitter
 		{
-			const auto site = REL::RelocationID(99938, 106583).address() + REL::Relocate(0x319, 0x308);
+			static void thunk(RE::BSGraphics::State* a_state)
+			{
+				func(a_state);
+				if (Host::Get().ReplacesJitter())
+					a_state->projectionPosScaleX = a_state->projectionPosScaleY = 0.0f;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
+		// The post processing chain, TAA is part of it
+		struct Main_PostProcessing
+		{
+			static void thunk(RE::ImageSpaceManager* a_manager, uint32_t a_arg2, RE::RENDER_TARGET a_target, void* a_arg4, bool a_arg5)
+			{
+				auto* temporalAA = Host::Get().ConsumeReconstructed() && a_manager ? a_manager->GetRuntimeData().BSImagespaceShaderISTemporalAA : nullptr;
+				const bool enabled = temporalAA && std::exchange(temporalAA->taaEnabled, false);
+				func(a_manager, a_arg2, a_target, a_arg4, a_arg5);
+				if (enabled)
+					temporalAA->taaEnabled = true;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// Address of a call inside an engine function. Fails if the game's code isn't what we expect there.
+		std::uintptr_t FindCall(const char* a_name, std::uintptr_t a_site, REL::RelocationID a_target)
+		{
 			std::uint8_t opcode;
 			std::int32_t displacement;
-			std::memcpy(&opcode, reinterpret_cast<const void*>(site), sizeof(opcode));
-			std::memcpy(&displacement, reinterpret_cast<const void*>(site + 1), sizeof(displacement));
+			std::memcpy(&opcode, reinterpret_cast<const void*>(a_site), sizeof(opcode));
+			std::memcpy(&displacement, reinterpret_cast<const void*>(a_site + 1), sizeof(displacement));
 			if (opcode != 0xE8)
-				throw std::runtime_error("the blended decals are not drawn where expected in this game version");
+				throw std::runtime_error(std::format("{} is not called where expected in this game version", a_name));
 
-			const auto target = site + 5 + displacement;
-			if (target != REL::RelocationID(99942, 106587).address()) {
+			const auto target = a_site + 5 + displacement;
+			if (target != a_target.address()) {
 				// Another plugin's hook lives outside the game's code, it is called as the original
 				const auto text = REL::Module::get().segment(REL::Segment::textx);
 				if (target >= text.address() && target < text.address() + text.size())
-					throw std::runtime_error("something else is drawn in place of the blended decals in this game version");
-				logger::info("[Standalone] The blended decals are already hooked by another plugin, chaining");
+					throw std::runtime_error(std::format("something else is called in place of {} in this game version", a_name));
+				logger::info("[Standalone] {} is already hooked by another plugin, chaining", a_name);
 			}
-			return site;
+			return a_site;
 		}
 
 		// Missing in the main menu, which draws the world without a cell
@@ -118,7 +141,14 @@ namespace Standalone
 
 		try {
 			// Checked before anything is patched
-			const auto blendedDecals = FindBlendedDecalsCall();
+			const auto blendedDecals = FindCall("RenderBlendedDecals",
+				REL::RelocationID(99938, 106583).address() + REL::Relocate(0x319, 0x308), REL::RelocationID(99942, 106587));
+			// The GOG version is built differently
+			const bool isGOG = !GetModuleHandleW(L"steam_api64.dll");
+			const auto jitter = FindCall("UpdateJitter",
+				REL::RelocationID(75460, 77245).address() + REL::Relocate(0xE5, isGOG ? 0x133 : 0xE2), REL::RelocationID(75709, 77518));
+			const auto postProcessing = FindCall("The post processing",
+				REL::RelocationID(100430, 107148).address() + REL::Relocate(0x1F0, 0x1E7), REL::RelocationID(99023, 105674));
 
 			const auto original = SKSE::PatchIAT(CreateDeviceAndSwapChain::thunk, "d3d11.dll", "D3D11CreateDeviceAndSwapChain");
 			if (!original)
@@ -126,6 +156,8 @@ namespace Standalone
 			CreateDeviceAndSwapChain::func = reinterpret_cast<decltype(CreateDeviceAndSwapChain::func)>(original);
 
 			stl::write_thunk_call<BSShaderAccumulator_RenderBlendedDecals>(blendedDecals);
+			stl::write_thunk_call<Main_UpdateJitter>(jitter);
+			stl::write_thunk_call<Main_PostProcessing>(postProcessing);
 		} catch (const std::exception& error) {
 			logger::error("[Standalone] {}, standalone mode is off", error.what());
 			return;
@@ -160,6 +192,7 @@ namespace Standalone
 	void Host::OnFailed()
 	{
 		m_Traced = false;
+		m_Reconstructed = false;
 		SuppressAmbientOcclusion(false);
 	}
 
@@ -174,6 +207,7 @@ namespace Standalone
 			CreateDevice(a_device);
 			CreatePasses();
 			CreateRenderer(Config::Get().GetValues().renderer);
+			m_RayReconstruction.Initialize(m_Device12.get());
 
 			m_RendererReady = true;
 			logger::info("[Standalone] Renderer initialized");
@@ -197,7 +231,8 @@ namespace Standalone
 		const auto sceneDesc = Describe(sceneColor);
 		CreateInputs({ sceneDesc.Width, sceneDesc.Height });
 
-		::Initialize(Config::Get().GetValues().settings);
+		ReadSettings();
+		::Initialize(m_Values.settings);
 
 		UpdateFeatureData();
 
@@ -211,10 +246,30 @@ namespace Standalone
 
 	void Host::ApplySettings()
 	{
-		if (!Config::Get().Update())
+		// Ray Reconstruction can turn itself off
+		const bool changed = Config::Get().Update();
+		if (!changed && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
 			return;
-		::UpdateSettings(Config::Get().GetValues().settings);
+		ReadSettings();
+		::UpdateSettings(m_Values.settings);
 		UpdateFeatureData();
+	}
+
+	void Host::ReadSettings()
+	{
+		m_Values = Config::Get().GetValues();
+		m_RayReconstructionAvailable = m_RayReconstruction.IsAvailable();
+
+		auto& denoiser = m_Values.settings.GeneralSettings.Denoiser;
+		if (denoiser == Denoiser::DLSS_RR && !m_RayReconstructionAvailable) {
+			logger::warn("[Standalone] DLSS Ray Reconstruction is off, {}. Using NRD Reblur", m_RayReconstruction.GetUnavailableReason());
+			denoiser = Denoiser::NRD_Reblur;
+		}
+
+		m_Reconstructing = m_Values.enabled && denoiser == Denoiser::DLSS_RR;
+		m_TraceSize = m_Reconstructing ? GetTraceSize(m_Values.upscaling) : m_SceneSize;
+		// Set at native resolution too, the renderer takes its jitter from us then
+		Renderer::GetSingleton()->SetRenderExtent(m_Reconstructing ? m_TraceSize : uint2{});
 	}
 
 	void Host::UpdateFeatureData()
@@ -248,7 +303,7 @@ namespace Standalone
 		lodBlending.LODObjectSnowGamma = 1.0f;
 
 		// Path tracing reads no other hair fields
-		const auto& hairOverride = Config::Get().GetValues().hairOverride;
+		const auto& hairOverride = m_Values.hairOverride;
 		data.HairSpecular.Enabled = hairOverride.enabled ? 1 : 0;
 		data.HairSpecular.HairGlossiness = hairOverride.smoothness * 100.0f;
 		data.HairSpecular.BaseColorMult = hairOverride.baseColorMult;
@@ -257,9 +312,13 @@ namespace Standalone
 
 	void Host::Trace()
 	{
-		// Clip space offsets to pixels
-		const auto* state = RE::BSGraphics::State::GetSingleton();
-		SetJitter({ -state->projectionPosScaleX * state->screenWidth * 0.5f, state->projectionPosScaleY * state->screenHeight * 0.5f });
+		if (m_Reconstructing) {
+			UpdateTraceJitter(m_TraceSize);
+		} else {
+			// Clip space offsets to pixels
+			const auto* state = RE::BSGraphics::State::GetSingleton();
+			SetJitter({ -state->projectionPosScaleX * state->screenWidth * 0.5f, state->projectionPosScaleY * state->screenHeight * 0.5f });
+		}
 		::UpdateCamera();
 
 		if (auto* cube = SkyCube::GetSRV())
@@ -329,12 +388,17 @@ namespace Standalone
 	void Host::OnPreRenderWorld()
 	{
 		m_Traced = false;
+		m_Reconstructed = false;
 		if (!m_ResourcesReady)
 			return;
 
+		// A skipped frame breaks the history
+		if (!std::exchange(m_HistoryValid, false))
+			m_ResetReconstruction = true;
+
 		Guard("Path tracing", [&] {
 			ApplySettings();
-			if (!Config::Get().GetValues().enabled || !HasWorld()) {
+			if (!m_Values.enabled || !HasWorld()) {
 				SuppressAmbientOcclusion(false);
 				return;
 			}
@@ -355,9 +419,22 @@ namespace Standalone
 		Guard("Compositing", [&] {
 			ClearReflectionMask();
 
-			const auto extent = Renderer::GetSingleton()->GetDynamicResolution();
-			m_Composite.UpdateConstants(m_Context11.get(), extent, extent, {});
-			m_Composite.Color(m_Context11.get(), m_PassState.get(), GetInputs());
+			auto* renderer = Renderer::GetSingleton();
+			const auto extent = renderer->GetDynamicResolution();
+			m_Composite.UpdateConstants(m_Context11.get(), extent, m_Reconstructing ? m_SceneSize : extent, m_Reconstructing ? renderer->GetJitter() : float2{});
+
+			if (m_Reconstructing) {
+				try {
+					// Not every mode exists at every resolution
+					const auto upscaling = m_TraceSize != m_SceneSize ? m_Values.upscaling : Upscaling::Native;
+					m_Reconstructed = m_HistoryValid = Upscale(m_TraceSize, upscaling, m_Values.reconstructionModel);
+				} catch (const std::exception& error) {
+					// Path tracing continues with NRD
+					m_RayReconstruction.Disable(error.what());
+				}
+			}
+			if (!m_Reconstructed)
+				m_Composite.Color(m_Context11.get(), m_PassState.get(), GetInputs());
 			// A single non-finite pixel would stay in the game's auto exposure
 			m_Composite.Sanitize(m_Context11.get(), m_PassState.get());
 			m_Composite.DepthMotionVectors(m_Context11.get(), m_PassState.get(), GetInputs(), true);
