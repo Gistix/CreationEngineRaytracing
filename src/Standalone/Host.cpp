@@ -281,7 +281,7 @@ namespace Standalone
 			CreateDevice(a_device);
 			CreatePasses();
 
-			RendererSettings rendererSettings{};
+			auto rendererSettings = Config::Get().Snapshot().renderer;
 			if (!::InitializeRenderer(&rendererSettings, m_Device11.get(), m_Device12.get(), m_DirectQueue.get(), m_ComputeQueue.get(), m_CopyQueue.get()))
 				throw std::runtime_error("the renderer did not initialize");
 
@@ -431,6 +431,7 @@ namespace Standalone
 		Config::Get().ConsumeChanges();
 		ReadSettings();
 		::Initialize(m_Values.settings);
+		UpdateFeatureData();
 
 		::SetSharedTextures(m_Albedo.native.get(), m_NormalRoughness.native.get(), m_Material.native.get());
 
@@ -469,6 +470,7 @@ namespace Standalone
 			return;
 		ReadSettings();
 		::UpdateSettings(m_Values.settings);
+		UpdateFeatureData();
 		UpdateStatus();
 	}
 
@@ -489,6 +491,16 @@ namespace Standalone
 		}
 		m_Upscaling = m_TraceSize != m_SceneSize;
 		Renderer::GetSingleton()->SetRenderExtent(m_Upscaling ? m_TraceSize : uint2{});
+	}
+
+	void Host::UpdateFeatureData()
+	{
+		// Everything else stays off, path tracing reads no other hair fields
+		FeatureData data{};
+		data.HairSpecular.Enabled = m_Values.hairOverride.enabled ? 1 : 0;
+		data.HairSpecular.HairGlossiness = m_Values.hairOverride.smoothness * 100.0f;
+		data.HairSpecular.BaseColorMult = m_Values.hairOverride.baseColorMult;
+		::UpdateFeatureData(&data, sizeof(data));
 	}
 
 	void Host::UpdateStatus()

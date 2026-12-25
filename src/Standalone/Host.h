@@ -58,6 +58,7 @@ namespace Standalone
 
 		void ApplySettings();
 		void ReadSettings();
+		void UpdateFeatureData();
 		void UpdateStatus();
 		void UpdateSkyHemisphere();
 		void UpdateJitter();

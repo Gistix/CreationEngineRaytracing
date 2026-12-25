@@ -41,19 +41,31 @@ namespace Standalone
 	class Config
 	{
 	public:
+		// The part of Community Shaders' Hair Specular that path tracing reads
+		struct HairOverride
+		{
+			bool enabled = true;
+			float smoothness = 0.7f;
+			float baseColorMult = 1.0f;
+		};
+
 		struct Values
 		{
 			bool enabled = true;
 			GodrayMode godrays = GodrayMode::Shadowed;
 			Upscaling upscaling = Upscaling::Native;
 			ReconstructionModel reconstructionModel = ReconstructionModel::Default;
+			HairOverride hairOverride;
+			RendererSettings renderer;  // Only read at launch
 			Settings settings = DefaultSettings();
 		};
 
 		static Config& Get();
 
 		void Load();
-		bool Save();
+
+		// Writes the file if an edit finished in the menu since the last call
+		bool SaveEdits();
 
 		// Copy for the render thread, with everything the menu can't leave inconsistent resolved
 		Values Snapshot();
@@ -102,6 +114,6 @@ namespace Standalone
 		std::atomic<bool> m_Changed = true;
 
 		std::vector<dmui::SettingGroup> m_Groups;
-		std::map<std::string, dmui::SettingValue> m_Saved;
+		bool m_SavePending = false;
 	};
 }

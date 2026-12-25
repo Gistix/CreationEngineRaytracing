@@ -59,7 +59,7 @@ namespace Standalone
 		// Calibrated for Fallout 4 by the Community Shaders host
 		Settings settings{};
 		settings.GeneralSettings.Mode = Mode::PathTracing;
-		settings.RaytracingSettings.Bounces = 5;
+		settings.RaytracingSettings.Bounces = 2;
 		settings.LightingSettings.Directional = 2.0f;
 		settings.LightingSettings.Point = 2.0f;
 		settings.LightingSettings.Emissive = 2.0f;
@@ -106,10 +106,7 @@ namespace Standalone
 		setting.control = std::move(a_control);
 		setting.binding = std::move(a_binding);
 		setting.defaultValue = setting.binding.get();
-		setting.isDirty = [this, id = setting.id, get = setting.binding.get] {
-			const auto saved = m_Saved.find(id);
-			return saved != m_Saved.end() && saved->second != get();
-		};
+		setting.onEdit = [this](const dmui::SettingEditEvent& event) { m_SavePending |= event.completed; };
 		return setting;
 	}
 
@@ -171,19 +168,37 @@ namespace Standalone
 	{
 		Group("general", "General");
 		Toggle("Enabled", "Path Tracing", "Replaces the game's lighting with path tracing.", FIELD(enabled));
+		Choice<PTCullMode>("RasterCull", "Raster Cull", "Skips the raster draws path tracing replaces.", CERT(ExperimentalSettings.PathTracingCull), {
+			{ PTCullMode::Disabled, "Disabled" },
+			{ PTCullMode::Enabled, "Enabled" },
+			{ PTCullMode::Full, "Full" } });
+		Choice<GodrayMode>("Godrays", "Volumetric Lighting", "The game's own godrays while Raster Cull is on, they aren't ray traced. Unshadowed is faster but shines through objects, Shadowed also draws the sun shadows they need.", FIELD(godrays), {
+			{ GodrayMode::Disabled, "Disabled" },
+			{ GodrayMode::Unshadowed, "Unshadowed" },
+			{ GodrayMode::Shadowed, "Shadowed" } })
+			.isVisible = [this] { return Read<PTCullMode>(CERT(ExperimentalSettings.PathTracingCull)) != PTCullMode::Disabled; };
+
+		Group("home-advanced", "Advanced");
+		Toggle("ShaderExecutionReordering", "Shader Execution Reordering", "Groups similar rays for speed, on GPUs that support it.", CERT(AdvancedSettings.ShaderExecutionReordering));
+		Toggle("UseRayQuery", "Use Ray Query", "Traces from compute shaders. Ignored while Shader Execution Reordering is active. Needs a restart.", FIELD(renderer.UseRayQuery));
+
+		Group("debug", "Debug");
+		Toggle("ValidationLayer", "Validation Layer", "Checks rendering calls for errors, slow. Needs a restart.", FIELD(renderer.ValidationLayer));
+
+		Group("path-tracing", "General");
 		Integer("Bounces", "Bounces", "Maximum indirect bounces per path.", CERT(RaytracingSettings.Bounces), 1, 8);
 		Integer("SamplesPerPixel", "Samples Per Pixel", "Paths traced per pixel each frame.", CERT(RaytracingSettings.SamplesPerPixel), 1, 16);
 		Choice<RussianRoulette>("RussianRoulette", "Russian Roulette", "Ends unimportant paths early.", CERT(RaytracingSettings.RussianRoulette), {
 			{ RussianRoulette::Disabled, "Disabled" },
 			{ RussianRoulette::Standard, "Standard" },
 			{ RussianRoulette::Enhanced, "Enhanced" } });
-		Choice<Denoiser>("Denoiser", "Denoiser", "DLSS Ray Reconstruction needs an RTX GPU and also replaces the game's TAA, NRD Reblur is used when it isn't available. Accumulation is for still screenshots.", CERT(GeneralSettings.Denoiser), {
-			{ Denoiser::DLSS_RR, "DLSS Ray Reconstruction" },
+		Choice<Denoiser>("Denoiser", "Denoiser", "DLSS Ray Reconstruction needs an RTX GPU. Accumulation is for still screenshots.", CERT(GeneralSettings.Denoiser), {
+			{ Denoiser::None, "None" },
 			{ Denoiser::NRD_Reblur, "NRD Reblur" },
 			{ Denoiser::NRD_Relax, "NRD Relax" },
-			{ Denoiser::Accumulation, "Accumulation" },
-			{ Denoiser::None, "None" } });
-		Choice<Upscaling>("Upscaling", "Upscaling", "Path traces at a lower resolution and lets DLSS Ray Reconstruction upscale it. The rest of the game stays at native resolution.", FIELD(upscaling), {
+			{ Denoiser::DLSS_RR, "DLSS Ray Reconstruction" },
+			{ Denoiser::Accumulation, "Accumulation" } });
+		Choice<Upscaling>("Upscaling", "Upscaling", "Path traces at a lower resolution, the rest of the game stays native.", FIELD(upscaling), {
 			{ Upscaling::Native, "Native (DLAA)" },
 			{ Upscaling::Quality, "Quality" },
 			{ Upscaling::Balanced, "Balanced" },
@@ -197,13 +212,8 @@ namespace Standalone
 			{ ReconstructionModel::F, "Preset F" } })
 			.isVisible = [this] { return Read<Denoiser>(CERT(GeneralSettings.Denoiser)) == Denoiser::DLSS_RR; };
 
-		Group("lighting", "Lighting");
-		Float("Directional", "Directional Strength", "Sun and moon light.", CERT(LightingSettings.Directional), 0.0f, 20.0f);
-		Float("Point", "Point Strength", "Point and spot lights.", CERT(LightingSettings.Point), 0.0f, 20.0f);
-		Float("Emissive", "Emissive Strength", "Glowing surfaces.", CERT(LightingSettings.Emissive), 0.0f, 20.0f);
-		Float("Effect", "Effect Strength", "Effect meshes, such as fire.", CERT(LightingSettings.Effect), 0.0f, 20.0f);
-		Float("Sky", "Sky Strength", "Light from the sky.", CERT(LightingSettings.Sky), 0.0f, 20.0f);
-		Toggle("LodDimmer", "LOD Dimmer", "Dims distant lights like the game does.", CERT(LightingSettings.LodDimmer));
+		Group("advanced", "Advanced");
+		Toggle("StablePlanes", "Stable Planes", "Separates mirror reflections and refractions for the denoiser.", CERT(AdvancedSettings.StablePlanes));
 
 		Group("material", "Material");
 		Float("RoughnessMin", "Roughness Min", "", CERT(MaterialSettings.Roughness.x), 0.0f, 1.0f);
@@ -216,13 +226,47 @@ namespace Standalone
 			{ DiffuseBRDF::OrenNayar, "Oren-Nayar" },
 			{ DiffuseBRDF::Gotanda, "Gotanda" },
 			{ DiffuseBRDF::Chan, "Chan" } });
+
+		Group("lighting", "Lighting");
+		Float("Directional", "Directional Strength", "Sun and moon light.", CERT(LightingSettings.Directional), 0.0f, 20.0f);
+		Float("Point", "Point Strength", "Point and spot lights.", CERT(LightingSettings.Point), 0.0f, 20.0f);
+		Toggle("LodDimmer", "LOD Dimmer", "Dims distant lights like the game does.", CERT(LightingSettings.LodDimmer));
+		Float("Emissive", "Emissive Strength", "Glowing surfaces.", CERT(LightingSettings.Emissive), 0.0f, 20.0f);
+		Float("Effect", "Effect Strength", "Effect meshes, such as fire.", CERT(LightingSettings.Effect), 0.0f, 20.0f);
+		Float("Sky", "Sky Strength", "Light from the sky.", CERT(LightingSettings.Sky), 0.0f, 20.0f);
+
+		Group("hair", "Hair");
 		Choice<HairBSDF>("HairBSDF", "Hair BSDF", "", CERT(AdvancedSettings.HairBSDF), {
 			{ HairBSDF::None, "None" },
 			{ HairBSDF::ChiangBSDF, "Chiang BSDF" },
 			{ HairBSDF::FarFieldBCSDF, "Far Field BCSDF" } });
 		Float("HairAzimuthalRoughness", "Hair Azimuthal Roughness", "Highlight width across the strands.", CERT(AdvancedSettings.HairAzimuthalRoughness), 0.05f, 1.0f)
 			.isVisible = [this] { return Read<HairBSDF>(CERT(AdvancedSettings.HairBSDF)) == HairBSDF::ChiangBSDF; };
+		const auto hairBSDF = [this] { return Read<HairBSDF>(CERT(AdvancedSettings.HairBSDF)) != HairBSDF::None; };
+		const auto hairOverride = [hairBSDF, enabled = When(FIELD(hairOverride.enabled))] { return hairBSDF() && enabled(); };
+		Toggle("HairMaterialOverride", "Material Override", "Replaces the smoothness and scales the color of the game's hair materials.", FIELD(hairOverride.enabled)).isVisible = hairBSDF;
+		Float("HairSmoothness", "Smoothness", "Higher values make sharper highlights.", FIELD(hairOverride.smoothness), 0.0f, 1.0f).isVisible = hairOverride;
+		Float("HairBaseColorMult", "Hair Base Color Multiplier", "Brightens or darkens the hair color.", FIELD(hairOverride.baseColorMult), 0.0f, 10.0f).isVisible = hairOverride;
+
+		Group("subsurface-scattering", "Subsurface Scattering");
 		Toggle("SubsurfaceScattering", "Subsurface Scattering", "Traced subsurface scattering on skin.", CERT(AdvancedSettings.SSSSettings.Enabled));
+		const auto sss = When(CERT(AdvancedSettings.SSSSettings.Enabled));
+		const auto sssOverride = [sss, enabled = When(CERT(AdvancedSettings.SSSSettings.MaterialOverride))] { return sss() && enabled(); };
+		Integer("SSSSampleCount", "Sample Count", "Higher values are less noisy but slower.", CERT(AdvancedSettings.SSSSettings.SampleCount), 1, 4).isVisible = sss;
+		Float("SSSMaxSampleRadius", "Max Sample Radius", "How far light can spread under the skin.", CERT(AdvancedSettings.SSSSettings.MaxSampleRadius), 0.01f, 64.0f).isVisible = sss;
+		Toggle("SSSTransmission", "Transmission", "Lets light through thin parts, such as ears.", CERT(AdvancedSettings.SSSSettings.EnableTransmission)).isVisible = sss;
+		Toggle("SSSMaterialOverride", "Material Override", "Replaces each material's scattering with the values below.", CERT(AdvancedSettings.SSSSettings.MaterialOverride)).isVisible = sss;
+		Float("SSSTransmissionColorR", "Transmission Color Red", "", CERT(AdvancedSettings.SSSSettings.OverrideTransmissionColor.x), 0.0f, 1.0f).isVisible = sssOverride;
+		Float("SSSTransmissionColorG", "Transmission Color Green", "", CERT(AdvancedSettings.SSSSettings.OverrideTransmissionColor.y), 0.0f, 1.0f).isVisible = sssOverride;
+		Float("SSSTransmissionColorB", "Transmission Color Blue", "", CERT(AdvancedSettings.SSSSettings.OverrideTransmissionColor.z), 0.0f, 1.0f).isVisible = sssOverride;
+		Float("SSSScatteringColorR", "Scattering Color Red", "", CERT(AdvancedSettings.SSSSettings.OverrideScatteringColor.x), 0.0f, 1.0f).isVisible = sssOverride;
+		Float("SSSScatteringColorG", "Scattering Color Green", "", CERT(AdvancedSettings.SSSSettings.OverrideScatteringColor.y), 0.0f, 1.0f).isVisible = sssOverride;
+		Float("SSSScatteringColorB", "Scattering Color Blue", "", CERT(AdvancedSettings.SSSSettings.OverrideScatteringColor.z), 0.0f, 1.0f).isVisible = sssOverride;
+		Float("SSSScale", "Scale", "Scattering distance multiplier.", CERT(AdvancedSettings.SSSSettings.OverrideScale), 0.01f, 1000.0f).isVisible = sssOverride;
+		Float("SSSAnisotropy", "Anisotropy", "Negative values scatter light backward, positive values forward.", CERT(AdvancedSettings.SSSSettings.OverrideAnisotropy), -0.99f, 0.99f).isVisible = sssOverride;
+
+		Group("sharc", "SHaRC");
+		Toggle("SHaRC", "SHaRC", "Radiance cache for the later bounces.", CERT(SHaRCSettings.Enabled));
 
 		Group("restir-di", "ReSTIR DI");
 		Toggle("ReSTIRDI", "ReSTIR DI", "Reuses point and spot light samples across pixels and frames on directly visible surfaces.", CERT(ReSTIRDI.Enabled));
@@ -245,28 +289,16 @@ namespace Standalone
 			{ ReSTIRGIResamplingMode::FusedSpatiotemporal, "Fused Spatiotemporal" } }).isVisible = restirGI;
 		Integer("ReSTIRGIMaxHistory", "Max History Length", "Higher values are smoother but react slower to lighting changes.", CERT(ReSTIRGI.MaxHistoryLength), 1, 64).isVisible = restirGI;
 		Integer("ReSTIRGIMaxAge", "Max Sample Age", "Frames a sample can be reused for before it is dropped.", CERT(ReSTIRGI.MaxReservoirAge), 1, 255).isVisible = restirGI;
+		Choice<ReSTIRGIBiasCorrection>("ReSTIRGIBiasCorrection", "Bias Correction", "Ray Traced is the most accurate around corners, but costs extra rays.", CERT(ReSTIRGI.TemporalBiasCorrection), {
+			{ ReSTIRGIBiasCorrection::Off, "Off" },
+			{ ReSTIRGIBiasCorrection::Basic, "Basic" },
+			{ ReSTIRGIBiasCorrection::Raytraced, "Ray Traced" } }).isVisible = restirGI;
 		Integer("ReSTIRGISpatialSamples", "Spatial Samples", "Neighboring pixels reused each frame.", CERT(ReSTIRGI.SpatialNumSamples), 0, 8).isVisible = restirGI;
 		Float("ReSTIRGISpatialRadius", "Spatial Radius", "Reuse distance in pixels.", CERT(ReSTIRGI.SpatialSamplingRadius), 1.0f, 64.0f).isVisible = restirGI;
 		Toggle("ReSTIRGIBoilingFilter", "Boiling Filter", "Removes overly bright samples before they spread.", CERT(ReSTIRGI.EnableBoilingFilter)).isVisible = restirGI;
 		Float("ReSTIRGIBoilingFilterStrength", "Boiling Filter Strength", "", CERT(ReSTIRGI.BoilingFilterStrength), 0.0f, 1.0f).isVisible = restirGI;
 		Toggle("ReSTIRGIFinalVisibility", "Final Visibility", "Traces a ray to the selected sample. Without it, light leaks around corners.", CERT(ReSTIRGI.EnableFinalVisibility)).isVisible = restirGI;
 		Toggle("ReSTIRGIFinalMIS", "Final MIS", "Sharper but noisier reflections on glossy surfaces.", CERT(ReSTIRGI.EnableFinalMIS)).isVisible = restirGI;
-
-		Group("advanced", "Advanced");
-		Toggle("SHaRC", "SHaRC", "Radiance cache for the later bounces.", CERT(SHaRCSettings.Enabled));
-		Toggle("StablePlanes", "Stable Planes", "Separates mirror reflections and refractions for the denoiser.", CERT(AdvancedSettings.StablePlanes));
-		Float("TexLODBias", "Texture LOD Bias", "", CERT(AdvancedSettings.TexLODBias), -4.0f, 4.0f);
-		Float("WaterAbsorptionScale", "Water Absorption Scale", "", CERT(WaterSettings.AbsorptionScale), 0.01f, 10.0f);
-		Choice<PTCullMode>("RasterCull", "Raster Cull", "Skips the raster draws path tracing replaces.", CERT(ExperimentalSettings.PathTracingCull), {
-			{ PTCullMode::Disabled, "Disabled" },
-			{ PTCullMode::Enabled, "Enabled" },
-			{ PTCullMode::Full, "Full" } });
-		Choice<GodrayMode>("Godrays", "Volumetric Lighting", "Godrays under Raster Cull. Shadowed draws the sun shadows they need.", FIELD(godrays), {
-			{ GodrayMode::Disabled, "Disabled" },
-			{ GodrayMode::Unshadowed, "Unshadowed" },
-			{ GodrayMode::Shadowed, "Shadowed" } })
-			.isVisible = [this] { return Read<PTCullMode>(CERT(ExperimentalSettings.PathTracingCull)) != PTCullMode::Disabled; };
-		Toggle("DebugMarkers", "Debug Markers", "GPU markers for captures.", CERT(DebugSettings.Markers));
 	}
 
 #undef CERT
@@ -294,21 +326,20 @@ namespace Standalone
 					else
 						logger::warn("[Standalone] {} has an invalid value, using the default", setting.id);
 				}
-				m_Saved[setting.id] = setting.binding.set(std::move(value));
+				setting.binding.set(std::move(value));
 			}
 		}
 	}
 
-	bool Config::Save()
+	bool Config::SaveEdits()
 	{
+		if (!std::exchange(m_SavePending, false))
+			return true;
+
 		nlohmann::json json = nlohmann::json::object();
-		std::map<std::string, dmui::SettingValue> saved;
 		for (const auto& group : m_Groups) {
-			for (const auto& setting : group.settings) {
-				auto value = setting.binding.get();
-				json[setting.id] = ToJson(value);
-				saved[setting.id] = std::move(value);
-			}
+			for (const auto& setting : group.settings)
+				json[setting.id] = ToJson(setting.binding.get());
 		}
 
 		std::ofstream file(kPath, std::ios::trunc);
@@ -319,7 +350,6 @@ namespace Standalone
 			return false;
 		}
 
-		m_Saved = std::move(saved);
 		return true;
 	}
 
@@ -336,6 +366,7 @@ namespace Standalone
 			if (range->x > range->y)
 				std::swap(range->x, range->y);
 		}
+		settings.ReSTIRGI.SpatialBiasCorrection = settings.ReSTIRGI.TemporalBiasCorrection;
 		settings.ExperimentalSettings.GodrayShadows = values.godrays == GodrayMode::Shadowed;
 
 		// Nothing may be culled from the raster scene while path tracing is off
