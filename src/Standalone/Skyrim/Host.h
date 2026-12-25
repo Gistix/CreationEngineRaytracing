@@ -36,6 +36,9 @@ namespace Standalone
 		void SuppressAmbientOcclusion(bool a_suppress);
 		void ClearReflectionMask();
 
+		// Culled geometry no longer covers what the last frame left in the depth and motion vectors
+		void ClearCulledTargets();
+
 		// Decals, soft particles and fog read copies of the main depth
 		void CopyDepth();
 

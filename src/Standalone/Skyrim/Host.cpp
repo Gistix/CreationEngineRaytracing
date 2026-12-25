@@ -303,6 +303,19 @@ namespace Standalone
 		}
 	}
 
+	void Host::ClearCulledTargets()
+	{
+		const auto& depthStencils = RE::BSGraphics::Renderer::GetSingleton()->GetDepthStencilData().depthStencils;
+		for (const auto target : { RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN, RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN_COPY, RE::RENDER_TARGET_DEPTHSTENCIL::kPOST_ZPREPASS_COPY }) {
+			if (auto* view = reinterpret_cast<ID3D11DepthStencilView*>(depthStencils[target].views[0]))
+				m_Context11->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 1.0f, 0);
+		}
+
+		constexpr float zero[4]{};
+		if (const auto motionVectors = ResolveTarget(RE::RENDER_TARGET::kMOTION_VECTOR); motionVectors && motionVectors->rtView)
+			m_Context11->ClearRenderTargetView(motionVectors->rtView, zero);
+	}
+
 	void Host::CopyDepth()
 	{
 		const auto& targets = RE::BSGraphics::Renderer::GetSingleton()->GetDepthStencilData().depthStencils;
@@ -328,6 +341,8 @@ namespace Standalone
 
 			Trace();
 			SuppressAmbientOcclusion(true);
+			if (Scene::GetSingleton()->ApplyPathTracingCull())
+				ClearCulledTargets();
 			m_Traced = true;
 		});
 	}

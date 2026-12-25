@@ -40,6 +40,20 @@
           }
         },
         {
+          "id": "iRasterCull:General",
+          "text": "Raster Cull",
+          "type": "enum",
+          "help": "Skips the game's own drawing of what path tracing replaces. Full skips more of the game's work.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Disabled",
+              "Enabled",
+              "Full"
+            ]
+          }
+        },
+        {
           "text": "Advanced",
           "type": "header"
         },

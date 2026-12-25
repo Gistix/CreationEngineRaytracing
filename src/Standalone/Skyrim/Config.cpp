@@ -69,8 +69,7 @@ namespace Standalone
 		{
 			Config::Values values;
 			values.settings.GeneralSettings.Mode = Mode::PathTracing;
-			// The game's own lighting shaders haven't been tested with an empty scene
-			values.settings.ExperimentalSettings.PathTracingCull = PTCullMode::Disabled;
+			values.settings.ExperimentalSettings.PathTracingCull = PTCullMode::Enabled;
 			// The traced image covers the game's own grass and distant trees
 			values.settings.ExperimentalSettings.RenderTreeLOD = true;
 			values.settings.ExperimentalSettings.RenderGrass = true;
@@ -88,6 +87,7 @@ namespace Standalone
 			a_visit("bEnabled:General", enabled, 0, 1);
 			a_visit("bRenderTreeLOD:General", settings.ExperimentalSettings.RenderTreeLOD, 0, 1);
 			a_visit("bRenderGrass:General", settings.ExperimentalSettings.RenderGrass, 0, 1);
+			a_visit("iRasterCull:General", settings.ExperimentalSettings.PathTracingCull, 0, 2);
 			a_visit("iBounces:General", settings.RaytracingSettings.Bounces, 1, 8);
 			a_visit("iSamplesPerPixel:General", settings.RaytracingSettings.SamplesPerPixel, 1, 16);
 			a_visit("iRussianRoulette:General", settings.RaytracingSettings.RussianRoulette, 0, 2);
@@ -201,6 +201,9 @@ namespace Standalone
 			else
 				a_value = static_cast<T>(value);
 		});
+
+		// The renderer keeps the game from drawing what it replaces, only while it is enabled
+		m_Values.settings.Enabled = m_Values.enabled;
 
 		auto& denoiser = m_Values.settings.GeneralSettings.Denoiser;
 		if (denoiser == Denoiser::DLSS_RR) {
