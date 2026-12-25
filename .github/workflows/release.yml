@@ -18,7 +18,7 @@ on:
         type: string
         default: ''
       dlss:
-        description: Include DLSS Ray Reconstruction in the Fallout 4 package (NVIDIA SDK license applies)
+        description: Include DLSS Ray Reconstruction in the packages (NVIDIA SDK license applies)
         type: boolean
         default: false
       publish:
@@ -46,7 +46,7 @@ jobs:
 
       # Not vendored, its license is incompatible with the GPL.
       - name: Get the NVIDIA DLSS SDK
-        if: inputs.dlss && matrix.game == 'Fallout4'
+        if: inputs.dlss
         uses: actions/checkout@v7
         with:
           repository: NVIDIA/DLSS
@@ -85,7 +85,7 @@ jobs:
           GAME: ${{ matrix.game }}
           CONFIG: ${{ inputs.config }}
           VERSION: ${{ inputs.version }}
-          DLSS: ${{ inputs.dlss && matrix.game == 'Fallout4' }}
+          DLSS: ${{ inputs.dlss }}
         run: |
           if ($env:DLSS -eq 'true') { $env:NGX_SDK_DIR = "$env:GITHUB_WORKSPACE/build/ngx-sdk".Replace('\', '/') }
           $params = @{
@@ -97,7 +97,8 @@ jobs:
           }
           if ($env:VERSION) { $params.Version = $env:VERSION }
           ./tools/release.ps1 @params
-          if ($env:DLSS -eq 'true' -and -not (Test-Path dist/stage/Fallout4/F4SE/Plugins/nvngx_dlssd.dll)) {
+          $plugins = @{ Skyrim = 'SKSE/Plugins'; Fallout4 = 'F4SE/Plugins' }[$env:GAME]
+          if ($env:DLSS -eq 'true' -and -not (Test-Path "dist/stage/$env:GAME/$plugins/nvngx_dlssd.dll")) {
             throw 'nvngx_dlssd.dll is missing from the package'
           }
 
