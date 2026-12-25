@@ -1,6 +1,7 @@
 // Replaces the raster scene with the path traced one wherever a primary ray hit (Traced.a is 1).
 // The game's deferred composite already fogged the raster scene, so the traced color gets the same fog.
 #include "Fog.hlsli"
+#include "GameColor.hlsli"
 #include "IsFinite.hlsli"
 #include "SceneConstants.hlsli"
 
@@ -36,5 +37,5 @@ void main(uint2 id : SV_DispatchThreadID)
     if (FogEnabled && traced.a > 0.0 && depth < 1.0)
         color = ApplyFogAt(color, (float2(id) + 0.5) / float2(OutputExtent), depth);
 
-    Output[id] = float4(lerp(scene.rgb, color, saturate(traced.a)), scene.a);
+    Output[id] = float4(lerp(scene.rgb, LinearToGame(color), saturate(traced.a)), scene.a);
 }

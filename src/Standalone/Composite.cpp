@@ -27,6 +27,7 @@ namespace Standalone
 		};
 		static_assert(sizeof(Constants) == 240);
 
+#if defined(FALLOUT4)
 		// BSDFCompositeShader::SetupGeometry
 		constexpr float kSunGlarePower = 8.0f;
 
@@ -92,15 +93,22 @@ namespace Standalone
 			a_constants.sunDirection = { direction.x, direction.y, direction.z, property->kBlendColor.a };
 			a_constants.sunColor = { color.x, color.y, color.z, kSunGlarePower };
 		}
+#endif
 	}
 
 	winrt::com_ptr<ID3DBlob> CompileShader(const wchar_t* a_file, const char* a_target)
 	{
 		const auto path = std::wstring(L"Data\\Shaders\\standalone\\") + a_file;
 
+#if defined(SKYRIM)
+		constexpr D3D_SHADER_MACRO defines[]{ { "SKYRIM", "1" }, {} };
+#elif defined(FALLOUT4)
+		constexpr D3D_SHADER_MACRO defines[]{ { "FALLOUT4", "1" }, {} };
+#endif
+
 		winrt::com_ptr<ID3DBlob> blob;
 		winrt::com_ptr<ID3DBlob> messages;
-		const auto result = D3DCompileFromFile(path.c_str(), nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", a_target,
+		const auto result = D3DCompileFromFile(path.c_str(), defines, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", a_target,
 			D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.put(), messages.put());
 
 		if (FAILED(result)) {
@@ -176,11 +184,14 @@ namespace Standalone
 		constants.outputExtent[0] = a_outputExtent.x;
 		constants.outputExtent[1] = a_outputExtent.y;
 		constants.traceJitter = a_traceJitter;
-		constants.fogEnabled = 1;
 		constants.clipToCameraRelative = camera.viewProjMatrixUnjittered.Invert();
 		constants.cameraRelative = { origin.x, origin.y, origin.z, camera.posAdjust.z };
+#if defined(FALLOUT4)
+		// Skyrim fogs the opaque scene after it is composited
+		constants.fogEnabled = 1;
 		PackFog(Util::Adapter::GetGraphicsState().fogState, constants);
 		PackSunGlare(constants);
+#endif
 
 		a_context->UpdateSubresource(m_Constants.get(), 0, nullptr, &constants, 0, 0);
 	}
@@ -229,7 +240,7 @@ namespace Standalone
 
 	void Composite::Color(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, const Inputs& a_inputs)
 	{
-		auto* target = ResolveTarget(kSceneColor);
+		const auto target = ResolveTarget(kSceneColor);
 		if (!target || !target->texture || !target->srView)
 			return;
 
@@ -241,8 +252,8 @@ namespace Standalone
 	bool Composite::UpscaleInputs(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, const Inputs& a_inputs,
 		ID3D11UnorderedAccessView* a_color, ID3D11UnorderedAccessView* a_motionVectors)
 	{
-		auto* scene = ResolveTarget(kSceneColor);
-		auto* motionVectors = ResolveTarget(kMotionVectors);
+		const auto scene = ResolveTarget(kSceneColor);
+		const auto motionVectors = ResolveTarget(kMotionVectors);
 		if (!scene || !scene->srView || !motionVectors || !motionVectors->srView)
 			return false;
 
@@ -261,7 +272,7 @@ namespace Standalone
 
 	void Composite::UpscaledColor(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, ID3D11ShaderResourceView* a_upscaled)
 	{
-		auto* target = ResolveTarget(kSceneColor);
+		const auto target = ResolveTarget(kSceneColor);
 		if (!target || !target->texture || !target->srView)
 			return;
 
@@ -272,7 +283,7 @@ namespace Standalone
 
 	void Composite::Sanitize(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state)
 	{
-		auto* target = ResolveTarget(RE::BSGraphics::RenderTargetID::kMain);
+		const auto target = ResolveTarget(kFinalColor);
 		if (!target || !target->texture || !target->srView)
 			return;
 
@@ -289,7 +300,7 @@ namespace Standalone
 
 		ID3D11RenderTargetView* motionVectors = nullptr;
 		if (a_motionVectors) {
-			auto* target = ResolveTarget(kMotionVectors);
+			const auto target = ResolveTarget(kMotionVectors);
 			motionVectors = target ? reinterpret_cast<ID3D11RenderTargetView*>(target->rtView) : nullptr;
 			if (!motionVectors)
 				return;

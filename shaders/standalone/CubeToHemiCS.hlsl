@@ -1,4 +1,6 @@
 // Projects the upper half of the sky cube into the disc sampled on ray misses.
+#include "GameColor.hlsli"
+
 TextureCube<float4> CubeMap : register(t0);
 SamplerState LinearSampler : register(s0);
 RWTexture2D<float4> Hemisphere : register(u0);
@@ -15,5 +17,6 @@ void main(uint2 id : SV_DispatchThreadID)
     const float z = 1.0 - r * r;
     const float k = sqrt(saturate(1.0 - z * z));
 
-    Hemisphere[id] = float4(CubeMap.SampleLevel(LinearSampler, float3(k * cos(phi), k * sin(phi), z), 0.0).rgb, 1.0);
+    const float3 color = CubeMap.SampleLevel(LinearSampler, float3(k * cos(phi), k * sin(phi), z), 0.0).rgb;
+    Hemisphere[id] = float4(GameToLinear(color), 1.0);
 }

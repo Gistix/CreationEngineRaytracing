@@ -118,7 +118,18 @@ namespace Pass
 			m_RaytracingData->DirectionalLight.Direction = -Util::Math::Normalize(Util::Math::Float3(dirLight->GetWorldDirection()));
 			// Colour comes from CS linear lighting (SkySync sets it per sun/moon). Alpha stays in Fade because the
 			// non-LL path in DirLightToLinear applies the sRGB transfer to Color before the alpha is applied.
-			const auto& llColor = scene->m_FeatureData->LinearLighting.directionalLightColor;
+			auto llColor = scene->m_FeatureData->LinearLighting.directionalLightColor;
+			if (!scene->m_HasCommunityShaders) {
+				// The game scales the light in gamma space, so the intensity has to be converted like the color
+				const auto& runtimeData = dirLight->GetLightRuntimeData();
+				float intensity = runtimeData.fade;
+				if (auto* imageSpace = RE::ImageSpaceManager::GetSingleton())
+					intensity *= imageSpace->GetImageSpaceData().baseData.hdr.sunlightScale;
+				const auto color = Util::Celestial::ToLightInputSpace(Util::Math::Float3(runtimeData.diffuse), scene->m_FeatureData->LinearLighting);
+				if (scene->m_FeatureData->LinearLighting.enableLinearLighting)
+					intensity = std::pow(std::max(intensity, 0.0f), 2.2f);
+				llColor = float4(color.x, color.y, color.z, intensity);
+			}
 			m_RaytracingData->DirectionalLight.Color = float3(llColor.x, llColor.y, llColor.z);
 			m_RaytracingData->DirectionalLight.Fade = llColor.w;
 #elif defined(FALLOUT4)

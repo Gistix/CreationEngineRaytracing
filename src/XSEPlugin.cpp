@@ -4,8 +4,10 @@
 #include "Plugin.h"
 #include "AgilitySDK.h"
 
-#if defined(FALLOUT4)
-#include "Standalone/Host.h"
+#if defined(SKYRIM)
+#include "Standalone/Skyrim/Host.h"
+#elif defined(FALLOUT4)
+#include "Standalone/Fallout4/Host.h"
 #endif
 
 #define DLLEXPORT __declspec(dllexport)
@@ -53,7 +55,10 @@ void MessageHandler(CESE::MessagingInterface::Message* message)
 	{
 		if (errors.empty()) {
 			Scene::GetSingleton()->PostPostLoad();
-#if defined(FALLOUT4)
+#if defined(SKYRIM)
+			if (!Scene::GetSingleton()->m_HasCommunityShaders)
+				Standalone::Host::Get().Install();
+#elif defined(FALLOUT4)
 			Standalone::Host::Get().Install();
 #endif
 		}
@@ -75,6 +80,9 @@ void MessageHandler(CESE::MessagingInterface::Message* message)
 
 		if (errors.empty()) {
 			Scene::GetSingleton()->DataLoaded();
+#if defined(SKYRIM)
+			Standalone::Host::Get().OnDataLoaded();
+#endif
 		}
 
 		break;
@@ -95,8 +103,7 @@ bool Load()
 #if defined(SKYRIM)
 	const std::array requiredDLLs = {
 		PLUGIN_FOLDER_W L"/EngineFixes.dll",
-		PLUGIN_FOLDER_W L"/CrashLogger.dll",
-		PLUGIN_FOLDER_W L"/CommunityShaders.dll"
+		PLUGIN_FOLDER_W L"/CrashLogger.dll"
 	};
 
 	for (const auto dll : requiredDLLs) {
@@ -106,6 +113,10 @@ bool Load()
 			errors.push_back(errorMessage);
 		}
 	}
+
+	scene->m_HasCommunityShaders = LoadLibraryW(PLUGIN_FOLDER_W L"/CommunityShaders.dll") != nullptr;
+	if (!scene->m_HasCommunityShaders)
+		logger::info("Community Shaders isn't installed, using the game's own light data");
 #endif
 
 	if (errors.empty()) {

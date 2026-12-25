@@ -75,6 +75,11 @@ struct Scene
 
 	bool m_IsDXVK = false;
 
+#if defined(SKYRIM)
+	// Without it the feature data stays empty and lights carry none of its extra data
+	bool m_HasCommunityShaders = false;
+#endif
+
 	INISettings m_INISettings;
 
 	spdlog::level::level_enum logLevel = spdlog::level::info;

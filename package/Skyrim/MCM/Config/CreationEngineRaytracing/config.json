@@ -1,0 +1,915 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Exit-9B/MCM-Helper/main/docs/config.schema.json",
+  "modName": "CreationEngineRaytracing",
+  "displayName": "Creation Engine Raytracing",
+  "minMcmVersion": 9,
+  "pages": [
+    {
+      "pageDisplayName": "Home",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "General",
+          "type": "header"
+        },
+        {
+          "id": "bEnabled:General",
+          "text": "Path Tracing",
+          "type": "toggle",
+          "help": "Replaces the game's lighting with path tracing.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bRenderTreeLOD:General",
+          "text": "Render Tree LOD",
+          "type": "toggle",
+          "help": "Path traces distant trees. They are missing without it.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bRenderGrass:General",
+          "text": "Render Grass",
+          "type": "toggle",
+          "help": "Path traces grass, which costs performance. It is missing without it.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "text": "Advanced",
+          "type": "header"
+        },
+        {
+          "id": "bShaderExecutionReordering:Advanced",
+          "text": "Shader Execution Reordering",
+          "type": "toggle",
+          "help": "Groups similar rays for speed, on GPUs that support it.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "bUseRayQuery:Advanced",
+          "text": "Use Ray Query",
+          "type": "toggle",
+          "help": "Traces from compute shaders. Ignored while Shader Execution Reordering is active. Needs a restart.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "text": "Debug",
+          "type": "header"
+        },
+        {
+          "id": "bValidationLayer:Debug",
+          "text": "Validation Layer",
+          "type": "toggle",
+          "help": "Checks rendering calls for errors, slow. Needs a restart.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "General",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "General",
+          "type": "header"
+        },
+        {
+          "id": "iBounces:General",
+          "text": "Bounces",
+          "type": "slider",
+          "help": "Maximum indirect bounces per path.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 1,
+            "max": 8,
+            "step": 1,
+            "formatString": "{0}"
+          }
+        },
+        {
+          "id": "iSamplesPerPixel:General",
+          "text": "Samples Per Pixel",
+          "type": "slider",
+          "help": "Paths traced per pixel each frame.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 1,
+            "max": 16,
+            "step": 1,
+            "formatString": "{0}"
+          }
+        },
+        {
+          "id": "iRussianRoulette:General",
+          "text": "Russian Roulette",
+          "type": "enum",
+          "help": "Ends unimportant paths early.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Disabled",
+              "Standard",
+              "Enhanced"
+            ]
+          }
+        },
+        {
+          "id": "iDenoiser:General",
+          "text": "Denoiser",
+          "type": "enum",
+          "help": "Accumulation is for still screenshots. DLSS uses NRD Reblur until it is supported.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "None",
+              "NRD Reblur",
+              "NRD Relax",
+              "DLSS (not available yet)",
+              "Accumulation"
+            ]
+          }
+        },
+        {
+          "text": "Advanced",
+          "type": "header"
+        },
+        {
+          "id": "bStablePlanes:General",
+          "text": "Stable Planes",
+          "type": "toggle",
+          "help": "Separates mirror reflections and refractions for the denoiser.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Material",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "Material",
+          "type": "header"
+        },
+        {
+          "id": "fRoughnessMin:Material",
+          "text": "Roughness Min",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          }
+        },
+        {
+          "id": "fRoughnessMax:Material",
+          "text": "Roughness Max",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          }
+        },
+        {
+          "id": "fMetalnessMin:Material",
+          "text": "Metalness Min",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          }
+        },
+        {
+          "id": "fMetalnessMax:Material",
+          "text": "Metalness Max",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          }
+        },
+        {
+          "id": "iDiffuseBRDF:Material",
+          "text": "Diffuse BRDF",
+          "type": "enum",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Lambert",
+              "Burley",
+              "Oren-Nayar",
+              "Gotanda",
+              "Chan"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Lighting",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "Lighting",
+          "type": "header"
+        },
+        {
+          "id": "fDirectional:Lighting",
+          "text": "Directional Strength",
+          "type": "slider",
+          "help": "Sun and moon light after the first bounce. Direct light always has the game's brightness.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 20.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          }
+        },
+        {
+          "id": "fPoint:Lighting",
+          "text": "Point Strength",
+          "type": "slider",
+          "help": "Point and spot light after the first bounce. Direct light always has the game's brightness.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 20.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          }
+        },
+        {
+          "id": "bLodDimmer:Lighting",
+          "text": "LOD Dimmer",
+          "type": "toggle",
+          "help": "Dims distant lights like the game does.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
+          "id": "fEmissive:Lighting",
+          "text": "Emissive Strength",
+          "type": "slider",
+          "help": "Glowing surfaces.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 20.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          }
+        },
+        {
+          "id": "fEffect:Lighting",
+          "text": "Effect Strength",
+          "type": "slider",
+          "help": "Effect meshes, such as fire.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 20.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          }
+        },
+        {
+          "id": "fSky:Lighting",
+          "text": "Sky Strength",
+          "type": "slider",
+          "help": "Light from the sky.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 20.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          }
+        },
+        {
+          "id": "iCelestialColors:Lighting",
+          "text": "Moonlight Color",
+          "type": "enum",
+          "help": "Default uses the game's color. Hue uses each moon's color, Absolute also its brightness.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Default",
+              "Hue",
+              "Absolute"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Hair",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "Hair",
+          "type": "header"
+        },
+        {
+          "id": "iHairBSDF:Hair",
+          "text": "Hair BSDF",
+          "type": "enum",
+          "help": "The other hair settings do nothing with None.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "None",
+              "Chiang BSDF",
+              "Far Field BCSDF"
+            ]
+          }
+        },
+        {
+          "id": "fAzimuthalRoughness:Hair",
+          "text": "Hair Azimuthal Roughness",
+          "type": "slider",
+          "help": "Highlight width across the strands, for Chiang BSDF.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.05,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          }
+        },
+        {
+          "id": "bMaterialOverride:Hair",
+          "text": "Material Override",
+          "type": "toggle",
+          "help": "Replaces the smoothness and scales the color of the game's hair materials.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupControl": 1
+        },
+        {
+          "id": "fSmoothness:Hair",
+          "text": "Smoothness",
+          "type": "slider",
+          "help": "Higher values make sharper highlights.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fBaseColorMult:Hair",
+          "text": "Hair Base Color Multiplier",
+          "type": "slider",
+          "help": "Brightens or darkens the hair color.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 10.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Subsurface Scattering",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "Subsurface Scattering",
+          "type": "header"
+        },
+        {
+          "id": "bEnabled:SubsurfaceScattering",
+          "text": "Subsurface Scattering",
+          "type": "toggle",
+          "help": "Traced subsurface scattering on skin.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupControl": 1
+        },
+        {
+          "id": "iSampleCount:SubsurfaceScattering",
+          "text": "Sample Count",
+          "type": "slider",
+          "help": "Higher values are less noisy but slower.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 1,
+            "max": 4,
+            "step": 1,
+            "formatString": "{0}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fMaxSampleRadius:SubsurfaceScattering",
+          "text": "Max Sample Radius",
+          "type": "slider",
+          "help": "How far light can spread under the skin.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.1,
+            "max": 64.0,
+            "step": 0.1,
+            "formatString": "{1}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bTransmission:SubsurfaceScattering",
+          "text": "Transmission",
+          "type": "toggle",
+          "help": "Lets light through thin parts, such as ears.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bMaterialOverride:SubsurfaceScattering",
+          "text": "Material Override",
+          "type": "toggle",
+          "help": "Replaces each material's scattering with the values below.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupControl": 2,
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fTransmissionColorR:SubsurfaceScattering",
+          "text": "Transmission Color Red",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fTransmissionColorG:SubsurfaceScattering",
+          "text": "Transmission Color Green",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fTransmissionColorB:SubsurfaceScattering",
+          "text": "Transmission Color Blue",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fScatteringColorR:SubsurfaceScattering",
+          "text": "Scattering Color Red",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fScatteringColorG:SubsurfaceScattering",
+          "text": "Scattering Color Green",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fScatteringColorB:SubsurfaceScattering",
+          "text": "Scattering Color Blue",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fScale:SubsurfaceScattering",
+          "text": "Scale",
+          "type": "slider",
+          "help": "Scattering distance multiplier.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 1.0,
+            "max": 1000.0,
+            "step": 1.0,
+            "formatString": "{1}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fAnisotropy:SubsurfaceScattering",
+          "text": "Anisotropy",
+          "type": "slider",
+          "help": "Negative values scatter light backward, positive values forward.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": -0.99,
+            "max": 0.99,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": {
+            "AND": [
+              1,
+              2
+            ]
+          },
+          "groupBehavior": "hide"
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "SHaRC",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "SHaRC",
+          "type": "header"
+        },
+        {
+          "id": "bEnabled:SHaRC",
+          "text": "SHaRC",
+          "type": "toggle",
+          "help": "Radiance cache for the later bounces.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "ReSTIR DI",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "ReSTIR DI",
+          "type": "header"
+        },
+        {
+          "id": "bEnabled:ReSTIRDI",
+          "text": "ReSTIR DI",
+          "type": "toggle",
+          "help": "Reuses point and spot light samples across pixels and frames on directly visible surfaces.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupControl": 1
+        },
+        {
+          "id": "iMaxHistory:ReSTIRDI",
+          "text": "Max History Length",
+          "type": "slider",
+          "help": "Higher values are smoother but react slower to lighting changes.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 1,
+            "max": 64,
+            "step": 1,
+            "formatString": "{0}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "iSpatialSamples:ReSTIRDI",
+          "text": "Spatial Samples",
+          "type": "slider",
+          "help": "Neighboring pixels reused each frame.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 0,
+            "max": 8,
+            "step": 1,
+            "formatString": "{0}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fSpatialRadius:ReSTIRDI",
+          "text": "Spatial Radius",
+          "type": "slider",
+          "help": "Reuse distance in pixels.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 1.0,
+            "max": 64.0,
+            "step": 1.0,
+            "formatString": "{1}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bBoilingFilter:ReSTIRDI",
+          "text": "Boiling Filter",
+          "type": "toggle",
+          "help": "Removes overly bright samples before they spread.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fBoilingFilterStrength:ReSTIRDI",
+          "text": "Boiling Filter Strength",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bDiscardInvisible:ReSTIRDI",
+          "text": "Discard Shadowed Samples",
+          "type": "toggle",
+          "help": "Less noise in shadows, but darkens around shadow edges.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "ReSTIR GI",
+      "cursorFillMode": "topToBottom",
+      "content": [
+        {
+          "text": "ReSTIR GI",
+          "type": "header"
+        },
+        {
+          "id": "bEnabled:ReSTIRGI",
+          "text": "ReSTIR GI",
+          "type": "toggle",
+          "help": "Reuses indirect light samples across pixels and frames.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupControl": 1
+        },
+        {
+          "id": "iResampling:ReSTIRGI",
+          "text": "Resampling",
+          "type": "enum",
+          "help": "Where samples are reused from.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "None",
+              "Temporal",
+              "Spatial",
+              "Temporal and Spatial",
+              "Fused Spatiotemporal"
+            ]
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "iMaxHistory:ReSTIRGI",
+          "text": "Max History Length",
+          "type": "slider",
+          "help": "Higher values are smoother but react slower to lighting changes.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 1,
+            "max": 64,
+            "step": 1,
+            "formatString": "{0}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "iMaxAge:ReSTIRGI",
+          "text": "Max Sample Age",
+          "type": "slider",
+          "help": "Frames a sample can be reused for before it is dropped.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 1,
+            "max": 255,
+            "step": 1,
+            "formatString": "{0}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "iBiasCorrection:ReSTIRGI",
+          "text": "Bias Correction",
+          "type": "enum",
+          "help": "Ray Traced is the most accurate around corners, but costs extra rays.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "options": [
+              "Off",
+              "Basic",
+              "Ray Traced"
+            ]
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "iSpatialSamples:ReSTIRGI",
+          "text": "Spatial Samples",
+          "type": "slider",
+          "help": "Neighboring pixels reused each frame.",
+          "valueOptions": {
+            "sourceType": "ModSettingInt",
+            "min": 0,
+            "max": 8,
+            "step": 1,
+            "formatString": "{0}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fSpatialRadius:ReSTIRGI",
+          "text": "Spatial Radius",
+          "type": "slider",
+          "help": "Reuse distance in pixels.",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 1.0,
+            "max": 64.0,
+            "step": 1.0,
+            "formatString": "{1}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bBoilingFilter:ReSTIRGI",
+          "text": "Boiling Filter",
+          "type": "toggle",
+          "help": "Removes overly bright samples before they spread.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "fBoilingFilterStrength:ReSTIRGI",
+          "text": "Boiling Filter Strength",
+          "type": "slider",
+          "valueOptions": {
+            "sourceType": "ModSettingFloat",
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "formatString": "{2}"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bFinalVisibility:ReSTIRGI",
+          "text": "Final Visibility",
+          "type": "toggle",
+          "help": "Traces a ray to the selected sample. Without it, light leaks around corners.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        },
+        {
+          "id": "bFinalMIS:ReSTIRGI",
+          "text": "Final MIS",
+          "type": "toggle",
+          "help": "Sharper but noisier reflections on glossy surfaces.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          },
+          "groupCondition": 1,
+          "groupBehavior": "hide"
+        }
+      ]
+    }
+  ]
+}

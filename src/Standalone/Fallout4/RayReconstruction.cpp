@@ -1,6 +1,6 @@
 #include "RayReconstruction.h"
 
-#include "EngineTargets.h"
+#include "Standalone/EngineTargets.h"
 
 #if defined(CERT_NGX)
 #	include <nvsdk_ngx.h>

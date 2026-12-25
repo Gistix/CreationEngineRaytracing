@@ -2,7 +2,7 @@
 
 #include "PCH.h"
 
-// Fallout 4 engine state the standalone host reads and replaces.
+// Engine state the standalone host reads and replaces.
 namespace Standalone
 {
 	inline void ThrowIfFailed(HRESULT a_result, const char* a_step)
@@ -11,6 +11,39 @@ namespace Standalone
 			throw std::runtime_error(std::format("{} failed with 0x{:08X}", a_step, static_cast<uint32_t>(a_result)));
 	}
 
+#if defined(SKYRIM)
+	struct GameTarget
+	{
+		ID3D11Texture2D* texture;
+		ID3D11ShaderResourceView* srView;
+		ID3D11RenderTargetView* rtView;
+	};
+	inline constexpr auto kSceneColor = RE::RENDER_TARGET::kMAIN;
+	inline constexpr auto kFinalColor = RE::RENDER_TARGET::kMAIN;
+	inline constexpr auto kMotionVectors = RE::RENDER_TARGET::kMOTION_VECTOR;
+
+	[[nodiscard]] inline std::optional<GameTarget> ResolveTarget(RE::RENDER_TARGET a_target)
+	{
+		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+		if (!renderer)
+			return std::nullopt;
+
+		const auto& target = renderer->GetRuntimeData().renderTargets[a_target];
+		return GameTarget{ reinterpret_cast<ID3D11Texture2D*>(target.texture), reinterpret_cast<ID3D11ShaderResourceView*>(target.SRV), reinterpret_cast<ID3D11RenderTargetView*>(target.RTV) };
+	}
+
+	[[nodiscard]] inline ID3D11Texture2D* TargetTexture(RE::RENDER_TARGET a_target)
+	{
+		const auto target = ResolveTarget(a_target);
+		return target ? target->texture : nullptr;
+	}
+
+	[[nodiscard]] inline ID3D11DepthStencilView* MainDepthDSV()
+	{
+		auto* renderer = RE::BSGraphics::Renderer::GetSingleton();
+		return renderer ? reinterpret_cast<ID3D11DepthStencilView*>(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN].views[0]) : nullptr;
+	}
+#elif defined(FALLOUT4)
 	// NG/AE use fixed platform slots, OG resolves the logical IDs
 	struct TargetSlot
 	{
@@ -19,6 +52,7 @@ namespace Standalone
 	};
 	inline constexpr TargetSlot kSceneColor{ 4, RE::BSGraphics::RenderTargetID::kMainCopy };
 	inline constexpr TargetSlot kMotionVectors{ 29, RE::BSGraphics::RenderTargetID::kGBufferMotionVectors };
+	inline constexpr auto kFinalColor = RE::BSGraphics::RenderTargetID::kMain;
 
 	[[nodiscard]] inline RE::BSGraphics::RenderTarget* ResolveTarget(RE::BSGraphics::RenderTargetID a_target)
 	{
@@ -56,6 +90,7 @@ namespace Standalone
 		const auto slot = manager->GetDepthStencilTargetPlatformID(std::to_underlying(RE::BSGraphics::DepthStencilTargetID::kMain));
 		return slot < std::size(data->depthStencilTargets) ? reinterpret_cast<ID3D11DepthStencilView*>(data->depthStencilTargets[slot].dsView[0]) : nullptr;
 	}
+#endif
 
 	[[nodiscard]] inline D3D11_TEXTURE2D_DESC Describe(ID3D11Texture2D* a_texture)
 	{

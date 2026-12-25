@@ -406,7 +406,8 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 		auto runtimeData = Util::Adapter::GetLightRuntimeData(niLight);
 
 #if defined(SKYRIM)
-		auto flags = std::bit_cast<LightLimitFix::LightFlags>(runtimeData.ambient.red);
+		// Community Shaders keeps its flags in the ambient colour, on its own that is a plain float
+		auto flags = Scene::GetSingleton()->m_HasCommunityShaders ? std::bit_cast<LightLimitFix::LightFlags>(runtimeData.ambient.red) : LightLimitFix::LightFlags{};
 
 		if (flags & (LightLimitFix::LightFlags::Disabled | LightLimitFix::LightFlags::EditorDisabled))
 			light.m_Active = false;
