@@ -14,11 +14,11 @@ A SKSE/F4SE plugin for hardware raytracing on compatible Creation Engine games.
 
 ### Requirements
 #### Skyrim SE/AE
-- [Engine Fixes](https://github.com/aers/EngineFixesSkyrim64) and [Crash Logger](https://github.com/alandtse/CrashLoggerSSE).
+- [Crash Logger](https://github.com/alandtse/CrashLoggerSSE).
 - [SkyUI](https://github.com/schlangster/skyui) and [MCM Helper](https://github.com/Exit-9B/MCM-Helper) (optional): in-game settings menu. Without them, copy `Data/MCM/Config/CreationEngineRaytracing/settings.ini` to `Data/MCM/Settings/CreationEngineRaytracing.ini` and edit the copy.
-- [Community Shaders](https://github.com/Gistix/skyrim-community-shaders/tree/rt-vulkan) (optional): replaces the standalone mode and its settings menu. Needed for raytraced indirect illumination without path tracing, and for raytraced volumetric lighting.
 
 #### Fallout 4
+- [Addictol Crash Logger](https://github.com/Dear-Modding-FO4/AddictolCrashLogger).
 - [DearModdingUI](https://github.com/Dear-Modding-FO4/DearModdingUI) (optional): in-game settings page. Without it, edit `Data/F4SE/Plugins/CreationEngineRaytracing.json`.
 
 ### Features

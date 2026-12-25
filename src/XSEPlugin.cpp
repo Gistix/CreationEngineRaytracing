@@ -102,7 +102,6 @@ bool Load()
 
 #if defined(SKYRIM)
 	const std::array requiredDLLs = {
-		PLUGIN_FOLDER_W L"/EngineFixes.dll",
 		PLUGIN_FOLDER_W L"/CrashLogger.dll"
 	};
 
