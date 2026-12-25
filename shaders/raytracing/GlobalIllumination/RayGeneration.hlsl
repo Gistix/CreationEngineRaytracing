@@ -222,7 +222,7 @@ void Main()
     }
 
 #   if defined(NRD_REBLUR)
-    const float diffHitDistNormScale = 1.0f / max(_REBLUR_GetHitDistanceNormalization(depthVS, Raytracing.HitDistSettings.xyz, sourceSurface.Roughness), 1e-6f);
+    const float diffHitDistNormScale = 1.0f / max(_REBLUR_GetHitDistanceNormalization(depthVS, Raytracing.HitDistSettings.xyz, 1.0f), 1e-6f);
 #   endif
 #endif
 
@@ -449,6 +449,11 @@ void Main()
             
             rayCone = rayCone.propagateDistance(payload.hitDistance);
         
+#if defined(NRD)
+            if (j == 0)
+                accumulatedHitDist = payload.Hit() ? payload.hitDistance : NRD_FP16_MAX;
+#endif
+
             if (!payload.Hit())
             {
                 half3 skyIrradiance = half3(SampleSky(SkyHemisphere, direction) * Raytracing.Sky);
@@ -460,11 +465,6 @@ void Main()
 #endif                
                 break;
             }
-            
-#if defined(NRD)
-            if (j == 0)
-                accumulatedHitDist = payload.hitDistance;
-#endif                      
             
             float3 localPosition = ray.Origin + direction * payload.hitDistance;
 
@@ -547,10 +547,10 @@ void Main()
         {
 #if defined(WATER_INDIRECT_LIGHTING)
             const float refDepthVS = isWater ? waterDepthVS : depthVS;
-            const float refRoughness = isWater ? 0.0f : surface.Roughness;
+            const float refRoughness = isWater ? 0.0f : sourceSurface.Roughness;
 #else
             const float refDepthVS = depthVS;
-            const float refRoughness = surface.Roughness;
+            const float refRoughness = sourceSurface.Roughness;
 #endif
             normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, refDepthVS, Raytracing.HitDistSettings.xyz, refRoughness);
         }

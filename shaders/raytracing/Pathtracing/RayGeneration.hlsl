@@ -1254,7 +1254,7 @@ void Main()
             
 #if defined(NRD)
             if (j == 0)
-                accumulatedHitDist = payload.hitDistance;
+                accumulatedHitDist = payload.Hit() ? payload.hitDistance : NRD_FP16_MAX;
 #elif defined(DLSS_RR)
             if (isSpecularSample)
                 specHitDist = payload.hitDistance;
@@ -1548,7 +1548,7 @@ void Main()
 
 #if defined(NRD)
 #   if defined(NRD_REBLUR)
-        float normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, depthVS, Raytracing.HitDistSettings.xyz, isSpecularSample ? sourceSurface.Roughness : 1.0);
+        float normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, depthVS, Raytracing.HitDistSettings.xyz, isSpecularSample ? (sourceSurface.CoatStrength > 0 ? sourceSurface.CoatRoughness : sourceSurface.Roughness) : 1.0);
 #   else
         float normHitDist = NRD_FrontEnd_TrimHitDistance(accumulatedHitDist, 0.05f);
 #   endif

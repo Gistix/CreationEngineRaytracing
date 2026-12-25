@@ -33,7 +33,7 @@ namespace Pass::NRD
 		m_ReblurSettings.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
 
 		m_ReblurSettings.hitDistanceParameters.A = 3.0f * Util::Units::M_TO_GAME_UNIT;
-		m_ReblurSettings.hitDistanceParameters.B = 0.1f * Util::Units::M_TO_GAME_UNIT;
+		m_ReblurSettings.hitDistanceParameters.B = 0.1f; // Unitless, viewZ is already in game units
 		m_ReblurSettings.hitDistanceParameters.C = 20.0f;
 
 		m_RelaxSettings = {};
