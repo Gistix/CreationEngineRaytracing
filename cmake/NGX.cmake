@@ -14,14 +14,17 @@ if(NOT EXISTS "${NGX_SDK_DIR}/include/nvsdk_ngx_helpers_dlssd_d3d.h")
     message(FATAL_ERROR "NGX_SDK_DIR (${NGX_SDK_DIR}) has no include/nvsdk_ngx_helpers_dlssd_d3d.h")
 endif()
 
-# The folder below lib depends on the SDK release. _d is the dynamic CRT.
-file(GLOB_RECURSE NGX_LIBRARY "${NGX_SDK_DIR}/lib/nvsdk_ngx_d.lib")
-file(GLOB_RECURSE NGX_LIBRARY_DEBUG "${NGX_SDK_DIR}/lib/nvsdk_ngx_d_dbg.lib")
-if(NOT NGX_LIBRARY OR NOT NGX_LIBRARY_DEBUG)
-    message(FATAL_ERROR "nvsdk_ngx_d.lib or nvsdk_ngx_d_dbg.lib not found in ${NGX_SDK_DIR}/lib")
+# NVIDIA's DLSS repository has an x64 folder, next to older toolsets and ARM. Streamline's copy doesn't.
+set(NGX_LIBRARY_DIR "${NGX_SDK_DIR}/lib/Windows_x86_64")
+if(EXISTS "${NGX_LIBRARY_DIR}/x64/nvsdk_ngx_d.lib")
+    set(NGX_LIBRARY_DIR "${NGX_LIBRARY_DIR}/x64")
 endif()
-list(GET NGX_LIBRARY 0 NGX_LIBRARY)
-list(GET NGX_LIBRARY_DEBUG 0 NGX_LIBRARY_DEBUG)
+# _d is the dynamic CRT
+set(NGX_LIBRARY "${NGX_LIBRARY_DIR}/nvsdk_ngx_d.lib")
+set(NGX_LIBRARY_DEBUG "${NGX_LIBRARY_DIR}/nvsdk_ngx_d_dbg.lib")
+if(NOT EXISTS "${NGX_LIBRARY}" OR NOT EXISTS "${NGX_LIBRARY_DEBUG}")
+    message(FATAL_ERROR "nvsdk_ngx_d.lib or nvsdk_ngx_d_dbg.lib not found in ${NGX_LIBRARY_DIR}")
+endif()
 
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${NGX_SDK_DIR}/include")
 target_compile_definitions(${PROJECT_NAME} PRIVATE CERT_NGX)
@@ -29,15 +32,11 @@ target_link_libraries(${PROJECT_NAME} PRIVATE "$<IF:$<CONFIG:Debug>,${NGX_LIBRAR
 
 set(NGX_DLSSD_DLL_FOUND "${NGX_DLSSD_DLL}")
 if(NOT NGX_DLSSD_DLL_FOUND)
-    file(GLOB_RECURSE NGX_DLSSD_DLL_FOUND "${NGX_SDK_DIR}/lib/nvngx_dlssd.dll")
-    # The development build shows a watermark
-    list(FILTER NGX_DLSSD_DLL_FOUND INCLUDE REGEX "/rel/")
-    if(NGX_DLSSD_DLL_FOUND)
-        list(GET NGX_DLSSD_DLL_FOUND 0 NGX_DLSSD_DLL_FOUND)
-    endif()
+    # The one in dev shows a watermark
+    set(NGX_DLSSD_DLL_FOUND "${NGX_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlssd.dll")
 endif()
 
-if(NGX_DLSSD_DLL_FOUND)
+if(EXISTS "${NGX_DLSSD_DLL_FOUND}")
     install(FILES "${NGX_DLSSD_DLL_FOUND}" DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod)
     file(GLOB NGX_LICENSE "${NGX_SDK_DIR}/license.txt" "${NGX_SDK_DIR}/LICENSE.txt")
     if(NGX_LICENSE)

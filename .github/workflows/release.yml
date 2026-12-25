@@ -17,6 +17,10 @@ on:
         description: Version (empty = CMake project version + short commit)
         type: string
         default: ''
+      dlss:
+        description: Include DLSS Ray Reconstruction in the Fallout 4 package (NVIDIA SDK license applies)
+        type: boolean
+        default: false
       publish:
         description: Create a draft GitHub release with the packages
         type: boolean
@@ -39,6 +43,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      # Not vendored, its license is incompatible with the GPL.
+      - name: Get the NVIDIA DLSS SDK
+        if: inputs.dlss && matrix.game == 'Fallout4'
+        uses: actions/checkout@v7
+        with:
+          repository: NVIDIA/DLSS
+          ref: 9981c6350dc58c0ce21f024fd65e31e851c31689 # v310.9.16
+          path: build/ngx-sdk
+          sparse-checkout: |
+            include
+            lib/Windows_x86_64/x64
+            lib/Windows_x86_64/rel
 
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
@@ -68,7 +85,9 @@ jobs:
           GAME: ${{ matrix.game }}
           CONFIG: ${{ inputs.config }}
           VERSION: ${{ inputs.version }}
+          DLSS: ${{ inputs.dlss && matrix.game == 'Fallout4' }}
         run: |
+          if ($env:DLSS -eq 'true') { $env:NGX_SDK_DIR = "$env:GITHUB_WORKSPACE/build/ngx-sdk".Replace('\', '/') }
           $params = @{
             Game           = $env:GAME
             Config         = $env:CONFIG
@@ -78,6 +97,9 @@ jobs:
           }
           if ($env:VERSION) { $params.Version = $env:VERSION }
           ./tools/release.ps1 @params
+          if ($env:DLSS -eq 'true' -and -not (Test-Path dist/stage/Fallout4/F4SE/Plugins/nvngx_dlssd.dll)) {
+            throw 'nvngx_dlssd.dll is missing from the package'
+          }
 
       - name: Save dependency caches
         if: always() && steps.cache.outputs.cache-hit != 'true'
