@@ -17,10 +17,18 @@ namespace Standalone
 
 		void Create(ID3D11Device* a_device);
 
-		// Trace extent, camera and the fog the game's deferred composite applied to the raster scene
-		void UpdateConstants(ID3D11DeviceContext1* a_context, uint2 a_extent);
+		// Extents, camera and the fog the game's deferred composite applied to the raster scene.
+		// While upscaling the traced extent is smaller and has its own jitter.
+		void UpdateConstants(ID3D11DeviceContext1* a_context, uint2 a_traceExtent, uint2 a_outputExtent, float2 a_traceJitter);
 
 		void Color(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, const Inputs& a_inputs);
+
+		// Scene color and motion vectors at the traced extent, for Ray Reconstruction. False if the game's targets are missing.
+		bool UpscaleInputs(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, const Inputs& a_inputs,
+			ID3D11UnorderedAccessView* a_color, ID3D11UnorderedAccessView* a_motionVectors);
+
+		// Color for an already upscaled scene
+		void UpscaledColor(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, ID3D11ShaderResourceView* a_upscaled);
 
 		// Without motion vectors only the main depth is written
 		void DepthMotionVectors(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, const Inputs& a_inputs, bool a_motionVectors);
@@ -41,11 +49,14 @@ namespace Standalone
 		void Replace(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, ID3D11ComputeShader* a_shader,
 			std::initializer_list<ID3D11ShaderResourceView*> a_srvs, Scratch& a_scratch, ID3D11Texture2D* a_target);
 
-		uint2 m_Extent{};
+		uint2 m_TraceExtent{};
+		uint2 m_OutputExtent{};
 
 		winrt::com_ptr<ID3D11Device> m_Device;
 		winrt::com_ptr<ID3D11ComputeShader> m_CompositeCS;
 		winrt::com_ptr<ID3D11ComputeShader> m_SanitizeCS;
+		winrt::com_ptr<ID3D11ComputeShader> m_UpscaleInputsCS;
+		winrt::com_ptr<ID3D11ComputeShader> m_UpscaledColorCS;
 		winrt::com_ptr<ID3D11VertexShader> m_FullscreenVS;
 		winrt::com_ptr<ID3D11PixelShader> m_DepthMotionVectorsPS;
 

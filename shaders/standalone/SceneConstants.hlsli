@@ -17,6 +17,15 @@ cbuffer SceneConstants : register(b0)
     float4 FogHeightRamps;
     float4 SunDirection;                     // Towards the sun, w: glare intensity
     float4 SunColor;                         // w: glare power
+    uint2 OutputExtent;                      // Larger than TraceExtent while upscaling
+    float2 TraceJitter;                      // Pixels, zero unless upscaling
 };
+
+// Traced pixel that covers a position of the game's targets
+uint2 ToTracedPixel(float2 position)
+{
+    const float2 traced = position / float2(OutputExtent) * float2(TraceExtent) - TraceJitter;
+    return uint2(clamp(int2(floor(traced)), 0, int2(TraceExtent) - 1));
+}
 
 #endif

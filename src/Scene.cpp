@@ -374,6 +374,14 @@ void Scene::UpdateCameraData() const
 #endif
 	m_CameraRuntimeData = Util::Adapter::GetCameraRuntimeData();
 
+	if (auto* renderer = Renderer::GetSingleton(); renderer->HasRenderExtent()) {
+		// The engine's jitter is sized for its own pixels
+		const float2 jitter = renderer->GetJitter();
+		const uint2 extent = renderer->GetDynamicResolution();
+		m_CameraRuntimeData.projMat = m_CameraRuntimeData.viewMat.Invert() * m_CameraRuntimeData.viewProjMatrixUnjittered *
+			float4x4::CreateTranslation(-2.0f * jitter.x / extent.x, 2.0f * jitter.y / extent.y, 0.0f);
+	}
+
 	m_CameraData->PrevViewInverse = m_CameraData->ViewInverse;
 
 	m_CameraData->ViewInverse = m_CameraRuntimeData.viewMat.Invert();

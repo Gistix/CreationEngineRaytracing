@@ -18,6 +18,25 @@ namespace Standalone
 		Shadowed
 	};
 
+	// Trace resolution of DLSS Ray Reconstruction, which upscales to the game's
+	enum class Upscaling
+	{
+		Native,
+		Quality,
+		Balanced,
+		Performance,
+		UltraPerformance
+	};
+
+	// Ray Reconstruction model, named after NVIDIA's presets
+	enum class ReconstructionModel
+	{
+		Default,
+		D,
+		E,
+		F
+	};
+
 	// Settings of the standalone host. One table of descriptors drives both the file and the menu.
 	class Config
 	{
@@ -26,6 +45,8 @@ namespace Standalone
 		{
 			bool enabled = true;
 			GodrayMode godrays = GodrayMode::Shadowed;
+			Upscaling upscaling = Upscaling::Native;
+			ReconstructionModel reconstructionModel = ReconstructionModel::Default;
 			Settings settings = DefaultSettings();
 		};
 

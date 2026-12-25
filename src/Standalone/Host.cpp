@@ -17,6 +17,17 @@ namespace Standalone
 		// Plugins that drive this one through API.h
 		constexpr std::array kHosts{ L"FO4CommunityShaders.dll", L"Raytracing.dll" };
 
+		float Halton(uint32_t a_index, uint32_t a_base)
+		{
+			float fraction = 1.0f;
+			float result = 0.0f;
+			for (; a_index > 0; a_index /= a_base) {
+				fraction /= static_cast<float>(a_base);
+				result += fraction * static_cast<float>(a_index % a_base);
+			}
+			return result;
+		}
+
 		// Address of a call inside an engine function. Fails if the game's code isn't what we expect there.
 		std::uintptr_t FindCall(const char* a_name, const REL::VariantID& a_function, const std::array<std::ptrdiff_t, 3>& a_offsets, const REL::VariantID& a_target)
 		{
@@ -91,6 +102,18 @@ namespace Standalone
 			static inline Callback callback = nullptr;
 		};
 
+		// Picks this frame's jitter, before the camera is built with it
+		struct DrawWorld_Begin_UpdateTemporalData
+		{
+			static void thunk(RE::BSGraphics::State* a_state)
+			{
+				func(a_state);
+				if (Host::Get().ReplacesJitter())
+					a_state->offsetX = a_state->offsetY = 0.0f;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		struct DrawWorld_DeferredPrePass
 		{
 			static void thunk()
@@ -120,6 +143,17 @@ namespace Standalone
 			{
 				Host::Get().OnPreImagespace();
 				func(a_manager, a_first, a_last, a_arg4, a_arg5);
+				Host::Get().OnPostImagespace();
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// The game keeps jittering the camera while its TAA is enabled, only the pass itself is skipped
+		struct ImageSpaceEffectTemporalAA_IsActive
+		{
+			static bool thunk(RE::ImageSpaceEffectTemporalAA* a_this)
+			{
+				return !Host::Get().ReplacesTAA() && func(a_this);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -172,7 +206,11 @@ namespace Standalone
 			const auto imagespace = FindCall("DrawWorld::Render_UI", RE::ID::DrawWorld::Render_UI,
 				{ 0x9F, 0x83, 0x83 }, RE::ID::ImageSpaceManager::RenderEffectRange);
 
+			const auto temporalData = FindCall("DrawWorld::Begin", RE::ID::DrawWorld::Begin,
+				{ 0x3C1, 0x38C, 0x38C }, RE::ID::BSGraphics::State::UpdateTemporalData);
+
 			HookCall<CreateDeviceAndSwapChain>(createDevice);
+			HookCall<DrawWorld_Begin_UpdateTemporalData>(temporalData);
 			HookCall<DrawWorld_Forward_Clouds>(clouds);
 			HookCall<DrawWorld_RenderUI_RenderEffectRange>(imagespace);
 		} catch (const std::exception& error) {
@@ -183,6 +221,9 @@ namespace Standalone
 		stl::detour_thunk<Renderer_ResetState>(RE::ID::BSGraphics::Renderer::ResetState);
 		stl::detour_thunk<DrawWorld_SetUpdateWaterFunc>(RE::ID::DrawWorld::SetUpdateWaterFunc);
 		stl::detour_thunk<DrawWorld_DeferredPrePass>(RE::ID::DrawWorld::DeferredPrePass);
+
+		REL::Relocation<std::uintptr_t> temporalAA{ RE::VTABLE::ImageSpaceEffectTemporalAA[0] };
+		ImageSpaceEffectTemporalAA_IsActive::func = temporalAA.write_vfunc(0x8, ImageSpaceEffectTemporalAA_IsActive::thunk);
 
 		Config::Get().Load();
 		Menu::Register();
@@ -202,6 +243,8 @@ namespace Standalone
 
 		m_Failed = true;
 		m_Traced = false;
+		m_Composited = false;
+		m_Reconstructed = false;
 		{
 			std::scoped_lock lock(m_StatusMutex);
 			m_Status = std::move(a_reason);
@@ -241,6 +284,8 @@ namespace Standalone
 			RendererSettings rendererSettings{};
 			if (!::InitializeRenderer(&rendererSettings, m_Device11.get(), m_Device12.get(), m_DirectQueue.get(), m_ComputeQueue.get(), m_CopyQueue.get()))
 				throw std::runtime_error("the renderer did not initialize");
+
+			m_RayReconstruction.Initialize(m_Device12.get());
 
 			m_RendererReady = true;
 			logger::info("[Standalone] Renderer initialized");
@@ -384,7 +429,7 @@ namespace Standalone
 		::SetWaterFlowMap(m_WaterFlowMap.native.get());
 
 		Config::Get().ConsumeChanges();
-		m_Values = Config::Get().Snapshot();
+		ReadSettings();
 		::Initialize(m_Values.settings);
 
 		::SetSharedTextures(m_Albedo.native.get(), m_NormalRoughness.native.get(), m_Material.native.get());
@@ -392,14 +437,12 @@ namespace Standalone
 		SharedTexture depth, motionVectors, main;
 		::GetSharedTextures(depth, motionVectors, main);
 		m_Depth = WrapOutput(depth.shared);
+		m_NativeDepth.copy_from(depth.native);
 		m_MotionVectors = WrapOutput(motionVectors.shared);
 		m_Main = WrapOutput(main.shared);
 
 		logger::info("[Standalone] Path tracing at {}x{}", sceneDesc.Width, sceneDesc.Height);
-		{
-			std::scoped_lock lock(m_StatusMutex);
-			m_Status = std::format("Running at {}x{}.", sceneDesc.Width, sceneDesc.Height);
-		}
+		UpdateStatus();
 		return true;
 	}
 
@@ -420,10 +463,44 @@ namespace Standalone
 
 	void Host::ApplySettings()
 	{
-		if (!Config::Get().ConsumeChanges())
+		// Ray Reconstruction can turn itself off
+		const bool changed = Config::Get().ConsumeChanges();
+		if (!changed && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
 			return;
-		m_Values = Config::Get().Snapshot();
+		ReadSettings();
 		::UpdateSettings(m_Values.settings);
+		UpdateStatus();
+	}
+
+	void Host::ReadSettings()
+	{
+		m_Values = Config::Get().Snapshot();
+		m_RayReconstructionAvailable = m_RayReconstruction.IsAvailable();
+		m_WantsRayReconstruction = m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR;
+		if (m_WantsRayReconstruction && !m_RayReconstructionAvailable)
+			m_Values.settings.GeneralSettings.Denoiser = Denoiser::NRD_Reblur;
+
+		m_TraceSize = m_SceneSize;
+		if (m_Values.enabled && m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR && m_Values.upscaling != Upscaling::Native) {
+			if (const auto size = m_RayReconstruction.GetRenderSize(m_SceneSize, m_Values.upscaling))
+				m_TraceSize = *size;
+			else
+				logger::warn("[Standalone] DLSS Ray Reconstruction has no {} mode at {}x{}, using native resolution", magic_enum::enum_name(m_Values.upscaling), m_SceneSize.x, m_SceneSize.y);
+		}
+		m_Upscaling = m_TraceSize != m_SceneSize;
+		Renderer::GetSingleton()->SetRenderExtent(m_Upscaling ? m_TraceSize : uint2{});
+	}
+
+	void Host::UpdateStatus()
+	{
+		auto status = std::format("Running at {}x{}.", m_SceneSize.x, m_SceneSize.y);
+		if (m_Upscaling)
+			status += std::format(" Path tracing at {}x{}, upscaled.", m_TraceSize.x, m_TraceSize.y);
+		if (m_WantsRayReconstruction && !m_RayReconstructionAvailable)
+			status += std::format(" DLSS Ray Reconstruction is off, {}. Using NRD Reblur.", m_RayReconstruction.GetUnavailableReason());
+
+		std::scoped_lock lock(m_StatusMutex);
+		m_Status = std::move(status);
 	}
 
 	void Host::UpdateSkyHemisphere()
@@ -457,6 +534,15 @@ namespace Standalone
 
 	void Host::UpdateJitter()
 	{
+		if (m_Upscaling) {
+			// Lower resolutions need more samples to cover every output pixel
+			const float ratio = static_cast<float>(m_SceneSize.y) / m_TraceSize.y;
+			const auto phases = static_cast<uint32_t>(std::ceil(8.0f * ratio * ratio));
+			m_JitterIndex = (m_JitterIndex + 1) % phases;
+			::UpdateJitter(float2{ 0.5f - Halton(m_JitterIndex + 1, 2), 0.5f - Halton(m_JitterIndex + 1, 3) });
+			return;
+		}
+
 		// Clip space offsets to pixels
 		const auto& state = Util::Adapter::GetGraphicsState();
 		float2 jitter{ -state.offsetX * state.screenWidth * 0.5f, state.offsetY * state.screenHeight * 0.5f };
@@ -470,22 +556,137 @@ namespace Standalone
 		::UpdateJitter(clamped);
 	}
 
+	void Host::UpdateCompositeConstants()
+	{
+		auto* renderer = Renderer::GetSingleton();
+		const auto traced = renderer->GetDynamicResolution();
+		m_Composite.UpdateConstants(m_Context11.get(), traced, m_Upscaling ? m_SceneSize : traced, m_Upscaling ? renderer->GetJitter() : float2{});
+	}
+
+	template <class F>
+	void Host::RunOnD3D12(F&& a_function)
+	{
+		ThrowIfFailed(m_Context11->Signal(m_Fence11.get(), ++m_FenceValue), "Signaling D3D12");
+		// An unflushed signal would leave the queue waiting on commands that were never submitted
+		m_Context11->Flush();
+		ThrowIfFailed(m_DirectQueue->Wait(m_Fence12.get(), m_FenceValue), "Waiting for D3D11");
+
+		a_function();
+
+		ThrowIfFailed(m_DirectQueue->Signal(m_Fence12.get(), ++m_FenceValue), "Signaling D3D11");
+		ThrowIfFailed(m_Context11->Wait(m_Fence11.get(), m_FenceValue), "Waiting for D3D12");
+	}
+
 	void Host::Trace()
 	{
 		UpdateJitter();
 		::UpdateCamera();
 		UpdateSkyHemisphere();
 
-		ThrowIfFailed(m_Context11->Signal(m_Fence11.get(), ++m_FenceValue), "Signaling D3D12");
-		// An unflushed signal would leave the queue waiting on commands that were never submitted
-		m_Context11->Flush();
-		ThrowIfFailed(m_DirectQueue->Wait(m_Fence12.get(), m_FenceValue), "Waiting for D3D11");
+		RunOnD3D12([] {
+			::Execute();
+			::PostExecution();
+		});
+	}
 
-		::Execute();
-		::PostExecution();
+	bool Host::Reconstruct()
+	{
+		auto* target = ResolveTarget(RE::BSGraphics::RenderTargetID::kMain);
+		auto* main = target ? reinterpret_cast<ID3D11Texture2D*>(target->texture) : nullptr;
+		auto* motionVectors = TargetTexture(kMotionVectors);
+		if (!main || !motionVectors)
+			return false;
 
-		ThrowIfFailed(m_DirectQueue->Signal(m_Fence12.get(), ++m_FenceValue), "Signaling D3D11");
-		ThrowIfFailed(m_Context11->Wait(m_Fence11.get(), m_FenceValue), "Waiting for D3D12");
+		const auto mainDesc = Describe(main);
+		const auto motionVectorsDesc = Describe(motionVectors);
+		const auto extent = Renderer::GetSingleton()->GetDynamicResolution();
+		const auto matches = [&](uint32_t a_width, uint32_t a_height) { return a_width == m_SceneSize.x && a_height == m_SceneSize.y; };
+		if (!matches(mainDesc.Width, mainDesc.Height) || !matches(motionVectorsDesc.Width, motionVectorsDesc.Height) || !matches(extent.x, extent.y))
+			return false;
+
+		if (!m_ReconstructionOutput.native) {
+			constexpr UINT storage = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+			m_ReconstructionColor = CreateShared(mainDesc.Width, mainDesc.Height, mainDesc.Format, D3D11_BIND_SHADER_RESOURCE);
+			m_ReconstructionMotionVectors = CreateShared(mainDesc.Width, mainDesc.Height, motionVectorsDesc.Format, D3D11_BIND_SHADER_RESOURCE);
+			m_ReconstructionOutput = CreateShared(mainDesc.Width, mainDesc.Height, mainDesc.Format, storage);
+		}
+
+		m_Context11->CopySubresourceRegion(m_ReconstructionColor.texture.get(), 0, 0, 0, 0, main, 0, nullptr);
+		m_Context11->CopySubresourceRegion(m_ReconstructionMotionVectors.texture.get(), 0, 0, 0, 0, motionVectors, 0, nullptr);
+
+		if (!EvaluateReconstruction(m_ReconstructionColor, m_ReconstructionMotionVectors, m_ReconstructionOutput, m_SceneSize))
+			return false;
+
+		m_Context11->CopySubresourceRegion(main, 0, 0, 0, 0, m_ReconstructionOutput.texture.get(), 0, nullptr);
+		return true;
+	}
+
+	void Host::CreateUpscaleTargets()
+	{
+		if (m_UpscaleOutputSRV)
+			return;
+
+		auto* sceneColor = TargetTexture(kSceneColor);
+		if (!sceneColor)
+			throw std::runtime_error("the game has no scene color target");
+
+		constexpr UINT storage = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		const auto format = Describe(sceneColor).Format;
+		m_UpscaleColor = CreateShared(m_SceneSize.x, m_SceneSize.y, format, storage);
+		m_UpscaleMotionVectors = CreateShared(m_SceneSize.x, m_SceneSize.y, DXGI_FORMAT_R16G16_FLOAT, storage);
+		m_UpscaleOutput = CreateShared(m_SceneSize.x, m_SceneSize.y, format, storage);
+		ThrowIfFailed(m_Device11->CreateUnorderedAccessView(m_UpscaleColor.texture.get(), nullptr, m_UpscaleColorUAV.put()), "CreateUnorderedAccessView");
+		ThrowIfFailed(m_Device11->CreateUnorderedAccessView(m_UpscaleMotionVectors.texture.get(), nullptr, m_UpscaleMotionVectorsUAV.put()), "CreateUnorderedAccessView");
+		ThrowIfFailed(m_Device11->CreateShaderResourceView(m_UpscaleOutput.texture.get(), nullptr, m_UpscaleOutputSRV.put()), "CreateShaderResourceView");
+	}
+
+	bool Host::Upscale()
+	{
+		CreateUpscaleTargets();
+
+		if (!m_Composite.UpscaleInputs(m_Context11.get(), m_PassState.get(), GetInputs(), m_UpscaleColorUAV.get(), m_UpscaleMotionVectorsUAV.get()))
+			return false;
+		if (!EvaluateReconstruction(m_UpscaleColor, m_UpscaleMotionVectors, m_UpscaleOutput, m_TraceSize))
+			return false;
+
+		m_Composite.UpscaledColor(m_Context11.get(), m_PassState.get(), m_UpscaleOutputSRV.get());
+		return true;
+	}
+
+	bool Host::EvaluateReconstruction(const SharedTarget& a_color, const SharedTarget& a_motionVectors, const SharedTarget& a_output, uint2 a_renderSize)
+	{
+		void* diffuseAlbedo = nullptr;
+		void* specularAlbedo = nullptr;
+		void* specularHitDistance = nullptr;
+		::GetRRInput(diffuseAlbedo, specularAlbedo, specularHitDistance);
+
+		const auto& camera = Scene::GetSingleton()->GetCameraRuntimeData();
+		const bool reset = std::exchange(m_ResetReconstruction, false);
+		// Positions near the origin keep their precision, it can only move when the history restarts
+		if (reset)
+			m_ReconstructionOrigin = camera.posAdjust;
+
+		RayReconstruction::Inputs inputs;
+		inputs.color = a_color.native.get();
+		inputs.motionVectors = a_motionVectors.native.get();
+		inputs.output = a_output.native.get();
+		inputs.depth = m_NativeDepth.get();
+		inputs.normalRoughness = m_NormalRoughness.native.get();
+		inputs.diffuseAlbedo = static_cast<ID3D12Resource*>(diffuseAlbedo);
+		inputs.specularAlbedo = static_cast<ID3D12Resource*>(specularAlbedo);
+		inputs.specularHitDistance = static_cast<ID3D12Resource*>(specularHitDistance);
+		inputs.renderSize = a_renderSize;
+		inputs.outputSize = m_SceneSize;
+		inputs.upscaling = m_Upscaling ? m_Values.upscaling : Upscaling::Native;
+		inputs.model = m_Values.reconstructionModel;
+		inputs.jitter = Renderer::GetSingleton()->GetJitter();
+		inputs.worldToView = float4x4::CreateTranslation(m_ReconstructionOrigin - camera.posAdjust) * camera.viewMat;
+		inputs.viewToClip = camera.viewMat.Invert() * camera.viewProjMatrixUnjittered;
+		inputs.reset = reset;
+
+		bool succeeded = false;
+		RunOnD3D12([&] { succeeded = m_RayReconstruction.Evaluate(m_DirectQueue.get(), inputs); });
+		return succeeded;
 	}
 
 	Composite::Inputs Host::GetInputs() const
@@ -496,6 +697,8 @@ namespace Standalone
 	void Host::OnPreDeferredPrePass()
 	{
 		m_Traced = false;
+		m_Composited = false;
+		m_Reconstructed = false;
 		if (!m_ResourcesReady)
 			return;
 
@@ -518,7 +721,7 @@ namespace Standalone
 
 			// Godrays stop at the main depth, which culling leaves empty. The copy after the sky repeats this.
 			if (rasterCulled && m_Values.godrays != GodrayMode::Disabled) {
-				m_Composite.UpdateConstants(m_Context11.get(), Renderer::GetSingleton()->GetDynamicResolution());
+				UpdateCompositeConstants();
 				m_Composite.DepthMotionVectors(m_Context11.get(), m_PassState.get(), GetInputs(), false);
 			}
 
@@ -533,9 +736,20 @@ namespace Standalone
 
 		Guard("Compositing", [&] {
 			// The fog has to match what the deferred composite just used
-			m_Composite.UpdateConstants(m_Context11.get(), Renderer::GetSingleton()->GetDynamicResolution());
-			m_Composite.Color(m_Context11.get(), m_PassState.get(), GetInputs());
+			UpdateCompositeConstants();
+
+			if (m_Upscaling) {
+				try {
+					m_Reconstructed = Upscale();
+				} catch (const std::exception& error) {
+					// Path tracing continues with NRD
+					m_RayReconstruction.Disable(error.what());
+				}
+			}
+			if (!m_Reconstructed)
+				m_Composite.Color(m_Context11.get(), m_PassState.get(), GetInputs());
 			m_Composite.DepthMotionVectors(m_Context11.get(), m_PassState.get(), GetInputs(), true);
+			m_Composited = true;
 		});
 	}
 
@@ -544,5 +758,19 @@ namespace Standalone
 		if (!m_ResourcesReady || !m_Values.enabled)
 			return;
 		Guard("Sanitizing the scene", [&] { m_Composite.Sanitize(m_Context11.get(), m_PassState.get()); });
+
+		Guard("DLSS Ray Reconstruction", [&] {
+			if (std::exchange(m_Composited, false) && !m_Upscaling && m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR) {
+				try {
+					m_Reconstructed = Reconstruct();
+				} catch (const std::exception& error) {
+					// Path tracing continues with NRD
+					m_RayReconstruction.Disable(error.what());
+				}
+			}
+			// A skipped frame breaks the history
+			if (!m_Reconstructed)
+				m_ResetReconstruction = true;
+		});
 	}
 }

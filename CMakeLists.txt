@@ -131,6 +131,10 @@ endif()
 # Mod layout, relative to the install prefix. Component "Mod" lets packaging skip third-party install rules.
 set(PLUGIN_INSTALL_DIR "${ScriptExtenderName}/Plugins")
 
+if(BUILD_FALLOUT4)
+    include(NGX)
+endif()
+
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod)
 
 install(FILES $<TARGET_PDB_FILE:${PROJECT_NAME}> DESTINATION ${PLUGIN_INSTALL_DIR} COMPONENT Mod OPTIONAL)

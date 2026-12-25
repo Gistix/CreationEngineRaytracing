@@ -22,8 +22,10 @@ namespace Standalone
 			float4 heightRamps;
 			float4 sunDirection;
 			float4 sunColor;
+			uint32_t outputExtent[2];
+			float2 traceJitter;
 		};
-		static_assert(sizeof(Constants) == 224);
+		static_assert(sizeof(Constants) == 240);
 
 		// BSDFCompositeShader::SetupGeometry
 		constexpr float kSunGlarePower = 8.0f;
@@ -113,11 +115,14 @@ namespace Standalone
 	{
 		m_Device.copy_from(a_device);
 
-		const auto composite = CompileShader(L"CompositeCS.hlsl", "cs_5_0");
-		ThrowIfFailed(a_device->CreateComputeShader(composite->GetBufferPointer(), composite->GetBufferSize(), nullptr, m_CompositeCS.put()), "CreateComputeShader");
-
-		const auto sanitize = CompileShader(L"SanitizeColorCS.hlsl", "cs_5_0");
-		ThrowIfFailed(a_device->CreateComputeShader(sanitize->GetBufferPointer(), sanitize->GetBufferSize(), nullptr, m_SanitizeCS.put()), "CreateComputeShader");
+		const auto createCompute = [&](const wchar_t* a_file, winrt::com_ptr<ID3D11ComputeShader>& a_shader) {
+			const auto blob = CompileShader(a_file, "cs_5_0");
+			ThrowIfFailed(a_device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, a_shader.put()), "CreateComputeShader");
+		};
+		createCompute(L"CompositeCS.hlsl", m_CompositeCS);
+		createCompute(L"SanitizeColorCS.hlsl", m_SanitizeCS);
+		createCompute(L"UpscaleInputsCS.hlsl", m_UpscaleInputsCS);
+		createCompute(L"UpscaledColorCS.hlsl", m_UpscaledColorCS);
 
 		const auto fullscreen = CompileShader(L"FullscreenVS.hlsl", "vs_5_0");
 		ThrowIfFailed(a_device->CreateVertexShader(fullscreen->GetBufferPointer(), fullscreen->GetBufferSize(), nullptr, m_FullscreenVS.put()), "CreateVertexShader");
@@ -156,17 +161,21 @@ namespace Standalone
 		ThrowIfFailed(a_device->CreateRasterizerState(&rasterizerDesc, m_RasterizerState.put()), "CreateRasterizerState");
 	}
 
-	void Composite::UpdateConstants(ID3D11DeviceContext1* a_context, uint2 a_extent)
+	void Composite::UpdateConstants(ID3D11DeviceContext1* a_context, uint2 a_traceExtent, uint2 a_outputExtent, float2 a_traceJitter)
 	{
-		m_Extent = a_extent;
+		m_TraceExtent = a_traceExtent;
+		m_OutputExtent = a_outputExtent;
 
 		const auto* scene = Scene::GetSingleton();
 		const auto& camera = scene->GetCameraRuntimeData();
 		const auto origin = camera.viewMat.Invert().Translation();
 
 		Constants constants{};
-		constants.traceExtent[0] = a_extent.x;
-		constants.traceExtent[1] = a_extent.y;
+		constants.traceExtent[0] = a_traceExtent.x;
+		constants.traceExtent[1] = a_traceExtent.y;
+		constants.outputExtent[0] = a_outputExtent.x;
+		constants.outputExtent[1] = a_outputExtent.y;
+		constants.traceJitter = a_traceJitter;
 		constants.fogEnabled = 1;
 		constants.clipToCameraRelative = camera.viewProjMatrixUnjittered.Invert();
 		constants.cameraRelative = { origin.x, origin.y, origin.z, camera.posAdjust.z };
@@ -229,6 +238,38 @@ namespace Standalone
 			m_CompositeScratch, reinterpret_cast<ID3D11Texture2D*>(target->texture));
 	}
 
+	bool Composite::UpscaleInputs(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, const Inputs& a_inputs,
+		ID3D11UnorderedAccessView* a_color, ID3D11UnorderedAccessView* a_motionVectors)
+	{
+		auto* scene = ResolveTarget(kSceneColor);
+		auto* motionVectors = ResolveTarget(kMotionVectors);
+		if (!scene || !scene->srView || !motionVectors || !motionVectors->srView)
+			return false;
+
+		ScopedContextState scope(a_context, a_state);
+		ID3D11ShaderResourceView* srvs[] = { a_inputs.main, a_inputs.depth, a_inputs.motionVectors,
+			reinterpret_cast<ID3D11ShaderResourceView*>(scene->srView), reinterpret_cast<ID3D11ShaderResourceView*>(motionVectors->srView) };
+		ID3D11UnorderedAccessView* uavs[] = { a_color, a_motionVectors };
+		auto* constants = m_Constants.get();
+		a_context->CSSetShader(m_UpscaleInputsCS.get(), nullptr, 0);
+		a_context->CSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
+		a_context->CSSetUnorderedAccessViews(0, static_cast<UINT>(std::size(uavs)), uavs, nullptr);
+		a_context->CSSetConstantBuffers(0, 1, &constants);
+		a_context->Dispatch((m_TraceExtent.x + 7) / 8, (m_TraceExtent.y + 7) / 8, 1);
+		return true;
+	}
+
+	void Composite::UpscaledColor(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state, ID3D11ShaderResourceView* a_upscaled)
+	{
+		auto* target = ResolveTarget(kSceneColor);
+		if (!target || !target->texture || !target->srView)
+			return;
+
+		Replace(a_context, a_state, m_UpscaledColorCS.get(),
+			{ a_upscaled, reinterpret_cast<ID3D11ShaderResourceView*>(target->srView) },
+			m_CompositeScratch, reinterpret_cast<ID3D11Texture2D*>(target->texture));
+	}
+
 	void Composite::Sanitize(ID3D11DeviceContext1* a_context, ID3DDeviceContextState* a_state)
 	{
 		auto* target = ResolveTarget(RE::BSGraphics::RenderTargetID::kMain);
@@ -257,8 +298,8 @@ namespace Standalone
 		ScopedContextState scope(a_context, a_state);
 
 		D3D11_VIEWPORT viewport{};
-		viewport.Width = static_cast<float>(m_Extent.x);
-		viewport.Height = static_cast<float>(m_Extent.y);
+		viewport.Width = static_cast<float>(m_OutputExtent.x);
+		viewport.Height = static_cast<float>(m_OutputExtent.y);
 		viewport.MaxDepth = 1.0f;
 
 		ID3D11ShaderResourceView* srvs[] = { a_inputs.depth, a_inputs.motionVectors, a_inputs.main };

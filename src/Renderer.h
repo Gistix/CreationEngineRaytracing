@@ -91,6 +91,9 @@ class Renderer
 
 	float2 m_DynamicResolutionRatio;
 
+	// Traced part of the targets, zero follows the engine's dynamic resolution
+	uint2 m_RenderExtent{};
+
 	float2 m_Jitter;
 	float2 m_PrevJitter;
 
@@ -352,6 +355,11 @@ public:
 	void SetResolution(uint2 resolution);
 
 	void SettingsChanged(const Settings& settings);
+
+	// Traces at a lower resolution than the game renders at, with UpdateJitter's jitter in place of the engine's. Zero turns it off.
+	inline void SetRenderExtent(uint2 extent) { m_RenderExtent = extent; }
+
+	inline bool HasRenderExtent() const { return m_RenderExtent.x != 0 && m_RenderExtent.y != 0; }
 
 	uint2 GetResolution();
 

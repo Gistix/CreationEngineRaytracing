@@ -58,7 +58,9 @@ namespace Pass
 		auto& settings = scene->m_Settings;
 
 		auto& cameraData = Util::Adapter::GetCameraEyeViewData();
-		m_RaytracingData->PixelConeSpreadAngle = std::atan((2.0f / reinterpret_cast<const DirectX::XMFLOAT4X4&>(cameraData.projMat).m[1][1]) / GetRenderer()->GetDynamicResolution().y);
+		// An upscaled image needs the texture detail of its final resolution
+		const auto coneHeight = GetRenderer()->HasRenderExtent() ? GetRenderer()->GetResolution().y : GetRenderer()->GetDynamicResolution().y;
+		m_RaytracingData->PixelConeSpreadAngle = std::atan((2.0f / reinterpret_cast<const DirectX::XMFLOAT4X4&>(cameraData.projMat).m[1][1]) / coneHeight);
 		m_RaytracingData->TexLODBias = settings.AdvancedSettings.TexLODBias;
 
 		m_RaytracingData->NumLights = static_cast<uint32_t>(sceneGraph->GetLights().size());

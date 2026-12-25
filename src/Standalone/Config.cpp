@@ -106,7 +106,6 @@ namespace Standalone
 		setting.control = std::move(a_control);
 		setting.binding = std::move(a_binding);
 		setting.defaultValue = setting.binding.get();
-		setting.applyTiming = dmui::SettingApplyTiming::kImmediate;
 		setting.isDirty = [this, id = setting.id, get = setting.binding.get] {
 			const auto saved = m_Saved.find(id);
 			return saved != m_Saved.end() && saved->second != get();
@@ -178,11 +177,25 @@ namespace Standalone
 			{ RussianRoulette::Disabled, "Disabled" },
 			{ RussianRoulette::Standard, "Standard" },
 			{ RussianRoulette::Enhanced, "Enhanced" } });
-		Choice<Denoiser>("Denoiser", "Denoiser", "Accumulation is for still screenshots.", CERT(GeneralSettings.Denoiser), {
+		Choice<Denoiser>("Denoiser", "Denoiser", "DLSS Ray Reconstruction needs an RTX GPU and also replaces the game's TAA, NRD Reblur is used when it isn't available. Accumulation is for still screenshots.", CERT(GeneralSettings.Denoiser), {
+			{ Denoiser::DLSS_RR, "DLSS Ray Reconstruction" },
 			{ Denoiser::NRD_Reblur, "NRD Reblur" },
 			{ Denoiser::NRD_Relax, "NRD Relax" },
 			{ Denoiser::Accumulation, "Accumulation" },
 			{ Denoiser::None, "None" } });
+		Choice<Upscaling>("Upscaling", "Upscaling", "Path traces at a lower resolution and lets DLSS Ray Reconstruction upscale it. The rest of the game stays at native resolution.", FIELD(upscaling), {
+			{ Upscaling::Native, "Native (DLAA)" },
+			{ Upscaling::Quality, "Quality" },
+			{ Upscaling::Balanced, "Balanced" },
+			{ Upscaling::Performance, "Performance" },
+			{ Upscaling::UltraPerformance, "Ultra Performance" } })
+			.isVisible = [this] { return Read<Denoiser>(CERT(GeneralSettings.Denoiser)) == Denoiser::DLSS_RR; };
+		Choice<ReconstructionModel>("ReconstructionModel", "DLSS Model", "Ray Reconstruction model. Default lets DLSS choose, the others differ in quality and speed.", FIELD(reconstructionModel), {
+			{ ReconstructionModel::Default, "Default" },
+			{ ReconstructionModel::D, "Preset D" },
+			{ ReconstructionModel::E, "Preset E" },
+			{ ReconstructionModel::F, "Preset F" } })
+			.isVisible = [this] { return Read<Denoiser>(CERT(GeneralSettings.Denoiser)) == Denoiser::DLSS_RR; };
 
 		Group("lighting", "Lighting");
 		Float("Directional", "Directional Strength", "Sun and moon light.", CERT(LightingSettings.Directional), 0.0f, 20.0f);

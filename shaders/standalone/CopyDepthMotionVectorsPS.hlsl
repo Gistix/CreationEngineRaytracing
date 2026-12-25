@@ -14,7 +14,7 @@ struct PSOutput
 
 PSOutput main(float4 position : SV_Position)
 {
-    const uint2 pixel = min(uint2(position.xy), TraceExtent - 1);
+    const uint2 pixel = ToTracedPixel(position.xy);
 
     PSOutput output;
     output.Depth = TracedDepth[pixel];

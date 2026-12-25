@@ -534,6 +534,9 @@ uint2 Renderer::GetResolution()
 
 uint2 Renderer::GetDynamicResolution()
 {
+	if (HasRenderExtent())
+		return m_RenderExtent;
+
 	return { 
 		static_cast<uint32_t>(m_RenderSize.x * m_DynamicResolutionRatio.x),  
 		static_cast<uint32_t>(m_RenderSize.y * m_DynamicResolutionRatio.y)
