@@ -58,6 +58,8 @@ function(add_cxx_files TARGET)
 		list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/src/Core/Material/Fallout4/.*")
 		list(FILTER HEADER_FILES EXCLUDE REGEX ".*/src/Core/Fallout4/.*")
 		list(FILTER HEADER_FILES EXCLUDE REGEX ".*/src/Core/Material/Fallout4/.*")
+		list(FILTER SOURCE_FILES EXCLUDE REGEX ".*/src/Standalone/.*")
+		list(FILTER HEADER_FILES EXCLUDE REGEX ".*/src/Standalone/.*")
 	endif()
 
 	source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR}/src

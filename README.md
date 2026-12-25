@@ -10,7 +10,10 @@ A SKSE plugin for hardware raytracing on compatible Creation Engine games.
 | Game | Support | Requirements |
 |----------|----------|----------|
 | Skyrim SE/AE  | Yes | [Community Shaders](https://github.com/Gistix/skyrim-community-shaders/tree/rt-vulkan) |
-| Fallout 4  | Yes (playable, in development) | [Fallout 4 Community Shaders](https://github.com/Gistix/fallout4-community-shaders/tree/feat/path-tracing) |
+| Fallout 4  | Yes | None |
+
+### Requirements
+- [DearModdingUI](https://github.com/Dear-Modding-FO4/DearModdingUI) (Fallout 4, optional): in-game settings page. Without it, edit `Data/F4SE/Plugins/CreationEngineRaytracing.json`.
 
 ### Features
 - Pathtracing

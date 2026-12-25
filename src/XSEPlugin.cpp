@@ -4,6 +4,10 @@
 #include "Plugin.h"
 #include "AgilitySDK.h"
 
+#if defined(FALLOUT4)
+#include "Standalone/Host.h"
+#endif
+
 #define DLLEXPORT __declspec(dllexport)
 
 std::list<std::string> errors;
@@ -49,6 +53,9 @@ void MessageHandler(CESE::MessagingInterface::Message* message)
 	{
 		if (errors.empty()) {
 			Scene::GetSingleton()->PostPostLoad();
+#if defined(FALLOUT4)
+			Standalone::Host::Get().Install();
+#endif
 		}
 
 		break;

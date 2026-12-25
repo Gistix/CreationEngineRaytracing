@@ -1,0 +1,335 @@
+#include "Config.h"
+
+#include <fstream>
+
+#include <nlohmann/json.hpp>
+
+namespace Standalone
+{
+	namespace
+	{
+		constexpr auto kPath = PLUGIN_FOLDER "/CreationEngineRaytracing.json";
+
+		nlohmann::json ToJson(const dmui::SettingValue& a_value)
+		{
+			return std::visit([](const auto& value) { return nlohmann::json(value); }, a_value);
+		}
+
+		// Empty when the file's value doesn't fit the setting
+		std::optional<dmui::SettingValue> FromJson(const dmui::SettingDescriptor& a_setting, const nlohmann::json& a_json)
+		{
+			std::optional<dmui::SettingValue> value;
+			if (std::holds_alternative<dmui::CheckboxSettingControl>(a_setting.control)) {
+				if (a_json.is_boolean())
+					value = a_json.get<bool>();
+			} else if (std::holds_alternative<dmui::SignedSettingControl>(a_setting.control)) {
+				if (a_json.is_number_integer())
+					value = a_json.get<int64_t>();
+			} else if (std::holds_alternative<dmui::DoubleSettingControl>(a_setting.control)) {
+				if (a_json.is_number())
+					value = a_json.get<double>();
+			} else if (const auto* choice = std::get_if<dmui::ChoiceSettingControl>(&a_setting.control)) {
+				if (a_json.is_string()) {
+					auto name = a_json.get<std::string>();
+					if (std::ranges::any_of(choice->options, [&](const auto& option) { return option.value == name; }))
+						value = std::move(name);
+				}
+			}
+
+			if (value)
+				value = dmui::NormalizeSettingValue(a_setting, std::move(*value));
+			return value;
+		}
+
+		// Floats go through the menu and the file as doubles, rounded so 0.1f doesn't become 0.10000000149
+		double Widen(float a_value)
+		{
+			return std::round(static_cast<double>(a_value) * 1e4) / 1e4;
+		}
+	}
+
+	Config& Config::Get()
+	{
+		static Config instance;
+		return instance;
+	}
+
+	Settings Config::DefaultSettings()
+	{
+		// Calibrated for Fallout 4 by the Community Shaders host
+		Settings settings{};
+		settings.GeneralSettings.Mode = Mode::PathTracing;
+		settings.RaytracingSettings.Bounces = 5;
+		settings.LightingSettings.Directional = 2.0f;
+		settings.LightingSettings.Point = 2.0f;
+		settings.LightingSettings.Emissive = 2.0f;
+		settings.LightingSettings.Effect = 2.0f;
+		settings.LightingSettings.Sky = 2.0f;
+		// Only Community Shaders reads the visibility volume
+		settings.VolumetricSettings.Enabled = false;
+		return settings;
+	}
+
+	template <class T>
+	T Config::Read(Accessor<T> a_access)
+	{
+		std::scoped_lock lock(m_Mutex);
+		return a_access(m_Values);
+	}
+
+	template <class T>
+	void Config::Write(Accessor<T> a_access, T a_value)
+	{
+		std::scoped_lock lock(m_Mutex);
+		a_access(m_Values) = a_value;
+		m_Changed = true;
+	}
+
+	std::function<bool()> Config::When(Accessor<bool> a_access)
+	{
+		return [this, a_access] { return Read(a_access); };
+	}
+
+	void Config::Group(const char* a_id, const char* a_label)
+	{
+		auto& group = m_Groups.emplace_back();
+		group.id = a_id;
+		group.label = a_label;
+	}
+
+	dmui::SettingDescriptor& Config::Add(const char* a_id, const char* a_label, const char* a_description, dmui::SettingControl a_control, dmui::SettingBinding a_binding)
+	{
+		auto& setting = m_Groups.back().settings.emplace_back();
+		setting.id = a_id;
+		setting.label = a_label;
+		setting.description = a_description;
+		setting.control = std::move(a_control);
+		setting.binding = std::move(a_binding);
+		setting.defaultValue = setting.binding.get();
+		setting.applyTiming = dmui::SettingApplyTiming::kImmediate;
+		setting.isDirty = [this, id = setting.id, get = setting.binding.get] {
+			const auto saved = m_Saved.find(id);
+			return saved != m_Saved.end() && saved->second != get();
+		};
+		return setting;
+	}
+
+	dmui::SettingDescriptor& Config::Toggle(const char* a_id, const char* a_label, const char* a_description, Accessor<bool> a_access)
+	{
+		return Add(a_id, a_label, a_description, dmui::CheckboxSettingControl{},
+			dmui::BindSetting(
+				[this, a_access] { return Read(a_access); },
+				[this, a_access](bool value) { Write(a_access, value); return value; }));
+	}
+
+	dmui::SettingDescriptor& Config::Integer(const char* a_id, const char* a_label, const char* a_description, Accessor<int> a_access, int a_min, int a_max)
+	{
+		dmui::SignedSettingControl control;
+		control.range = dmui::NumericSettingRange<int64_t>{ a_min, a_max };
+
+		return Add(a_id, a_label, a_description, std::move(control),
+			dmui::BindSetting(
+				[this, a_access] { return static_cast<int64_t>(Read(a_access)); },
+				[this, a_access](int64_t value) { Write(a_access, static_cast<int>(value)); return value; }));
+	}
+
+	dmui::SettingDescriptor& Config::Float(const char* a_id, const char* a_label, const char* a_description, Accessor<float> a_access, float a_min, float a_max)
+	{
+		dmui::DoubleSettingControl control;
+		control.range = dmui::NumericSettingRange<double>{ Widen(a_min), Widen(a_max) };
+		control.format = "%.2f";
+
+		return Add(a_id, a_label, a_description, std::move(control),
+			dmui::BindSetting(
+				[this, a_access] { return Widen(Read(a_access)); },
+				[this, a_access](double value) { Write(a_access, static_cast<float>(value)); return Widen(static_cast<float>(value)); }));
+	}
+
+	template <class E>
+	dmui::SettingDescriptor& Config::Choice(const char* a_id, const char* a_label, const char* a_description, Accessor<E> a_access, std::vector<Option<E>> a_options)
+	{
+		dmui::ChoiceSettingControl control;
+		for (const auto& option : a_options)
+			control.options.push_back({ std::string(magic_enum::enum_name(option.value)), option.label, {}, true });
+
+		return Add(a_id, a_label, a_description, std::move(control),
+			dmui::BindSetting(
+				[this, a_access] { return std::string(magic_enum::enum_name(Read(a_access))); },
+				[this, a_access, options = std::move(a_options)](std::string name) {
+					for (const auto& option : options) {
+						if (magic_enum::enum_name(option.value) == name)
+							Write(a_access, option.value);
+					}
+					return std::string(magic_enum::enum_name(Read(a_access)));
+				}));
+	}
+
+	// Path to a setting inside Values
+#define FIELD(path) [](Values& v) -> auto& { return v.path; }
+#define CERT(path) FIELD(settings.path)
+
+	Config::Config()
+	{
+		Group("general", "General");
+		Toggle("Enabled", "Path Tracing", "Replaces the game's lighting with path tracing.", FIELD(enabled));
+		Integer("Bounces", "Bounces", "Maximum indirect bounces per path.", CERT(RaytracingSettings.Bounces), 1, 8);
+		Integer("SamplesPerPixel", "Samples Per Pixel", "Paths traced per pixel each frame.", CERT(RaytracingSettings.SamplesPerPixel), 1, 16);
+		Choice<RussianRoulette>("RussianRoulette", "Russian Roulette", "Ends unimportant paths early.", CERT(RaytracingSettings.RussianRoulette), {
+			{ RussianRoulette::Disabled, "Disabled" },
+			{ RussianRoulette::Standard, "Standard" },
+			{ RussianRoulette::Enhanced, "Enhanced" } });
+		Choice<Denoiser>("Denoiser", "Denoiser", "Accumulation is for still screenshots.", CERT(GeneralSettings.Denoiser), {
+			{ Denoiser::NRD_Reblur, "NRD Reblur" },
+			{ Denoiser::NRD_Relax, "NRD Relax" },
+			{ Denoiser::Accumulation, "Accumulation" },
+			{ Denoiser::None, "None" } });
+
+		Group("lighting", "Lighting");
+		Float("Directional", "Directional Strength", "Sun and moon light.", CERT(LightingSettings.Directional), 0.0f, 20.0f);
+		Float("Point", "Point Strength", "Point and spot lights.", CERT(LightingSettings.Point), 0.0f, 20.0f);
+		Float("Emissive", "Emissive Strength", "Glowing surfaces.", CERT(LightingSettings.Emissive), 0.0f, 20.0f);
+		Float("Effect", "Effect Strength", "Effect meshes, such as fire.", CERT(LightingSettings.Effect), 0.0f, 20.0f);
+		Float("Sky", "Sky Strength", "Light from the sky.", CERT(LightingSettings.Sky), 0.0f, 20.0f);
+		Toggle("LodDimmer", "LOD Dimmer", "Dims distant lights like the game does.", CERT(LightingSettings.LodDimmer));
+
+		Group("material", "Material");
+		Float("RoughnessMin", "Roughness Min", "", CERT(MaterialSettings.Roughness.x), 0.0f, 1.0f);
+		Float("RoughnessMax", "Roughness Max", "", CERT(MaterialSettings.Roughness.y), 0.0f, 1.0f);
+		Float("MetalnessMin", "Metalness Min", "", CERT(MaterialSettings.Metalness.x), 0.0f, 1.0f);
+		Float("MetalnessMax", "Metalness Max", "", CERT(MaterialSettings.Metalness.y), 0.0f, 1.0f);
+		Choice<DiffuseBRDF>("DiffuseBRDF", "Diffuse BRDF", "", CERT(AdvancedSettings.DiffuseBRDF), {
+			{ DiffuseBRDF::Lambert, "Lambert" },
+			{ DiffuseBRDF::Burley, "Burley" },
+			{ DiffuseBRDF::OrenNayar, "Oren-Nayar" },
+			{ DiffuseBRDF::Gotanda, "Gotanda" },
+			{ DiffuseBRDF::Chan, "Chan" } });
+		Choice<HairBSDF>("HairBSDF", "Hair BSDF", "", CERT(AdvancedSettings.HairBSDF), {
+			{ HairBSDF::None, "None" },
+			{ HairBSDF::ChiangBSDF, "Chiang BSDF" },
+			{ HairBSDF::FarFieldBCSDF, "Far Field BCSDF" } });
+		Float("HairAzimuthalRoughness", "Hair Azimuthal Roughness", "Highlight width across the strands.", CERT(AdvancedSettings.HairAzimuthalRoughness), 0.05f, 1.0f)
+			.isVisible = [this] { return Read<HairBSDF>(CERT(AdvancedSettings.HairBSDF)) == HairBSDF::ChiangBSDF; };
+		Toggle("SubsurfaceScattering", "Subsurface Scattering", "Traced subsurface scattering on skin.", CERT(AdvancedSettings.SSSSettings.Enabled));
+
+		Group("restir-di", "ReSTIR DI");
+		Toggle("ReSTIRDI", "ReSTIR DI", "Reuses point and spot light samples across pixels and frames on directly visible surfaces.", CERT(ReSTIRDI.Enabled));
+		const auto restirDI = When(CERT(ReSTIRDI.Enabled));
+		Integer("ReSTIRDIMaxHistory", "Max History Length", "Higher values are smoother but react slower to lighting changes.", CERT(ReSTIRDI.MaxHistoryLength), 1, 64).isVisible = restirDI;
+		Integer("ReSTIRDISpatialSamples", "Spatial Samples", "Neighboring pixels reused each frame.", CERT(ReSTIRDI.SpatialNumSamples), 0, 8).isVisible = restirDI;
+		Float("ReSTIRDISpatialRadius", "Spatial Radius", "Reuse distance in pixels.", CERT(ReSTIRDI.SpatialSamplingRadius), 1.0f, 64.0f).isVisible = restirDI;
+		Toggle("ReSTIRDIBoilingFilter", "Boiling Filter", "Removes overly bright samples before they spread.", CERT(ReSTIRDI.EnableBoilingFilter)).isVisible = restirDI;
+		Float("ReSTIRDIBoilingFilterStrength", "Boiling Filter Strength", "", CERT(ReSTIRDI.BoilingFilterStrength), 0.0f, 1.0f).isVisible = restirDI;
+		Toggle("ReSTIRDIDiscardInvisible", "Discard Shadowed Samples", "Less noise in shadows, but darkens around shadow edges.", CERT(ReSTIRDI.DiscardInvisibleSamples)).isVisible = restirDI;
+
+		Group("restir-gi", "ReSTIR GI");
+		Toggle("ReSTIRGI", "ReSTIR GI", "Reuses indirect light samples across pixels and frames.", CERT(ReSTIRGI.Enabled));
+		const auto restirGI = When(CERT(ReSTIRGI.Enabled));
+		Choice<ReSTIRGIResamplingMode>("ReSTIRGIResampling", "Resampling", "Where samples are reused from.", CERT(ReSTIRGI.ResamplingMode), {
+			{ ReSTIRGIResamplingMode::None, "None" },
+			{ ReSTIRGIResamplingMode::Temporal, "Temporal" },
+			{ ReSTIRGIResamplingMode::Spatial, "Spatial" },
+			{ ReSTIRGIResamplingMode::TemporalAndSpatial, "Temporal and Spatial" },
+			{ ReSTIRGIResamplingMode::FusedSpatiotemporal, "Fused Spatiotemporal" } }).isVisible = restirGI;
+		Integer("ReSTIRGIMaxHistory", "Max History Length", "Higher values are smoother but react slower to lighting changes.", CERT(ReSTIRGI.MaxHistoryLength), 1, 64).isVisible = restirGI;
+		Integer("ReSTIRGIMaxAge", "Max Sample Age", "Frames a sample can be reused for before it is dropped.", CERT(ReSTIRGI.MaxReservoirAge), 1, 255).isVisible = restirGI;
+		Integer("ReSTIRGISpatialSamples", "Spatial Samples", "Neighboring pixels reused each frame.", CERT(ReSTIRGI.SpatialNumSamples), 0, 8).isVisible = restirGI;
+		Float("ReSTIRGISpatialRadius", "Spatial Radius", "Reuse distance in pixels.", CERT(ReSTIRGI.SpatialSamplingRadius), 1.0f, 64.0f).isVisible = restirGI;
+		Toggle("ReSTIRGIBoilingFilter", "Boiling Filter", "Removes overly bright samples before they spread.", CERT(ReSTIRGI.EnableBoilingFilter)).isVisible = restirGI;
+		Float("ReSTIRGIBoilingFilterStrength", "Boiling Filter Strength", "", CERT(ReSTIRGI.BoilingFilterStrength), 0.0f, 1.0f).isVisible = restirGI;
+		Toggle("ReSTIRGIFinalVisibility", "Final Visibility", "Traces a ray to the selected sample. Without it, light leaks around corners.", CERT(ReSTIRGI.EnableFinalVisibility)).isVisible = restirGI;
+		Toggle("ReSTIRGIFinalMIS", "Final MIS", "Sharper but noisier reflections on glossy surfaces.", CERT(ReSTIRGI.EnableFinalMIS)).isVisible = restirGI;
+
+		Group("advanced", "Advanced");
+		Toggle("SHaRC", "SHaRC", "Radiance cache for the later bounces.", CERT(SHaRCSettings.Enabled));
+		Toggle("StablePlanes", "Stable Planes", "Separates mirror reflections and refractions for the denoiser.", CERT(AdvancedSettings.StablePlanes));
+		Float("TexLODBias", "Texture LOD Bias", "", CERT(AdvancedSettings.TexLODBias), -4.0f, 4.0f);
+		Float("WaterAbsorptionScale", "Water Absorption Scale", "", CERT(WaterSettings.AbsorptionScale), 0.01f, 10.0f);
+		Choice<PTCullMode>("RasterCull", "Raster Cull", "Skips the raster draws path tracing replaces.", CERT(ExperimentalSettings.PathTracingCull), {
+			{ PTCullMode::Disabled, "Disabled" },
+			{ PTCullMode::Enabled, "Enabled" },
+			{ PTCullMode::Full, "Full" } });
+		Choice<GodrayMode>("Godrays", "Volumetric Lighting", "Godrays under Raster Cull. Shadowed draws the sun shadows they need.", FIELD(godrays), {
+			{ GodrayMode::Disabled, "Disabled" },
+			{ GodrayMode::Unshadowed, "Unshadowed" },
+			{ GodrayMode::Shadowed, "Shadowed" } })
+			.isVisible = [this] { return Read<PTCullMode>(CERT(ExperimentalSettings.PathTracingCull)) != PTCullMode::Disabled; };
+		Toggle("DebugMarkers", "Debug Markers", "GPU markers for captures.", CERT(DebugSettings.Markers));
+	}
+
+#undef CERT
+#undef FIELD
+
+	void Config::Load()
+	{
+		nlohmann::json json = nlohmann::json::object();
+		if (std::ifstream file(kPath); file) {
+			json = nlohmann::json::parse(file, nullptr, false);
+			if (!json.is_object()) {
+				logger::error("[Standalone] {} is not valid JSON, using the defaults", kPath);
+				json = nlohmann::json::object();
+			}
+		} else {
+			logger::info("[Standalone] {} not found, using the defaults", kPath);
+		}
+
+		for (auto& group : m_Groups) {
+			for (auto& setting : group.settings) {
+				auto value = setting.defaultValue;
+				if (const auto it = json.find(setting.id); it != json.end()) {
+					if (auto loaded = FromJson(setting, *it))
+						value = std::move(*loaded);
+					else
+						logger::warn("[Standalone] {} has an invalid value, using the default", setting.id);
+				}
+				m_Saved[setting.id] = setting.binding.set(std::move(value));
+			}
+		}
+	}
+
+	bool Config::Save()
+	{
+		nlohmann::json json = nlohmann::json::object();
+		std::map<std::string, dmui::SettingValue> saved;
+		for (const auto& group : m_Groups) {
+			for (const auto& setting : group.settings) {
+				auto value = setting.binding.get();
+				json[setting.id] = ToJson(value);
+				saved[setting.id] = std::move(value);
+			}
+		}
+
+		std::ofstream file(kPath, std::ios::trunc);
+		file << json.dump(4) << '\n';
+		file.close();
+		if (!file) {
+			logger::error("[Standalone] Could not write {}", kPath);
+			return false;
+		}
+
+		m_Saved = std::move(saved);
+		return true;
+	}
+
+	Config::Values Config::Snapshot()
+	{
+		Values values;
+		{
+			std::scoped_lock lock(m_Mutex);
+			values = m_Values;
+		}
+
+		auto& settings = values.settings;
+		for (auto* range : { &settings.MaterialSettings.Roughness, &settings.MaterialSettings.Metalness }) {
+			if (range->x > range->y)
+				std::swap(range->x, range->y);
+		}
+		settings.ExperimentalSettings.GodrayShadows = values.godrays == GodrayMode::Shadowed;
+
+		// Nothing may be culled from the raster scene while path tracing is off
+		if (!values.enabled) {
+			settings.Enabled = false;
+			settings.ExperimentalSettings.PathTracingCull = PTCullMode::Disabled;
+		}
+		return values;
+	}
+}

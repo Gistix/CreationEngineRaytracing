@@ -132,6 +132,13 @@ if(BUILD_SKYRIM)
 		${CommonLibTarget}
 	)
 elseif(BUILD_FALLOUT4)
+	target_include_directories(
+		${PROJECT_NAME}
+		SYSTEM
+		PRIVATE
+		${CommonLibFullPath}/lib/dearmoddingui-api/include
+	)
+
 	target_link_libraries(
 		${PROJECT_NAME}
 		PUBLIC
