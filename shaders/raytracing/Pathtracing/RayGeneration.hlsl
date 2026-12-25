@@ -1201,7 +1201,7 @@ void Main()
 
 #   if RUSSIAN_ROULETTE == 1
             const float rrVal = 1.0f - min(1.0f, Color::RGBToLuminance(throughputColor));              
-            const float rrProb = allowRoulette ? min(rrVal, 0.95f) : 0.0f;
+            const float rrProb = allowRoulette && j > 0 ? min(rrVal, 0.95f) : 0.0f;
 
             if (Random(randomSeed) < rrProb)
                 break;
