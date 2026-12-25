@@ -40,6 +40,9 @@ namespace Standalone
 		void UpdateFeatureData();
 		void Trace();
 
+		// The game streams the currents of the cells around the player into one texture
+		void CopyWaterFlowMap();
+
 		// The game's screen space effects run after the composite, path tracing already includes them
 		void SuppressAmbientOcclusion(bool a_suppress);
 		void ClearReflectionMask();
@@ -65,6 +68,8 @@ namespace Standalone
 		// This frame is reconstructed, and the last one was
 		bool m_Reconstructed = false;
 		bool m_HistoryValid = false;
+
+		bool m_FlowMapWarned = false;
 
 		// The game's setting while it is replaced
 		std::optional<bool> m_AmbientOcclusion;

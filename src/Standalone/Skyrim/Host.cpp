@@ -310,6 +310,25 @@ namespace Standalone
 		::UpdateFeatureData(&data, sizeof(data));
 	}
 
+	void Host::CopyWaterFlowMap()
+	{
+		// Created with the first cell that has flowing water
+		static const REL::Relocation<RE::NiPointer<RE::NiSourceTexture>*> flowMap{ REL::RelocationID(527694, 414616) };
+		const auto* source = flowMap->get();
+		if (!source || !source->rendererTexture || !source->rendererTexture->texture)
+			return;
+
+		auto* texture = reinterpret_cast<ID3D11Texture2D*>(source->rendererTexture->texture);
+		const auto from = Describe(texture);
+		const auto to = Describe(m_WaterFlowMap.texture.get());
+		if (from.Width != to.Width || from.Height != to.Height || from.Format != to.Format || from.MipLevels != to.MipLevels) {
+			if (!std::exchange(m_FlowMapWarned, true))
+				logger::warn("[Standalone] The game's water flow map is {}x{} with format {}, water will not flow", from.Width, from.Height, static_cast<uint32_t>(from.Format));
+			return;
+		}
+		m_Context11->CopyResource(m_WaterFlowMap.texture.get(), texture);
+	}
+
 	void Host::Trace()
 	{
 		if (m_Reconstructing) {
@@ -323,6 +342,7 @@ namespace Standalone
 
 		if (auto* cube = SkyCube::GetSRV())
 			ProjectSky(cube);
+		CopyWaterFlowMap();
 
 		RunOnD3D12([] {
 			::Execute();
