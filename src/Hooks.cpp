@@ -831,6 +831,29 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	// Loads more mips into a texture. During loading screens it swaps the D3D11 texture right here instead of queueing
+	// a deferred copy, and releases the old one itself: NG/AE inline UnregisterD3DTexture, OG calls it before the swap.
+	struct BSGraphics_UpgradeTexture
+	{
+		static constexpr REL::VariantID ID{ 415185, 2277289 };
+
+		static void thunk(RE::BSGraphics::Texture* a_texture, const void* a_data, std::uint32_t a_size, std::uint32_t a_mipLevel)
+		{
+			if (!a_texture || !Renderer::GetSingleton()->IsInitialized())
+				return func(a_texture, a_data, a_size, a_mipLevel);
+
+			// Held so its address can't be reused before the release below
+			winrt::com_ptr<ID3D11Texture2D> previous;
+			previous.copy_from(reinterpret_cast<ID3D11Texture2D*>(a_texture->texture));
+
+			func(a_texture, a_data, a_size, a_mipLevel);
+
+			if (previous && reinterpret_cast<ID3D11Texture2D*>(a_texture->texture) != previous.get())
+				Scene::GetSingleton()->GetSceneGraph()->ReleaseTexture(previous.get());
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
 #endif
 
 	// Sets up the pass technique, then renders it. Returning false also skips the
@@ -1119,6 +1142,7 @@ namespace Hooks
 		}
 
 		stl::detour_thunk<BSGraphics_RemoveTextureMemory>(RE::ID::BSGraphics::UnregisterD3DTexture);
+		stl::detour_thunk<BSGraphics_UpgradeTexture>(BSGraphics_UpgradeTexture::ID);
 
 		// Material texture loads
 		stl::detour_thunk<BSLightingShaderMaterialBase_LoadTextureSet>(RE::ID::BSLightingShaderMaterialBase::LoadTextureSet);

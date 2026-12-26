@@ -31,7 +31,6 @@ MaterialTexture::~MaterialTexture()
 
 void MaterialTexture::UnregisterLocked()
 {
-	// Already removed if the resource was released
 	auto it = s_Registry.find(sourceResource);
 	if (it == s_Registry.end())
 		return;
@@ -52,8 +51,6 @@ void MaterialTexture::OnResourceReleased(ID3D11Texture2D* a_resource)
 
 	for (auto* texture : it->second)
 		texture->owner->MarkTexturesDirty();
-
-	s_Registry.erase(it);
 }
 
 bool MaterialTexture::Update(MaterialBase* a_owner, RE::NiTexture* a_sourceTexture, const eastl::shared_ptr<DescriptorHandle>& a_defaultDescriptor, TextureType a_type)
