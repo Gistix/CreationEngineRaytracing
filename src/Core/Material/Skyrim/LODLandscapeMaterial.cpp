@@ -42,6 +42,8 @@ void LODLandscapeMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)
 	if (m_ParentNormalTexture.Update(lodMaterial->parentNormalTexture, renderer->GetNormalTextureDescriptor()))
 		lodData->ParentNormalTexture = m_ParentNormalTexture.texture.GetDescriptorIndex();
 
-	if (m_NoiseTexture.Update(lodMaterial->landscapeNoiseTexture, renderer->GetBlackTextureDescriptor()))
+	if (m_NoiseTexture.Update(lodMaterial->landscapeNoiseTexture, renderer->GetBlackTextureDescriptor())) {
 		lodData->NoiseTexture = m_NoiseTexture.texture.GetDescriptorIndex();
+		lodData->NoiseLODBias = m_NoiseTexture.texture.GetLODBias();
+	}
 }

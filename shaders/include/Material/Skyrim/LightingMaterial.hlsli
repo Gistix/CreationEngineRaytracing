@@ -18,12 +18,27 @@
 #include "interop/Material/Skyrim/EyeMaterialData.hlsli"
 #include "interop/Material/Skyrim/ParallaxMaterialData.hlsli"
 #include "interop/Material/Skyrim/ParallaxOccMaterialData.hlsli"
+#include "interop/Material/Skyrim/LODLandscapeMaterialData.hlsli"
 #include "include/Wetness.hlsli"
 #include "include/Common/Triplanar.hlsli"
 #include "include/Common/ExtendedMaterials.hlsli"
 
 #include "include/Material/Common.hlsli"
 #include "include/Material/Skyrim/Common.hlsli"
+
+// The game darkens distant land with a tiled noise, less so where it is bright like snow
+float GetLODLandNoiseMultiplier(float3 color, uint materialOffset, float2 texCoord, float sizelessMipLevel)
+{
+    LODLandscapeMaterialDataExtra lodLand = Materials[0].Load<LODLandscapeMaterialDataExtra>(materialOffset + kLightingSize);
+    Texture2D noiseTexture = Textures[NonUniformResourceIndex(lodLand.NoiseTexture)];
+
+    const float kTiling = 3.0f;
+    const float noiseMip = sizelessMipLevel + lodLand.NoiseLODBias + log2(kTiling);
+    const float noise = noiseTexture.SampleLevel(DefaultSampler, texCoord * kTiling, noiseMip).x;
+
+    const float blend = 0.8f * smoothstep(0.4f, 1.0f, dot(color, 0.55f));
+    return 0.8333333f * lerp(noise, 0.37f, blend) + 0.37f;
+}
 
 void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vertexColor, in float3 normalWS, in float3 tangentWS, in float3 bitangentWS, in Mesh mesh, Properties props, float4 boneRotation, float3 viewDir, float dist)
 {
@@ -348,6 +363,9 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         [branch]
         if (props.ShaderFlags & ShaderFlags::kLODLandscape)
         {
+            if (material.Feature == Feature::kLODLandNoise)
+                albedo *= GetLODLandNoiseMultiplier(albedo, mesh.GetMaterialOffset(), texCoord0, mipLevel - material.TexLODBias);
+
             albedo = pow(albedo, Features.LODBlending.LODTerrainGamma) * Features.LODBlending.LODTerrainBrightness;
 
         }

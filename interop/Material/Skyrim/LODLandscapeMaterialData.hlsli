@@ -12,6 +12,8 @@ INTEROP_STRUCT(LODLandscapeMaterialDataExtra, 4)
     half TexOffsetX;
     half TexOffsetY;
     half TexFade;
+    half NoiseLODBias;
+    half Pad;
 };
 VALIDATE_ALIGNMENT(LODLandscapeMaterialDataExtra, 4);
 
@@ -23,6 +25,8 @@ INTEROP_STRUCT(LODLandscapeMaterialData : LightingMaterialData, 4)
     half TexOffsetX;
     half TexOffsetY;
     half TexFade;
+    half NoiseLODBias;
+    half Pad;
 };
 VALIDATE_ALIGNMENT(LODLandscapeMaterialData, 4);
 VALIDATE_SIZE(LODLandscapeMaterialData, sizeof(LightingMaterialData) + sizeof(LODLandscapeMaterialDataExtra));
