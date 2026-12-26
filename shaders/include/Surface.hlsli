@@ -67,6 +67,11 @@ struct Surface
 #endif
 
     float MipLevel;
+#if defined(RASTER)
+    // Screen space derivatives of the material's texture coordinates
+    float2 TexCoordDdx;
+    float2 TexCoordDdy;
+#endif
     float PositionError;
 #if USE_SIA_INTERPOLATION
     float SIAOffset; // NVIDIA SIA safe spawn offset distance
@@ -135,5 +140,14 @@ struct BRDFContext {
         return ret; 
     }   
 };
+
+float4 SampleMaterial(Texture2D<float4> materialTexture, SamplerState materialSampler, float2 texCoord, Surface surface)
+{
+#if defined(RASTER)
+    return materialTexture.SampleGrad(materialSampler, texCoord, surface.TexCoordDdx, surface.TexCoordDdy);
+#else
+    return materialTexture.SampleLevel(materialSampler, texCoord, surface.MipLevel);
+#endif
+}
 
 #endif // SURFACE_HLSL

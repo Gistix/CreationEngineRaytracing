@@ -252,6 +252,7 @@ eastl::shared_ptr<DescriptorHandle> TextureManager::GetDescriptor(ID3D11Resource
 		auto& textureDesc = nvrhi::TextureDesc()
 			.setWidth(static_cast<uint32_t>(nativeTexDesc.Width))
 			.setHeight(nativeTexDesc.Height)
+			.setMipLevels(nativeTexDesc.MipLevels)
 			.setFormat(format)
 			.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource)
 			.setDebugName("Shared Texture [?]");

@@ -20,13 +20,13 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
     LightingMaterialData material = Materials[0].Load<LightingMaterialData>(mesh.GetMaterialOffset());
 
     Texture2D diffuseTexture = Textures[NonUniformResourceIndex(material.DiffuseTexture)];
-    float4 diffuse = diffuseTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel);
+    float4 diffuse = SampleMaterial(diffuseTexture, DefaultSampler, texCoord0, surface);
 
     Texture2D normalTexture = Textures[NonUniformResourceIndex(material.NormalTexture)];
-    float3 normalMap = normalTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel).xyz;
+    float3 normalMap = SampleMaterial(normalTexture, DefaultSampler, texCoord0, surface).xyz;
 
     Texture2D specMaskTexture = Textures[NonUniformResourceIndex(material.SmoothnessSpecMaskTexture)];
-    float4 specMask = specMaskTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel);
+    float4 specMask = SampleMaterial(specMaskTexture, DefaultSampler, texCoord0, surface);
 
     surface.Albedo = diffuse.xyz * pow(saturate(vertexColor.xyz), 2.2f);
 
@@ -161,7 +161,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         if ((props.ShaderFlags & ShaderFlags::kGlowMap) && !(props.AlphaFlags & AlphaFlags::Blend))
         {
             const GlowmapMaterialDataExtra flowData = Materials[0].Load<GlowmapMaterialDataExtra>(mesh.GetMaterialOffset() + kLightingSize);
-            const float3 flow = Textures[NonUniformResourceIndex(flowData.GlowTexture)].SampleLevel(DefaultSampler, texCoord0, surface.MipLevel).xyz * 2.0f - 1.0f;
+            const float3 flow = SampleMaterial(Textures[NonUniformResourceIndex(flowData.GlowTexture)], DefaultSampler, texCoord0, surface).xyz * 2.0f - 1.0f;
 
             float3 strand = flow.x * tangentWS + flow.y * bitangentWS + flow.z * normalWS;
             strand -= surface.Normal * dot(strand, surface.Normal);
@@ -189,7 +189,7 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         {
             GlowmapMaterialDataExtra glowData = Materials[0].Load<GlowmapMaterialDataExtra>(mesh.GetMaterialOffset() + kLightingSize);
             Texture2D glowTexture = Textures[NonUniformResourceIndex(glowData.GlowTexture)];
-            surface.Emissive *= glowTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel).rgb;
+            surface.Emissive *= SampleMaterial(glowTexture, DefaultSampler, texCoord0, surface).rgb;
         }
     }
 

@@ -16,6 +16,19 @@ float4 BlendLandTexture(uint16_t textureIndex, float2 texcoord, float weight, fl
     }
 }
 
+float4 BlendLandTexture(uint16_t textureIndex, float2 texcoord, float weight, Surface surface)
+{
+    if (weight > LAND_MIN_WEIGHT)
+    {
+        Texture2D texture = Textures[NonUniformResourceIndex(textureIndex)];
+        return SampleMaterial(texture, DefaultSampler, texcoord, surface) * weight;
+    }
+    else
+    {
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+}
+
 void MaterialAlpha(Properties props, float alpha, float materialAlpha, float vertexAlpha, inout Surface surface)
 {
     [branch]

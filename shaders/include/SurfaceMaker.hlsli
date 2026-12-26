@@ -297,6 +297,10 @@ struct SurfaceMaker
         surface.FaceNormal = normalWS;
 
         surface.MipLevel = 0;
+#if defined(RASTER)
+        surface.TexCoordDdx = ddx(texCoord0);
+        surface.TexCoordDdy = ddy(texCoord0);
+#endif
         surface.PositionError = max(abs(position.x), max(abs(position.y), abs(position.z)));
 #if USE_SIA_INTERPOLATION
         surface.SIAOffset = 0.0f; // No SIA data available in raster path

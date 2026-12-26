@@ -14,8 +14,6 @@
 
 void LandMaterial(inout Surface surface, in float2 texCoord0, in float4 vertexColor, float3 normalWS, float3 tangentWS, float3 bitangentWS, float4 landBlend0, float4 landBlend1, in Mesh mesh, float3 viewDir, float dist)
 {
-    const float mipLevel = surface.MipLevel;
-    
     LandscapeMaterialData material = Materials[0].Load<LandscapeMaterialData>(mesh.GetMaterialOffset());
 
     uint16_t diffTex0 = NonUniformResourceIndex(material.DiffuseTexture);
@@ -38,23 +36,23 @@ void LandMaterial(inout Surface surface, in float2 texCoord0, in float4 vertexCo
     landBlend0 /= totalWeight;
 
     float3 blendedAlbedo =
-        BlendLandTexture(diffTex0, texCoord0, landBlend0.x, mipLevel).xyz +
-        BlendLandTexture(diffTex1, texCoord0, landBlend0.y, mipLevel).xyz +
-        BlendLandTexture(diffTex2, texCoord0, landBlend0.z, mipLevel).xyz +
-        BlendLandTexture(diffTex3, texCoord0, landBlend0.w, mipLevel).xyz;
+        BlendLandTexture(diffTex0, texCoord0, landBlend0.x, surface).xyz +
+        BlendLandTexture(diffTex1, texCoord0, landBlend0.y, surface).xyz +
+        BlendLandTexture(diffTex2, texCoord0, landBlend0.z, surface).xyz +
+        BlendLandTexture(diffTex3, texCoord0, landBlend0.w, surface).xyz;
        
     
     float2 blendedNormal =
-        BlendLandTexture(normalTex0, texCoord0, landBlend0.x, mipLevel).xy +
-        BlendLandTexture(normalTex1, texCoord0, landBlend0.y, mipLevel).xy +
-        BlendLandTexture(normalTex2, texCoord0, landBlend0.z, mipLevel).xy +
-        BlendLandTexture(normalTex3, texCoord0, landBlend0.w, mipLevel).xy;
+        BlendLandTexture(normalTex0, texCoord0, landBlend0.x, surface).xy +
+        BlendLandTexture(normalTex1, texCoord0, landBlend0.y, surface).xy +
+        BlendLandTexture(normalTex2, texCoord0, landBlend0.z, surface).xy +
+        BlendLandTexture(normalTex3, texCoord0, landBlend0.w, surface).xy;
     
     float blendedSmoothness =
-        BlendLandTexture(smoothSpecTex0, texCoord0, landBlend0.x, mipLevel).y +
-        BlendLandTexture(smoothSpecTex1, texCoord0, landBlend0.y, mipLevel).y +
-        BlendLandTexture(smoothSpecTex2, texCoord0, landBlend0.z, mipLevel).y +
-        BlendLandTexture(smoothSpecTex3, texCoord0, landBlend0.w, mipLevel).y;
+        BlendLandTexture(smoothSpecTex0, texCoord0, landBlend0.x, surface).y +
+        BlendLandTexture(smoothSpecTex1, texCoord0, landBlend0.y, surface).y +
+        BlendLandTexture(smoothSpecTex2, texCoord0, landBlend0.z, surface).y +
+        BlendLandTexture(smoothSpecTex3, texCoord0, landBlend0.w, surface).y;
 
     surface.Albedo = blendedAlbedo;
      
