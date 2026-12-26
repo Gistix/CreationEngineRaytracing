@@ -34,6 +34,7 @@
 #include "Core/Material/Fallout4/LODLandscapeMaterial.h"
 #include "Core/Material/Fallout4/EffectMaterial.h"
 #include "Core/Material/Fallout4/WaterMaterial.h"
+#include "Core/Material/Fallout4/GrassMaterial.h"
 #endif
 #include "Renderer.h"
 #include "Scene.h"
@@ -118,14 +119,11 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 	constexpr uint64_t offset = MaterialAllocator::INVALID_OFFSET;
 
 	auto type = shaderMaterial->GetType();
-#if defined(SKYRIM)
 	if (shaderProperty && shaderProperty->GetRTTI() == Constants::rtti::BSGrassShaderProperty.get())
 	{
 		material = eastl::make_shared<GrassMaterial>(shaderMaterial, offset);
 	}
-	else
-#endif
-	if (type == Type::kLighting) 
+	else if (type == Type::kLighting)
 	{
 #if defined(SKYRIM)
 		if (typeid(*shaderMaterial) == typeid(BSLightingShaderMaterialPBRLandscape))

@@ -34,7 +34,10 @@ public:
 	// Only reads cached group data and global game state: the source shape may already be destroyed.
 	struct WindFrame
 	{
-		float strength;
+		float strength;            // Scales the periodic sway
+		float offset = 0.0f;       // Constant lean
+		float frequency = 0.4f;
+		float2 direction = {};     // Fallout 4: direction in the shape's model space
 		float timerScale;
 		RE::NiPoint3 cameraPosition;
 		float maxDistance;
@@ -44,6 +47,9 @@ public:
 	static WindFrame GetWindFrame();
 
 	void UpdateWind(const WindFrame& a_frame);
+
+	// Called per frame by the scene graph, Update only runs once
+	using BaseMesh::UpdateMaterial;
 
 	bool IsUpdatable() const override { return m_WindPositionBuffer != nullptr; }
 	uint32_t GetDynamicIndex() const override { return m_WindPositionBuffer ? m_DynamicDescriptor.Get() : 0u; }
@@ -74,6 +80,10 @@ private:
 
 	// Inverse shape-local transform (recovers vanilla InstanceData1.xy from the pool transforms).
 	float3x4 m_InverseShapeLocal = Constants::kIdentityTransform;
+
+	// Model space X and Y axes in instance pool space, Fallout 4's wind direction changes at runtime.
+	float3 m_WindAxisX = float3(1.0f, 0.0f, 0.0f);
+	float3 m_WindAxisY = float3(0.0f, 1.0f, 0.0f);
 
 	// Cached at creation from the source shape (constant for the group): grass type wave period and the wind
 	// direction in instance pool space.

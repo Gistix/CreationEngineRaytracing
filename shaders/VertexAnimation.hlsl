@@ -4,6 +4,8 @@
 #include "include/WaveSize.hlsli"
 #include "include/Vulkan.hlsli"
 
+VK_PUSH_CONSTANT ConstantBuffer<GrassWindConstants> PC : register(b0);
+
 StructuredBuffer<VertexAnimationData> AnimationData : register(t0);
 StructuredBuffer<GrassWindData> GrassData           : register(t1);
 // Per-instance blade transforms of merged grass groups (shape-local * instance).
@@ -146,9 +148,9 @@ void Main(uint2 DTid : SV_DispatchThreadID)
 }
 
 // Matches CS Common/GrassInstance.hlsli WindScalar (vanilla grass sway per instance).
-float GrassWindScalar(float2 instanceXY, float timer)
+float GrassWindScalar(float2 instanceXY, float timer, float frequency)
 {
-	const float phase = 0.4f * ((instanceXY.x + instanceXY.y) * -0.0078125f + timer);
+	const float phase = frequency * ((instanceXY.x + instanceXY.y) * -0.0078125f + timer);
 	float sine, cosine;
 	sincos(phase, sine, cosine);
 	const float PI = 3.14159265f;
@@ -171,9 +173,9 @@ float3x3 Inverse3x3(float3x3 m)
 // current and previous wind timers, written in blade space.
 WAVE_SIZE(32)
 [numthreads(64, 1, 1)]
-void GrassMain(uint2 DTid : SV_DispatchThreadID)
+void GrassMain(uint3 DTid : SV_DispatchThreadID)
 {
-	const GrassWindData data = GrassData[DTid.y];
+	const GrassWindData data = GrassData[PC.GroupIndex];
 
 	const uint total = data.InstanceCount * data.VertexCount;
 	if (DTid.x >= total)
@@ -201,7 +203,11 @@ void GrassMain(uint2 DTid : SV_DispatchThreadID)
 	}
 
 	// Vanilla weights the sway by the squared vertex color alpha.
+#if defined(FALLOUT4)
+	float colorAlpha = 0.0f;  // No sway without vertex colors
+#else
 	float colorAlpha = 1.0f;
+#endif
 	if (vertexDesc.HasFlag(VertexFlags::Colors))
 	{
 		const uint colorOffset = vertexOffset + vertexDesc.GetAttributeOffset(VertexAttribute::Color);
@@ -217,10 +223,10 @@ void GrassMain(uint2 DTid : SV_DispatchThreadID)
 
 	// Bring the wind direction back into blade space so the pool transform reproduces the vanilla offset.
 	const float3 windBlade = mul(Inverse3x3((float3x3)xf), data.Wind.xyz);
-	const float weight = data.Wind.w * 0.5f * colorAlpha * colorAlpha;
+	const float weight = 0.5f * colorAlpha * colorAlpha;
 
-	const float current = weight * GrassWindScalar(instanceXY, data.Timers.x);
-	const float previous = weight * GrassWindScalar(instanceXY, data.Timers.y);
+	const float current = weight * (data.Wind.w * GrassWindScalar(instanceXY, data.Timers.x, data.Timers.z) + data.Timers.w);
+	const float previous = weight * (data.Wind.w * GrassWindScalar(instanceXY, data.Timers.y, data.Timers.z) + data.Timers.w);
 
 	const float3 swayed = position + windBlade * current;
 

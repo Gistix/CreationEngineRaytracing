@@ -71,12 +71,20 @@ INTEROP_STRUCT(GrassWindData, 4)
 	// Wind displacement direction (vanilla WindVector.xy, z = 0) taken through the shape-local rotation/scale,
 	// i.e. the space the instance transform pool outputs. w = wind strength (WindVector.z).
 	float4 Wind;
-	// x = WindTimer, y = PreviousWindTimer.
+	// x = WindTimer, y = PreviousWindTimer, z = wave frequency, w = constant lean added to the wave.
 	float4 Timers;
 	// Inverse shape-local transform: recovers the instance origin (InstanceData1.xy) from the pool transform.
 	INTEROP_ROW_MAJOR(float3x4) InverseShapeLocal;
 };
 VALIDATE_ALIGNMENT(GrassWindData, 4);
 VALIDATE_SIZE(GrassWindData, 128);
+
+// Every grass group has its own dispatch, sized to its vertices.
+INTEROP_STRUCT(GrassWindConstants, 4)
+{
+	uint GroupIndex;
+};
+VALIDATE_ALIGNMENT(GrassWindConstants, 4);
+VALIDATE_SIZE(GrassWindConstants, 4);
 
 #endif

@@ -60,6 +60,10 @@ MergedInstanceMesh::MergedInstanceMesh(
 		return;
 
 	m_VertexDesc = rendererData->vertexDesc;
+#if defined(FALLOUT4)
+	// The shape's constructor stores the instance stride in the position offset bits, positions are always at 0
+	m_VertexDesc.desc &= ~0xF0ull;
+#endif
 
 	m_IndexBuffer = CreateIndexBuffer(rendererData);
 	m_VertexBuffer = CreateVertexBuffer(rendererData);
@@ -225,9 +229,9 @@ bool MergedInstanceMesh::CreateGroupGeometry(RE::BSTriShape* a_sourceShape, uint
 
 	// Wind inputs that depend on the source shape are fixed for the group's lifetime; cache them so the
 	// per-frame update never dereferences the shape (it can be destroyed before the group is retired).
-#if defined(SKYRIM)
 	m_WavePeriod = Util::Adapter::GetGrassWavePeriod(Util::Adapter::GetGeometryRuntimeData(a_sourceShape).shaderProperty);
 
+#if defined(SKYRIM)
 	// Vanilla WindVector.xy: world +Y in the shape's model space (inverse world rotation), z dropped.
 	const auto& world = a_sourceShape->world;
 	RE::NiPoint3 windDirection = world.rotate.Transpose() * RE::NiPoint3(0.0f, 1.0f, 0.0f);
@@ -238,6 +242,10 @@ bool MergedInstanceMesh::CreateGroupGeometry(RE::BSTriShape* a_sourceShape, uint
 	const auto& local = a_sourceShape->local;
 	const RE::NiPoint3 windPool = (local.rotate * windDirection) * local.scale;
 	m_WindDirection = float3(windPool.x, windPool.y, windPool.z);
+#elif defined(FALLOUT4)
+	const auto shapeLocal = Util::Math::GetXMFromNiTransform(a_sourceShape->local);
+	XMStoreFloat3(&m_WindAxisX, XMVector3TransformNormal(g_XMIdentityR0, shapeLocal));
+	XMStoreFloat3(&m_WindAxisY, XMVector3TransformNormal(g_XMIdentityR1, shapeLocal));
 #endif
 	return true;
 }
@@ -262,18 +270,25 @@ MergedInstanceMesh::WindFrame MergedInstanceMesh::GetWindFrame()
 	WindFrame frame{};
 #if defined(SKYRIM)
 	Util::Adapter::GetGrassWindParams(frame.strength, frame.timerScale);
+#elif defined(FALLOUT4)
+	// Vanilla sway: (wave + 1) * (max - min) / 2 + min
+	const auto wind = Util::Adapter::GetGrassWindParams();
+	frame.strength = (wind.speedMax - wind.speedMin) * 0.5f;
+	frame.offset = (wind.speedMax + wind.speedMin) * 0.5f;
+	frame.frequency = wind.frequency;
+	frame.direction = float2(std::cos(wind.angle), std::sin(wind.angle));
+	frame.timerScale = wind.timerScale;
+#endif
 	frame.cameraPosition = Util::Adapter::GetCameraEyePosition();
 
 	// Raster fades grass out past fGrassStartFadeDistance + fGrassFadeRange.
 	const auto& iniSettings = Scene::GetSingleton()->m_INISettings;
 	frame.maxDistance = iniSettings.grassStartFadeDistance + iniSettings.grassFadeRange;
-#endif
 	return frame;
 }
 
-void MergedInstanceMesh::UpdateWind([[maybe_unused]] const WindFrame& a_frame)
+void MergedInstanceMesh::UpdateWind(const WindFrame& a_frame)
 {
-#if defined(SKYRIM)
 	if (!m_WindPositionBuffer)
 		return;
 
@@ -285,8 +300,8 @@ void MergedInstanceMesh::UpdateWind([[maybe_unused]] const WindFrame& a_frame)
 	const float windTimer = a_frame.timerScale * m_WavePeriod;
 
 	// Skip the wind (and the refit) beyond the grass fade distance.
-	const float boundDistance = a_frame.cameraPosition.GetDistance(m_WorldBound.center) - m_WorldBound.radius;
-	const bool inRange = windStrength > 0.0f && boundDistance < a_frame.maxDistance;
+	const float boundDistance = a_frame.cameraPosition.GetDistance(m_WorldBound.center) - Util::Adapter::GetNiBoundRadius(m_WorldBound);
+	const bool inRange = (windStrength > 0.0f || a_frame.offset > 0.0f) && boundDistance < a_frame.maxDistance;
 
 	// Leaving range still needs one evaluation (zero wind) so the positions settle back to the rest pose.
 	if (!inRange && !m_WindActive && !m_NeedsWindInit)
@@ -312,14 +327,17 @@ void MergedInstanceMesh::UpdateWind([[maybe_unused]] const WindFrame& a_frame)
 	const uint64_t vertexDescRaw = GetVertexDescRaw();
 	std::memcpy(&data.VertexDesc, &vertexDescRaw, sizeof(uint64_t));
 
+#if defined(FALLOUT4)
+	m_WindDirection = m_WindAxisX * a_frame.direction.x + m_WindAxisY * a_frame.direction.y;
+#endif
+
 	data.Wind = float4(m_WindDirection.x, m_WindDirection.y, m_WindDirection.z, inRange ? windStrength : 0.0f);
-	data.Timers = float4(windTimer, inRange ? prevTimer : windTimer, 0.0f, 0.0f);
+	data.Timers = float4(windTimer, inRange ? prevTimer : windTimer, a_frame.frequency, inRange ? a_frame.offset : 0.0f);
 	data.InverseShapeLocal = m_InverseShapeLocal;
 
 	animationPass->QueueGrassUpdate(this, data);
 
 	MarkDirty(DirtyFlags::Vertex);
-#endif
 }
 
 void MergedInstanceMesh::CollectOwnedBuffers(OwnedBufferStats& stats) const

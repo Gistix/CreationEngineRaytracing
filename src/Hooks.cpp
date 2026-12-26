@@ -606,6 +606,59 @@ namespace Hooks
 	};
 
 #elif defined(FALLOUT4)
+	struct BSMultiStreamInstanceTriShape_RemoveGroup
+	{
+		static constexpr REL::ID ID{ 818865, 2275773 };
+
+		static void thunk(RE::BSMultiStreamInstanceTriShape* a_geometry, uint32_t a_index)
+		{
+			if (a_geometry && a_index < a_geometry->instanceGroups.size())
+				Scene::GetSingleton()->GetSceneGraph()->RemoveGrassGroup(a_geometry, a_geometry->instanceGroups[a_index]);
+
+			func(a_geometry, a_index);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	// Drains the queue of grass groups made by loading threads, on the main thread (BGSGrassManager::ProcessAttachQueue)
+	struct BSMultiStreamInstanceTriShape_AttachQueuedGroups
+	{
+		static constexpr REL::ID ID{ 218084, 2275777 };
+
+		using Task = RE::BSMultiStreamInstanceTriShape::GroupAttachTask;
+
+		struct Queue
+		{
+			RE::BSTArray<Task> tasks;  // 00
+			volatile long      lock;   // 18 - non-reentrant spin lock
+		};
+		static_assert(offsetof(Queue, lock) == 0x18);
+
+		static void thunk()
+		{
+			static REL::Relocation<Queue*> queue{ REL::ID{ 883450, 2704264 } };
+
+			// The original takes the lock again, so only copy the tasks under it
+			static eastl::vector<Task> tasks;
+			tasks.clear();
+
+			while (InterlockedCompareExchange(&queue->lock, 1, 0) != 0)
+				YieldProcessor();
+			for (const auto& task : queue->tasks)
+				tasks.push_back(task);
+			InterlockedExchange(&queue->lock, 0);
+
+			auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
+			for (const auto& task : tasks) {
+				if (task.trishape && task.instanceGroup)
+					sceneGraph->AddGrassGroup(task.trishape, task.instanceGroup);
+			}
+
+			func();
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	struct BSD3DResourceCreator_PoolBucket_Dtor
 	{
 		static void thunk(void* a_bucket)
@@ -1128,13 +1181,19 @@ namespace Hooks
 
 		stl::detour_thunk<BGSTerrainChunk_Ctor>(RE::ID::BGSTerrainChunk::Ctor);
 
-		// Shape types accepted by Util::Adapter::IsValidTriShape (kTriShape, kDynamicTriShape, kSubIndexTriShape, kMeshLODTriShape)
+		// Shape types accepted by Util::Adapter::IsValidTriShape (kTriShape, kDynamicTriShape, kSubIndexTriShape, kMeshLODTriShape,
+		// kMultiStreamInstanceTriShape)
 		BSTriShape_Dtor<0>::Install(RE::VTABLE::BSTriShape[0]);
 		BSTriShape_Dtor<1>::Install(RE::VTABLE::BSDynamicTriShape[0]);
 		BSTriShape_Dtor<2>::Install(RE::VTABLE::BSSubIndexTriShape[0]);
 		BSTriShape_Dtor<3>::Install(RE::VTABLE::BSMeshLODTriShape[0]);
 		BSTriShape_Dtor<4>::Install(RE::VTABLE::BSMergeInstancedTriShape[0]);
 		BSTriShape_Dtor<5>::Install(RE::VTABLE::BSSegmentedTriShape[0]);
+		BSTriShape_Dtor<6>::Install(RE::VTABLE::BSMultiStreamInstanceTriShape[0]);
+
+		// Grass
+		stl::detour_thunk<BSMultiStreamInstanceTriShape_RemoveGroup>(BSMultiStreamInstanceTriShape_RemoveGroup::ID);
+		stl::detour_thunk<BSMultiStreamInstanceTriShape_AttachQueuedGroups>(BSMultiStreamInstanceTriShape_AttachQueuedGroups::ID);
 
 		{
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::NiTexture[0] };

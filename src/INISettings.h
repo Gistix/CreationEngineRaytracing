@@ -18,5 +18,13 @@ struct INISettings
 	float grassStartFadeDistance;
 	float grassFadeRange;
 
+#if defined(FALLOUT4)
+	// Turbulence blends the wind towards these
+	float windLowestFrequency;
+	float windHighestFrequency;
+	float windSpeedLowestLowMultiplier;
+	float windSpeedHighestHighMultiplier;
+#endif
+
 	void Initialize();
 };

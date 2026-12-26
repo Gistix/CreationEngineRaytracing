@@ -255,7 +255,11 @@ struct SurfaceMaker
         }
         else if (material.Type == Type::Grass)
         {
+#if defined(FALLOUT4)
+            GrassMaterial(surface, texCoord0, vertexColor, mesh, props);
+#else
             GrassMaterial(surface, texCoord0, mesh, props);
+#endif
         }
         else
         {
@@ -362,7 +366,7 @@ struct SurfaceMaker
         else if (material.Type == Type::DistantTree)
             DistantTreeMaterial(surface, texCoord0, mesh, props);
         else if (material.Type == Type::Grass)
-            GrassMaterial(surface, texCoord0, mesh, props);
+            GrassMaterial(surface, texCoord0, vertexColor, mesh, props);
         else if (material.Feature == Feature::kMultiTexLand || material.Feature == Feature::kMultiTexLandLODBlend)
         {
             float dist = length(surface.CameraRelativePosition);

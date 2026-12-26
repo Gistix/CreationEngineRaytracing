@@ -774,6 +774,15 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 #endif
 				}
 
+#if defined(FALLOUT4)
+				// Grass uses a lighting material here, so it isn't covered by the base check below
+				if (Util::Adapter::AsMultiStreamInstanceTriShape(bsTriShape)) {
+					const bool isGrass = shaderProperty->GetRTTI() == Constants::rtti::BSGrassShaderProperty.get();
+					if (!isGrass || !settings.ExperimentalSettings.RenderGrass)
+						continue;
+				}
+#endif
+
 				// Let base pass, we'll filter below
 				if (!isBase && !isLightingShader && !validEffect && !isWaterShader)
 					continue;
@@ -839,8 +848,18 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 #if defined(FALLOUT4)
 	// The walk sends shapes whose buffers changed to the create list while their old mesh is still in m_Meshes.
 	for (auto& [bsTriShape, refr] : m_CreateList) {
-		if (auto it = m_Meshes.find(bsTriShape); it != m_Meshes.end())
+		if (auto it = m_Meshes.find(bsTriShape); it != m_Meshes.end()) {
+			// The groups' merged meshes read the shape's buffers too, a new serial rebuilds them
+			if (it->second->AsMultiStreamInstanceMesh()) {
+				std::scoped_lock lock(m_GrassMutex);
+				if (auto grassIt = m_GrassShapes.find(bsTriShape); grassIt != m_GrassShapes.end()) {
+					for (auto& [key, group] : grassIt->second.groups)
+						group.serial = m_NextGrassGroupSerial++;
+				}
+			}
+
 			RetireMesh(it, fence);
+		}
 	}
 #endif
 
@@ -878,7 +897,8 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 	}
 
 	// Baked per-group grass meshes (not part of the traversal).
-	if (settings.ExperimentalSettings.RenderGrass)
+	// Also runs once after grass is turned off, to remove them.
+	if (settings.ExperimentalSettings.RenderGrass || !m_GrassGroupMeshes.empty())
 		UpdateGrassMeshes(commandList);
 
 	if (timings) {
@@ -1327,18 +1347,24 @@ void SceneGraph::ClearInstancedData(RE::BSMultiStreamInstanceTriShape* a_geometr
 	it->second->instances.clear();
 	it->second->changed = true;
 }
+#endif
 
 void SceneGraph::AddGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE::BSMultiStreamInstanceTriShape::InstanceGroup* a_instanceGroup)
 {
 	if (!a_geometry || !a_instanceGroup || !a_instanceGroup->vertexBuffer)
 		return;
 
-	const void* records = a_instanceGroup->vertexBuffer->m_data;
 	const uint32_t count = a_instanceGroup->instanceCount;
+#if defined(SKYRIM)
+	const void* records = a_instanceGroup->vertexBuffer->m_data;
 	// CommonLibSSE-NG declares BSGraphics::VertexBuffer::byteWidth as size_t, but the engine's
 	// CreateVertexBuffer (SE 75502, AE 77293) only writes a 32-bit uint32_t at offset +0x10,
 	// leaving the upper 32 bits at +0x14 as uninitialized heap bytes.
 	const uint32_t byteWidth = static_cast<uint32_t>(a_instanceGroup->vertexBuffer->byteWidth);
+#elif defined(FALLOUT4)
+	const void* records = a_instanceGroup->vertexBuffer->data;
+	const uint32_t byteWidth = a_instanceGroup->vertexBuffer->dataSize;
+#endif
 	if (!records || count == 0 || byteWidth == 0)
 		return;
 
@@ -1387,7 +1413,6 @@ void SceneGraph::RemoveGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry,
 		++it->second.version;
 	}
 }
-#endif
 
 BLASCluster* SceneGraph::GetOrCreateGrassCluster(uint64_t a_serial)
 {
@@ -1410,6 +1435,8 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 	eastl::vector<PendingBuild> toBuild;
 	eastl::unordered_set<uint64_t> live;
 
+	const bool renderGrass = Scene::GetSingleton()->m_Settings.ExperimentalSettings.RenderGrass;
+
 	// Snapshot under the capture mutex; meshes/groups are otherwise render-thread only.
 	// Groups are only baked for shapes whose MultiStreamInstanceMesh parent was created by the traversal.
 	{
@@ -1417,7 +1444,7 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 
 		for (auto& [shape, state] : m_GrassShapes) {
 			const auto parentIt = m_Meshes.find(shape);
-			const bool hasVisibleParent = (parentIt != m_Meshes.end()) && parentIt->second->AsMultiStreamInstanceMesh() && !parentIt->second->IsHidden();
+			const bool hasVisibleParent = renderGrass && (parentIt != m_Meshes.end()) && parentIt->second->AsMultiStreamInstanceMesh() && !parentIt->second->IsHidden();
 
 			for (auto& [key, group] : state.groups) {
 				if (!hasVisibleParent)
@@ -1484,7 +1511,11 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 	// Grass wind animates the live groups each frame (VertexAnimation + BLAS refit).
 	const auto windFrame = MergedInstanceMesh::GetWindFrame();
 	for (auto& [serial, groupMesh] : m_GrassGroupMeshes) {
-		static_cast<MergedInstanceMesh*>(groupMesh.get())->UpdateWind(windFrame);
+		// Groups aren't traversed, so nothing else picks up textures loaded or swapped after they were built.
+		// Every group left here has a visible parent, its shape is alive.
+		auto* grassMesh = static_cast<MergedInstanceMesh*>(groupMesh.get());
+		grassMesh->UpdateMaterial();
+		grassMesh->UpdateWind(windFrame);
 		groupMesh->CommitDirtyFlags();
 	}
 }

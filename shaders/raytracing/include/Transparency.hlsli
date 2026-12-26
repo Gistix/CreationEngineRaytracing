@@ -27,13 +27,24 @@
 #   include "interop/Material/Fallout4/GlowmapMaterialData.hlsli"
 #endif
 
+// Skyrim clamps grass textures, Fallout 4 draws grass with the lighting shader's wrapping sampler
+bool UsesDefaultSampler(uint16_t materialType)
+{
+#if defined(FALLOUT4)
+    return true;
+#else
+    return materialType != Type::Grass;
+#endif
+}
+
 // Whether the vertex color alpha scales the surface alpha. Skyrim gates it on the vertex alpha flag; Fallout 4
 // applies the vertex color whenever the shape has one (the vanilla VC permutation), which hairline and beard
 // shapes use to fade out.
-bool UsesVertexColorAlpha(Properties props, Mesh mesh)
+bool UsesVertexColorAlpha(Properties props, Mesh mesh, uint16_t materialType)
 {
 #if defined(FALLOUT4)
-    const bool vertexAlpha = (props.ShaderFlags & ShaderFlags::kVertexColors) != 0;
+    // Grass stores its wind weight there
+    const bool vertexAlpha = (props.ShaderFlags & ShaderFlags::kVertexColors) != 0 && materialType != Type::Grass;
 #else
     const bool vertexAlpha = (props.ShaderFlags & ShaderFlags::kVertexAlpha) != 0;
 #endif
@@ -87,7 +98,7 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
         {
             // Slim fetch: only Texcoord0 (and rarely the vertex color alpha) is
             // needed here; loading full Vertex structs costs ~5x the traffic.
-            const bool wantColorAlpha = UsesVertexColorAlpha(props, mesh);
+            const bool wantColorAlpha = UsesVertexColorAlpha(props, mesh, baseMaterial.Type);
             GetTriangleTexcoords(mesh, primitiveIndex, wantColorAlpha, texcoord0, texcoord1, texcoord2, alpha0, alpha1, alpha2);
 
             if (wantColorAlpha)
@@ -117,7 +128,7 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
             else
 #endif
             {
-                const bool defaultSampler = (baseMaterial.Type != Type::Grass);
+                const bool defaultSampler = UsesDefaultSampler(baseMaterial.Type);
                 LightingMaterialData material = Materials[0].Load<LightingMaterialData>(mesh.GetMaterialOffset());
             
                 Texture2D baseTexture = Textures[NonUniformResourceIndex(material.DiffuseTexture)];
@@ -250,7 +261,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
 
     MaterialBaseData baseMaterial = Materials[0].Load<MaterialBaseData>(mesh.GetMaterialOffset());
     const float3 uvw = GetBary(barycentrics);
-    const bool wantColorAlpha = UsesVertexColorAlpha(props, mesh);
+    const bool wantColorAlpha = UsesVertexColorAlpha(props, mesh, baseMaterial.Type);
 
     if (baseMaterial.Type == Type::Water)
     {
@@ -331,7 +342,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
         else
 #endif 
         {
-            const bool defaultSampler = (baseMaterial.Type != Type::Grass);
+            const bool defaultSampler = UsesDefaultSampler(baseMaterial.Type);
             LightingMaterialData material = Materials[0].Load<LightingMaterialData>(mesh.GetMaterialOffset());
             
             Texture2D baseTexture = Textures[NonUniformResourceIndex(material.DiffuseTexture)];

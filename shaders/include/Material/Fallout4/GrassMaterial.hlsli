@@ -7,12 +7,16 @@
 #include "include/Utils/VanillaToPBR.hlsli"
 #include "interop/Material/Fallout4/LightingMaterialData.hlsli"
 
-void GrassMaterial(inout Surface surface, in float2 texCoord0, in Mesh mesh, Properties props)
+void GrassMaterial(inout Surface surface, in float2 texCoord0, in float4 vertexColor, in Mesh mesh, Properties props)
 {
     LightingMaterialData material = Materials[0].Load<LightingMaterialData>(mesh.GetMaterialOffset());
     Texture2D baseTexture = Textures[NonUniformResourceIndex(material.DiffuseTexture)];
     float4 diffuse = baseTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel);
-    surface.Albedo = VanillaDiffuseColor(diffuse.rgb);
+
+    // Vertex colors tint the blades and darken their roots, keep the tint and leave the occlusion to the traced light
+    const float vertexAO = max(max(vertexColor.x, vertexColor.y), vertexColor.z);
+    const float3 tint = vertexAO > 0.0f ? vertexColor.xyz / vertexAO : 1.0f;
+    surface.Albedo = VanillaDiffuseColor(diffuse.rgb) * pow(saturate(tint), 2.2f);
 #if defined(RASTER)
     surface.Alpha = diffuse.a * props.Alpha;
 #endif

@@ -177,7 +177,7 @@ namespace Util
 #endif
 		}
 
-		bool IsValidTriShape(RE::BSGeometry* a_geometry, [[maybe_unused]] bool allowInstancedTriShape)
+		bool IsValidTriShape(RE::BSGeometry* a_geometry, bool allowInstancedTriShape)
 		{
 #if defined(SKYRIM)
 			auto type = a_geometry->GetType();
@@ -193,7 +193,8 @@ namespace Util
 				type == RE::BSGeometry::Type::kTriShape ||
 				type == RE::BSGeometry::Type::kDynamicTriShape ||
 				type == RE::BSGeometry::Type::kSubIndexTriShape ||
-				type == RE::BSGeometry::Type::kMeshLODTriShape;
+				type == RE::BSGeometry::Type::kMeshLODTriShape ||
+				((type == RE::BSGeometry::Type::kMultiStreamInstanceTriShape) && allowInstancedTriShape);  // Grass
 #endif
 		}
 
@@ -946,6 +947,39 @@ namespace Util
 			// Shader timer (State::timerValues[4]) in radians; each group scales it by its wave period.
 			const float shaderTimer = RE::BSShaderManager::State::GetSingleton().timerValues[4];
 			a_timerScale = shaderTimer * (1.0f / 600.0f) * 6.2831802f;
+		}
+#elif defined(FALLOUT4)
+		float GetGrassWavePeriod(RE::BSShaderProperty* a_grassShaderProperty)
+		{
+			if (!a_grassShaderProperty || a_grassShaderProperty->GetRTTI() != Constants::rtti::BSGrassShaderProperty.get())
+				return 0.0f;
+
+			// BSGrassShaderProperty::wavePeriod, the class isn't in CommonLibF4
+			return *reinterpret_cast<const float*>(reinterpret_cast<const std::uint8_t*>(a_grassShaderProperty) + 0xF4);
+		}
+
+		GrassWindParams GetGrassWindParams()
+		{
+			GrassWindParams params{};
+
+			const auto* sky = RE::Sky::GetSingleton();
+			if (!sky)
+				return params;
+
+			// Sky::UpdateWind
+			const auto& iniSettings = Scene::GetSingleton()->m_INISettings;
+			const float turbulence = sky->windTurbulence;
+			const float speedMin = std::lerp(1.0f, iniSettings.windSpeedLowestLowMultiplier, turbulence) * sky->windSpeed;
+			const float speedMax = std::lerp(1.0f, iniSettings.windSpeedHighestHighMultiplier, turbulence) * sky->windSpeed;
+
+			params.speedMin = speedMin * 300.0f;
+			params.speedMax = speedMax * 300.0f;
+			params.frequency = std::lerp(iniSettings.windLowestFrequency, iniSettings.windHighestFrequency, turbulence);
+			params.angle = sky->windAngle;
+
+			const float shaderTimer = GetShaderManagerState().GetTimerValue(RE::BSShaderManager::BSShaderTimerMode::kAccumulatedDelta);
+			params.timerScale = shaderTimer * (1.0f / 600.0f) * 6.2831802f;
+			return params;
 		}
 #endif
 	}
