@@ -450,61 +450,6 @@ void Renderer::InitGBufferOutput()
 	m_GBufferOutput->depth = device->createTexture(desc);
 }
 
-void Renderer::InitStablePlanes()
-{
-	m_StablePlanes = eastl::make_unique<StablePlanesResources>();
-
-	auto device = GetDevice();
-	const auto resolution = GetDynamicResolution();
-	const uint width = resolution.x;
-	const uint height = resolution.y;
-	constexpr uint stablePlaneCount = 3;
-
-	// StablePlanesHeader: R32_UINT, 2DArray with 4 slices
-	// Slices 0-2: BranchIDs per plane, Slice 3: firstHitRayLength | dominantIndex
-	{
-		nvrhi::TextureDesc desc;
-		desc.dimension = nvrhi::TextureDimension::Texture2DArray;
-		desc.width = width;
-		desc.height = height;
-		desc.arraySize = 4;
-		desc.format = nvrhi::Format::R32_UINT;
-		desc.isUAV = true;
-		desc.keepInitialState = true;
-		desc.initialState = nvrhi::ResourceStates::UnorderedAccess;
-		desc.debugName = "StablePlanesHeader";
-		m_StablePlanes->header = device->createTexture(desc);
-	}
-
-	// StablePlanesBuffer: StructuredBuffer<StablePlane>, stride=80 bytes, count=3*W*H
-	{
-		nvrhi::BufferDesc desc;
-		desc.byteSize = uint64_t(stablePlaneCount) * width * height * 80;
-		desc.structStride = 80;
-		desc.canHaveUAVs = true;
-		desc.keepInitialState = true;
-		desc.initialState = nvrhi::ResourceStates::UnorderedAccess;
-		desc.debugName = "StablePlanesBuffer";
-		m_StablePlanes->buffer = device->createBuffer(desc);
-	}
-
-	// StableRadiance: RGBA16_FLOAT, 2D - noise-free emissive along delta paths
-	{
-		nvrhi::TextureDesc desc;
-		desc.width = width;
-		desc.height = height;
-		desc.format = nvrhi::Format::RGBA16_FLOAT;
-		desc.isUAV = true;
-		desc.keepInitialState = true;
-		desc.initialState = nvrhi::ResourceStates::UnorderedAccess;
-		desc.debugName = "StableRadiance";
-		m_StablePlanes->stableRadiance = device->createTexture(desc);
-	}
-
-	logger::info("[VRAM] Stable Planes: {}x{}, {} planes, {:.1f} MiB payload", width, height, stablePlaneCount,
-		(uint64_t(width) * height * (stablePlaneCount * 80 + 4 * 4 + 8)) / 1048576.0);
-}
-
 void Renderer::SetRenderTargets(void* albedo, void* normalRoughness, void* gnmao)
 {
 	if (!m_RenderTargets)
@@ -583,10 +528,6 @@ bool Renderer::UseRayQuery(const Settings& settings) const
 void Renderer::SettingsChanged(const Settings& settings)
 {
 	m_RenderGraph->SettingsChanged(settings);
-
-	const bool pathTracing = settings.GeneralSettings.Mode == Mode::PathTracing;
-	if (!pathTracing || !settings.AdvancedSettings.StablePlanes)
-		m_StablePlanes.reset();
 }
 
 nvrhi::ICommandList* Renderer::StartExecution()

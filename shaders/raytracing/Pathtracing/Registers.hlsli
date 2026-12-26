@@ -1,8 +1,6 @@
 #ifndef REGISTERS_HLSLI
 #define REGISTERS_HLSLI
 
-#include "raytracing/include/StablePlanes.hlsli"
-
 #include "interop/CameraData.hlsli"
 #include "interop/RaytracingData.hlsli"
 #include "interop/SharedData.hlsli"
@@ -37,8 +35,8 @@ VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> Output                      : r
 
 VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> NormalRoughness             : register(u1);
 
-VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> MotionVectors               : register(u2); // PT Motion Vectors output (written by BUILD/REFERENCE pass)
-RWTexture2D<float>                          Depth                       : register(u3); // PT Depth output (clip-space depth, written by BUILD/REFERENCE pass)
+VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> MotionVectors               : register(u2); // PT Motion Vectors output
+RWTexture2D<float>                          Depth                       : register(u3); // PT Depth output (clip-space depth)
 
 #   if defined(NRD) | defined(DLSS_RR)
 RWTexture2D<float3>                         DiffuseAlbedo               : register(u4);
@@ -54,13 +52,6 @@ RWTexture2D<float3>                         SpecularAlbedo              : regist
 RWTexture2D<float>                          SpecularHitDistance         : register(u6);
 #       endif
 
-#   endif
-
-#   if defined(STABLE_PLANES)
-// Stable Planes UAVs (always declared, used when PATH_TRACER_MODE != REFERENCE)
-RWTexture2DArray<uint>                      StablePlanesHeaderUAV       : register(u10);
-RWStructuredBuffer<StablePlane>             StablePlanesBufferUAV       : register(u11);
-VK_STORAGE_FORMAT("rgba16f") RWTexture2D<float4> StableRadianceUAV           : register(u12);
 #   endif
 
 #   if defined(RESTIR_GI)

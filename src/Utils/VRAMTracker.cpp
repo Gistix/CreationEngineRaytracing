@@ -125,25 +125,6 @@ namespace VRAMTracker
 			addTex("GBuffer Output EmissiveMetallic", gb->emissiveMetallic);
 		}
 
-		if (renderer->m_StablePlanes) {
-			auto* sp = renderer->m_StablePlanes.get();
-			if (sp->header) {
-				uint64_t sz = device->getTextureMemoryRequirements(sp->header).size;
-				entries.emplace_back("Stable Planes Header", sz);
-				totalBytes += sz;
-			}
-			if (sp->buffer) {
-				uint64_t sz = sp->buffer->getDesc().byteSize;
-				entries.emplace_back("Stable Planes Buffer", sz);
-				totalBytes += sz;
-			}
-			if (sp->stableRadiance) {
-				uint64_t sz = device->getTextureMemoryRequirements(sp->stableRadiance).size;
-				entries.emplace_back("Stable Planes Radiance", sz);
-				totalBytes += sz;
-			}
-		}
-
 		entries.emplace_back("Total Render Targets & Buffers", totalBytes);
 		return totalBytes;
 	}

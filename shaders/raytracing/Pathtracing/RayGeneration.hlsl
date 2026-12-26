@@ -33,10 +33,6 @@
 #include "Raytracing/Include/SHARC/Sharc.hlsli"
 #include "Raytracing/Include/SHARC/SHaRCHelper.hlsli"
 
-#if defined(STABLE_PLANES)
-#include "raytracing/include/PathTracerStablePlanes.hlsli"
-#endif
-
 #if defined(GROUP_TILING)
 #   define DXC_STATIC_DISPATCH_GRID_DIM 1
 #   include "include/ThreadGroupTilingX.hlsli"
@@ -59,7 +55,30 @@ float3 GetUnderwaterAbsorption()
 #endif
 }
 
-#if defined(RESTIR_GI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
+static const float kEnvironmentMapSceneDistance = 50000.0f;
+
+#if defined(DLSS_RR)
+// Values the DLSS-RR integration guide recommends for sky pixels
+void WriteSkyGuides(uint2 idx)
+{
+    DiffuseAlbedo[idx] = float3(0.5f, 0.5f, 0.5f);
+    SpecularAlbedo[idx] = float3(0.0f, 0.0f, 0.0f);
+    SpecularHitDistance[idx] = NRD_FP16_MAX;
+}
+#endif
+
+// Water and glass trace their reflection and refraction separately instead of picking one at random
+#if defined(STABLE_PLANES) && !(defined(SHARC) && SHARC_UPDATE) && LIGHTING_MODE != LIGHTING_MODE_DIFFUSE
+#   define DELTA_SPLIT 1
+
+// Lobes weaker than this aren't worth a path of their own
+static const float kDeltaSplitMinThroughput = 0.01f;
+
+// Further water and glass surfaces each side follows before one of them is dropped
+static const uint kDeltaSplitMaxInterfaces = 2;
+#endif
+
+#if defined(RESTIR_GI)
 #   define RESTIR_GI_CAPTURE 1
 #endif
 
@@ -202,7 +221,7 @@ void Main()
     SurfaceDataBuffer[giSurfaceIdx].viewDepth = -1.0f;
 #endif
 
-#if defined(RESTIR_DI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
+#if defined(RESTIR_DI)
     // Same for ReSTIR DI
     const uint diSurfaceIdx = DI_GetSurfaceIndex(idx, size, Camera.FrameIndex, false);
     DISurfaces[diSurfaceIdx].viewDepth = -1.0f;
@@ -234,59 +253,8 @@ void Main()
     return;
  #endif
     
-    // =========================================================================
-    // Initialize StablePlanesContext (shared by BUILD and FILL)
-    // =========================================================================
-#if PATH_TRACER_MODE != PATH_TRACER_MODE_REFERENCE
-    StablePlanesContext spCtx = StablePlanesContext::make(
-        StablePlanesHeaderUAV, StablePlanesBufferUAV, StableRadianceUAV,
-        size.x, size.y, cStablePlaneCount, cStablePlaneMaxVertexIndex);
-#endif
-
     if (!sourcePayload.Hit())
     {
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_STABLE_PLANES
-        // BUILD: initialize pixel and store sky miss for plane 0
-        spCtx.StartPixel(idx);
-        float3 skyRad = SampleSky(SkyHemisphere, sourceDirection) * Raytracing.Sky;
-        float3x3 identityMat = float3x3(1,0,0, 0,1,0, 0,0,1);
-        // Attenuate sky by water absorption when camera is underwater
-        float3 buildMissThp = float3(1,1,1);
-        if (Camera.IsUnderwater != 0 && any(underwaterAbsorption > 0.0f))
-            buildMissThp *= exp(-underwaterAbsorption * kEnvironmentMapSceneDistance);
-        StablePlanesHandleMiss(spCtx, idx, 0, 1, 1 /* sentinel branchID */,
-            Camera.Position.xyz, sourceDirection, buildMissThp, float3(0,0,0),
-            identityMat, skyRad, true);
-        spCtx.StoreFirstHitRayLengthAndClearDominantToZero(idx, kEnvironmentMapSceneDistance);
-        return;
-#elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        // FILL: primary ray missed — output transparent like REFERENCE mode
-        Output[idx] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        NormalRoughness[idx] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-        MotionVectors[idx] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        Depth[idx] = 1;  // sky → far plane (standard Z: 0=near, 1=far)
-        
-#   if defined(NRD) | defined(DLSS_RR)
-        DiffuseAlbedo[idx] = float3(0.0f, 0.0f, 0.0f);
-        
-#       if defined(NRD) 
-        ViewDepth[idx] = ScreenToViewDepth(1.0f, Camera.CameraData);
-        
-#           if defined(NRD_REBLUR)
-        DiffuseRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(0.0f, 0.0f, false);
-        SpecularRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(0.0f, 0.0f, false);          
-#           else
-        DiffuseRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
-        SpecularRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
-#           endif
-#       else
-        SpecularAlbedo[idx] = float3(0.5f, 0.5f, 0.5f);        
-        SpecularHitDistance[idx] = 0;
-#       endif
-#   endif
-        return;
-#else
-        // REFERENCE: original behavior
 #if !(defined(SHARC) && SHARC_UPDATE)
         Output[idx] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         
@@ -302,8 +270,7 @@ void Main()
         SpecularRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
 #           endif
 #       else
-        SpecularAlbedo[idx] = float3(0.5f, 0.5f, 0.5f);
-        SpecularHitDistance[idx] = 0;                
+        WriteSkyGuides(idx);
 #       endif              
 #   endif       
         
@@ -319,7 +286,6 @@ void Main()
 #   endif        
 #endif
         return;
-#endif
     }
           
     RayCone sourceRayCone = RayCone::make(Raytracing.PixelConeSpreadAngle * sourcePayload.hitDistance, Raytracing.PixelConeSpreadAngle);   
@@ -363,21 +329,6 @@ void Main()
     if (!sourcePayload.Hit())
     {
         float3 skyRadiance = SampleSky(SkyHemisphere, sourceDirection) * Raytracing.Sky + primaryEffectEmissive;
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_STABLE_PLANES
-        spCtx.StartPixel(idx);
-        float3x3 identityMat = float3x3(1,0,0, 0,1,0, 0,0,1);
-        float3 buildMissThp = float3(1,1,1);
-        if (Camera.IsUnderwater != 0 && any(underwaterAbsorption > 0.0f))
-            buildMissThp *= exp(-underwaterAbsorption * kEnvironmentMapSceneDistance);
-        StablePlanesHandleMiss(spCtx, idx, 0, 1, 1,
-            Camera.Position.xyz, sourceDirection, buildMissThp, float3(0,0,0),
-            identityMat, skyRadiance, true);
-        spCtx.StoreFirstHitRayLengthAndClearDominantToZero(idx, kEnvironmentMapSceneDistance);
-        return;
-#elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        Output[idx] = float4(LLTrueLinearToGamma(spCtx.GetAllRadiance(idx, true)), 1.0f);
-        return;
-#else
     #if !(defined(SHARC) && SHARC_UPDATE)
         Output[idx] = float4(LLTrueLinearToGamma(skyRadiance), 1.0f);
         NormalRoughness[idx] = float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -393,14 +344,12 @@ void Main()
 #           if defined(NRD) 
         ViewDepth[idx] = ScreenToViewDepth(1.0f, Camera.CameraData);
 #           else
-        SpecularAlbedo[idx] = float3(0.5f, 0.5f, 0.5f);
-        SpecularHitDistance[idx] = 0;
+        WriteSkyGuides(idx);
 #           endif  
 #       endif
     
     #endif
         return;
-#endif
     }
 #endif
     
@@ -462,8 +411,6 @@ void Main()
     float depthVS = 0.0f;
 #endif
 
-    // Write MV and Depth for REFERENCE mode (BUILD mode writes these in PathTracerStablePlanes)
-#   if PATH_TRACER_MODE == PATH_TRACER_MODE_REFERENCE
     MotionVectors[idx] = computeMotionVectorCameraRelative(
         sourceSurface.CameraRelativePosition,
         sourceSurface.PrevCameraRelativePosition);
@@ -475,381 +422,12 @@ void Main()
     depthVS = ScreenToViewDepth(depth, Camera.CameraData);
     ViewDepth[idx] = depthVS;
 #   endif
-#   endif   
 #endif   
     
     
     float3 primaryEmissive = sourceSurface.Emissive + primaryEffectEmissive;
     float3 direct = primaryEmissive;
     
-    // =========================================================================
-    // BUILD MODE: Deterministic delta path exploration
-    // =========================================================================
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_STABLE_PLANES
-    {
-        spCtx.StartPixel(idx);
-        spCtx.StoreFirstHitRayLengthAndClearDominantToZero(idx, primarySceneDistance);
-
-        // Accumulate Effect emissive from primary pass-through into stable radiance
-        if (any(primaryEffectEmissive > 0))
-            spCtx.AccumulateStableRadiance(idx, primaryEffectEmissive);
-
-        // Initial BUILD state for plane 0
-        uint buildPlaneIndex = 0;
-        uint buildVertexIndex = 1;          // camera=0, first hit=1
-        uint buildBranchID = 1;             // sentinel bit
-        float3 buildThp = float3(1,1,1);
-        // Base MV for the primary surface. Deeper stable planes compute PSR MV from
-        // their virtual path-space surface in StablePlanesHandleHit/Miss.
-        float4 buildMVs = computeMotionVectorCameraRelative(
-            sourceSurface.CameraRelativePosition,
-            sourceSurface.PrevCameraRelativePosition);
-        float buildSceneLength = primarySceneDistance;
-        float3x3 buildImageXform = float3x3(1,0,0, 0,1,0, 0,0,1);
-        float buildRoughnessAccum = 0;
-        bool buildIsDominant = true;
-
-        // Water volume tracking for BUILD pass (Beer-Lambert absorption along delta paths)
-        bool buildInsideWater = Camera.IsUnderwater != 0;
-        float3 buildWaterAbsorption = buildInsideWater ? underwaterAbsorption : float3(0.0f, 0.0f, 0.0f);
-
-        // Apply primary ray water absorption
-        if (buildInsideWater)
-            buildThp *= exp(-buildWaterAbsorption * sourcePayload.hitDistance);
-
-        // Handle the primary surface through StablePlanesHandleHit
-        StablePlanesHitResult hitResult = StablePlanesHandleHit(
-            spCtx, idx, buildPlaneIndex, buildVertexIndex, buildBranchID,
-            Camera.Position.xyz, sourceDirection, sourcePayload.hitDistance,
-            buildSceneLength, buildThp, buildMVs.xyz, buildImageXform, buildRoughnessAccum,
-            sourceSurface, sourceBRDFContext, sourceBSDF, buildIsDominant,
-            sourceMaterial,
-            sourceInstance, randomSeed,
-            buildInsideWater, buildWaterAbsorption);
-
-        // When plane 0 stored a delta base (multi-fork), dominant status transfers to first child
-        bool childNeedsDominant = buildIsDominant && !hitResult.continueTracing;
-
-        // If delta-only surface, continue tracing the primary lobe
-        while (hitResult.continueTracing)
-        {
-            RayDesc buildRay;
-            buildRay.Origin = hitResult.nextRayOrigin;
-            buildRay.Direction = hitResult.nextRayDir;
-            buildRay.TMin = 0.0f;
-            buildRay.TMax = RAY_TMAX;
-
-            Payload buildPayload = TraceRayStandard(Scene, buildRay, randomSeed);
-            buildSceneLength += buildPayload.hitDistance;
-
-            // Apply water absorption for this delta path segment
-            if (hitResult.nextInsideWater)
-                hitResult.nextThp *= exp(-hitResult.nextWaterAbsorption * buildPayload.hitDistance);
-
-            if (!buildPayload.Hit())
-            {
-                float3 skyRad = SampleSky(SkyHemisphere, hitResult.nextRayDir) * Raytracing.Sky;
-                StablePlanesHandleMiss(spCtx, idx, buildPlaneIndex, hitResult.nextVertexIndex,
-                    hitResult.nextBranchID, hitResult.nextRayOrigin, hitResult.nextRayDir,
-                    hitResult.nextThp, buildMVs, hitResult.nextImageXform, skyRad, buildIsDominant);
-                break;
-            }
-
-            float3 buildHitPos = buildRay.Origin + buildRay.Direction * buildPayload.hitDistance;
-            Instance buildInstance;
-            LightingMaterialData buildMaterial;
-            RayCone buildRayCone = RayCone::make(Raytracing.PixelConeSpreadAngle * buildSceneLength, Raytracing.PixelConeSpreadAngle);
-            Surface buildSurface = SurfaceMaker::make(buildHitPos, buildPayload, hitResult.nextRayDir, buildRayCone, buildInstance, buildMaterial, true);
-            BRDFContext buildBrdfCtx = BRDFContext::make(buildSurface, -hitResult.nextRayDir);
-            bool buildIsEnter = dot(buildSurface.FaceNormal, buildBrdfCtx.ViewDirection) >= 0.0f;
-            if (!buildIsEnter) {
-                buildSurface.FlipNormal();
-                buildBrdfCtx.NdotV = saturate(dot(buildSurface.Normal, buildBrdfCtx.ViewDirection));
-            }
-            AdjustShadingNormal(buildSurface, buildBrdfCtx, true, false);
-            StandardBSDF buildBsdf = StandardBSDF::make(buildSurface, buildSurface.Normal, buildBrdfCtx.ViewDirection, buildIsEnter);
-
-            hitResult = StablePlanesHandleHit(
-                spCtx, idx, buildPlaneIndex, hitResult.nextVertexIndex, hitResult.nextBranchID,
-                hitResult.nextRayOrigin, hitResult.nextRayDir, buildPayload.hitDistance,
-                buildSceneLength, hitResult.nextThp, buildMVs, hitResult.nextImageXform,
-                hitResult.nextRoughnessAccum, buildSurface, buildBrdfCtx, buildBsdf, buildIsDominant,
-                buildMaterial,
-                buildInstance, randomSeed,
-                hitResult.nextInsideWater, hitResult.nextWaterAbsorption);
-        }
-
-        if (buildIsDominant)
-            childNeedsDominant = true;
-
-        // Explore forked paths (planes 1, 2, ...)
-        int nextExplorePlane = spCtx.FindNextToExplore(idx, 1);
-        while (nextExplorePlane >= 0)
-        {
-            uint4 expPacked[5];
-            spCtx.ExplorationStart(idx, nextExplorePlane, expPacked);
-            StablePlaneExplorationPayload ep = StablePlaneExplorationPayload::Unpack(expPacked);
-
-            buildPlaneIndex = nextExplorePlane;
-            buildIsDominant = childNeedsDominant;
-            childNeedsDominant = false; // only the first child becomes dominant
-
-            float expSceneLength = ep.sceneLength;
-
-            RayDesc expRay;
-            expRay.Origin = ep.rayOrigin;
-            expRay.Direction = ep.rayDir;
-            expRay.TMin = 0.0f;
-            expRay.TMax = RAY_TMAX;
-
-            Payload expPayload = TraceRayStandard(Scene, expRay, randomSeed);
-            expSceneLength += expPayload.hitDistance;
-
-            // Apply water absorption for exploration segment
-            if (ep.insideWaterVolume)
-                ep.throughput *= exp(-ep.waterVolumeAbsorption * expPayload.hitDistance);
-
-            if (!expPayload.Hit())
-            {
-                float3 skyRad = SampleSky(SkyHemisphere, ep.rayDir) * Raytracing.Sky;
-                StablePlanesHandleMiss(spCtx, idx, buildPlaneIndex, ep.vertexIndex,
-                    ep.stableBranchID, ep.rayOrigin, ep.rayDir, ep.throughput, ep.motionVectors,
-                    ep.imageXform, skyRad, buildIsDominant);
-            }
-            else
-            {
-                float3 expHitPos = expRay.Origin + expRay.Direction * expPayload.hitDistance;
-                Instance expInstance;
-                LightingMaterialData expMaterial;
-                RayCone expRayCone = RayCone::make(Raytracing.PixelConeSpreadAngle * expSceneLength, Raytracing.PixelConeSpreadAngle);
-                Surface expSurface = SurfaceMaker::make(expHitPos, expPayload, ep.rayDir, expRayCone, expInstance, expMaterial, false);
-                BRDFContext expBrdfCtx = BRDFContext::make(expSurface, -ep.rayDir);
-                bool expIsEnter = dot(expSurface.FaceNormal, expBrdfCtx.ViewDirection) >= 0.0f;
-                if (!expIsEnter) {
-                    expSurface.FlipNormal();
-                    expBrdfCtx.NdotV = saturate(dot(expSurface.Normal, expBrdfCtx.ViewDirection));
-                }
-                AdjustShadingNormal(expSurface, expBrdfCtx, true, false);
-                StandardBSDF expBsdf = StandardBSDF::make(expSurface, expSurface.Normal, expBrdfCtx.ViewDirection, expIsEnter);
-
-                StablePlanesHitResult expHitResult = StablePlanesHandleHit(
-                    spCtx, idx, buildPlaneIndex, ep.vertexIndex, ep.stableBranchID,
-                    ep.rayOrigin, ep.rayDir, expPayload.hitDistance,
-                    expSceneLength, ep.throughput, ep.motionVectors, ep.imageXform,
-                    ep.roughnessAccum, expSurface, expBrdfCtx, expBsdf, buildIsDominant,
-                    expMaterial,
-                    expInstance, randomSeed,
-                    ep.insideWaterVolume, ep.waterVolumeAbsorption);
-
-                while (expHitResult.continueTracing)
-                {
-                    RayDesc contRay;
-                    contRay.Origin = expHitResult.nextRayOrigin;
-                    contRay.Direction = expHitResult.nextRayDir;
-                    contRay.TMin = 0.0f;
-                    contRay.TMax = RAY_TMAX;
-
-                    Payload contPayload = TraceRayStandard(Scene, contRay, randomSeed);
-                    expSceneLength += contPayload.hitDistance;
-
-                    // Apply water absorption for this continuation segment
-                    if (expHitResult.nextInsideWater)
-                        expHitResult.nextThp *= exp(-expHitResult.nextWaterAbsorption * contPayload.hitDistance);
-
-                    if (!contPayload.Hit())
-                    {
-                        float3 skyRad2 = SampleSky(SkyHemisphere, expHitResult.nextRayDir) * Raytracing.Sky;
-                        StablePlanesHandleMiss(spCtx, idx, buildPlaneIndex, expHitResult.nextVertexIndex,
-                            expHitResult.nextBranchID, expHitResult.nextRayOrigin, expHitResult.nextRayDir,
-                            expHitResult.nextThp, ep.motionVectors, expHitResult.nextImageXform, skyRad2, buildIsDominant);
-                        break;
-                    }
-
-                    float3 contHitPos = contRay.Origin + contRay.Direction * contPayload.hitDistance;
-                    Instance contInstance;
-                    LightingMaterialData contMaterial;
-                    RayCone contRayCone = RayCone::make(Raytracing.PixelConeSpreadAngle * expSceneLength, Raytracing.PixelConeSpreadAngle);
-                    Surface contSurface = SurfaceMaker::make(contHitPos, contPayload, expHitResult.nextRayDir, contRayCone, contInstance, contMaterial, false);
-                    BRDFContext contBrdfCtx = BRDFContext::make(contSurface, -expHitResult.nextRayDir);
-                    bool contIsEnter = dot(contSurface.FaceNormal, contBrdfCtx.ViewDirection) >= 0.0f;
-                    if (!contIsEnter) {
-                        contSurface.FlipNormal();
-                        contBrdfCtx.NdotV = saturate(dot(contSurface.Normal, contBrdfCtx.ViewDirection));
-                    }
-                    AdjustShadingNormal(contSurface, contBrdfCtx, true, false);
-                    StandardBSDF contBsdf = StandardBSDF::make(contSurface, contSurface.Normal, contBrdfCtx.ViewDirection, contIsEnter);
-
-                    expHitResult = StablePlanesHandleHit(
-                        spCtx, idx, buildPlaneIndex, expHitResult.nextVertexIndex, expHitResult.nextBranchID,
-                        expHitResult.nextRayOrigin, expHitResult.nextRayDir, contPayload.hitDistance,
-                        expSceneLength, expHitResult.nextThp, ep.motionVectors, expHitResult.nextImageXform,
-                        expHitResult.nextRoughnessAccum, contSurface, contBrdfCtx, contBsdf, buildIsDominant,
-                        contMaterial,
-                        contInstance, randomSeed,
-                        expHitResult.nextInsideWater, expHitResult.nextWaterAbsorption);
-                }
-            }
-
-            nextExplorePlane = spCtx.FindNextToExplore(idx, nextExplorePlane + 1);
-        }
-
-        return; // BUILD pass done
-    }
-#endif // BUILD
-
-    // =========================================================================
-    // FILL MODE: Restore path from stable plane buffer
-    // =========================================================================
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-    StablePlaneFillState fillState;
-    float4 fillPathL = float4(0,0,0,0);
-    bool fillInsideWater = false;
-    float3 fillWaterAbsorption = float3(0.0f, 0.0f, 0.0f);
-    float3 fillPlaneThp = float3(1.0f, 1.0f, 1.0f); // plane's stored throughput, used as initial bounce throughput
-    bool fillIsPrimaryHit = false; // false when the plane starts behind a mirror or glass
-    float fillSceneLength = 0;
-    {
-        float3 fillRayOrigin, fillRayDir, fillThp;
-        uint fillVertexIndex;
-        float2 fillTMinMax = FirstHitFromVBuffer(fillState, fillRayOrigin, fillRayDir, fillThp,
-            fillSceneLength, fillVertexIndex, fillInsideWater, fillWaterAbsorption, spCtx, idx, 0);
-
-        if (fillTMinMax.x < 0)
-        {
-            // VBuffer indicated a miss — output stable radiance only
-#if defined(NRD)
-            Output[idx] = float4(spCtx.GetAllRadiance(idx, true), 1.0f);
-#   if defined(NRD_REBLUR)
-            DiffuseRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(0.0f, 0.0f, false);
-            SpecularRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(0.0f, 0.0f, false);
-#   else
-            DiffuseRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
-            SpecularRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
-#   endif
-            DiffuseFactor[idx] = float3(1.0f, 1.0f, 1.0f);
-            SpecularFactor[idx] = float3(1.0f, 1.0f, 1.0f);
-#else
-            Output[idx] = float4(LLTrueLinearToGamma(spCtx.GetAllRadiance(idx, true)), 1.0f);
-#endif
-            return;
-        }
-
-        // Re-trace with narrow window to cheaply re-hit the same surface
-        RayDesc fillRay;
-        fillRay.Origin = fillRayOrigin;
-        fillRay.Direction = fillRayDir;
-        fillRay.TMin = fillTMinMax.x;
-        fillRay.TMax = fillTMinMax.y;
-
-        Payload fillPayload = TraceRayStandard(Scene, fillRay, randomSeed);
-
-        if (!fillPayload.Hit())
-        {
-#if defined(NRD)
-            Output[idx] = float4(spCtx.GetAllRadiance(idx, true), 1.0f);
-#   if defined(NRD_REBLUR)
-            DiffuseRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(0.0f, 0.0f, false);
-            SpecularRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(0.0f, 0.0f, false);
-#   else
-            DiffuseRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
-            SpecularRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(0.0f, 0.0f, false);
-#   endif
-            DiffuseFactor[idx] = float3(1.0f, 1.0f, 1.0f);
-            SpecularFactor[idx] = float3(1.0f, 1.0f, 1.0f);
-#else
-            Output[idx] = float4(LLTrueLinearToGamma(spCtx.GetAllRadiance(idx, true)), 1.0f);
-#endif
-            return;
-        }
-
-        // Reconstruct surface from re-traced hit — this becomes the "source" for the bounce loop
-        float3 fillHitPos = fillRayOrigin + fillRayDir * fillPayload.hitDistance;
-        sourcePayload = fillPayload;
-        sourceRayCone = RayCone::make(Raytracing.PixelConeSpreadAngle * fillSceneLength, Raytracing.PixelConeSpreadAngle);
-        sourceSurface = SurfaceMaker::make(fillHitPos, fillPayload, fillRayDir, sourceRayCone, sourceInstance, sourceMaterial, true);
-#if defined(SUBSURFACE_SCATTERING)
-        if (fillVertexIndex == 1)
-            PrepareSubsurfaceSurface(sourceSurface);
-        else
-            sourceSurface.SubsurfaceData.HasSubsurface = 0;
-#endif
-        sourceBRDFContext = BRDFContext::make(sourceSurface, -fillRayDir);
-        sourceIsEnter = dot(sourceSurface.FaceNormal, sourceBRDFContext.ViewDirection) >= 0.0f;
-        if (!sourceIsEnter) {
-            sourceSurface.FlipNormal();
-            sourceBRDFContext.NdotV = saturate(dot(sourceSurface.Normal, sourceBRDFContext.ViewDirection));
-        }
-        AdjustShadingNormal(sourceSurface, sourceBRDFContext, true, false);
-        sourceBSDF = StandardBSDF::make(sourceSurface, sourceSurface.Normal, sourceBRDFContext.ViewDirection, sourceIsEnter);
-        fillPlaneThp = fillThp;
-        fillIsPrimaryHit = fillVertexIndex == 1;
-#if defined(NRD)
-        depthVS = ScreenToViewDepth(computeClipDepthCameraRelative(sourceSurface.CameraRelativePosition), Camera.CameraData);
-#endif
-    }
-
-    // Update GBuffer with the stable plane's base surface data (used by DLSS-RR).
-    // Diffuse/normal follow the dominant plane, but specular albedo stays on the first plane.
-    // Coat-priority: when coat is present, dominant plane already stores coat-aware data from BUILD;
-    // for plane 0, coat properties are applied directly.
-    uint dominantPlane = spCtx.LoadDominantIndex(idx);
-    if (dominantPlane != 0)
-    {
-        StablePlane domSP = spCtx.LoadStablePlane(idx, dominantPlane);
-        float domRoughness = domSP.GetRoughness();
-        float3 domNormal = domSP.GetNormal();
-        float3 domDiffEst, domSpecEst;
-        UnpackTwoFp32ToFp16(domSP.DenoiserPackedBSDFEstimate, domDiffEst, domSpecEst);
-#   if defined(NRD) | defined(DLSS_RR)
-        DiffuseAlbedo[idx] = domDiffEst;
-#   endif
-        NormalRoughness[idx] = float4(domNormal, domRoughness);
-    }
-    else
-    {
-        if (sourceSurface.CoatStrength > 0)
-        {
-            float3 coatTint = lerp(float3(1,1,1), sourceSurface.CoatColor, sourceSurface.CoatStrength);
-#   if defined(NRD) | defined(DLSS_RR)
-            DiffuseAlbedo[idx] = sourceSurface.DiffuseAlbedo * coatTint;
-#   endif
-#   if defined(NRD)
-            NormalRoughness[idx] = NRD_FrontEnd_PackNormalAndRoughness(sourceSurface.CoatNormal, sourceSurface.CoatRoughness, 0.0f);
-#   else
-            NormalRoughness[idx] = float4(normalize(sourceSurface.CoatNormal), saturate(sourceSurface.CoatRoughness));
-#   endif
-        }
-        else
-        {
-#   if defined(NRD) | defined(DLSS_RR)
-            DiffuseAlbedo[idx] = sourceSurface.DiffuseAlbedo;
-#   endif
-#   if defined(NRD)
-            NormalRoughness[idx] = NRD_FrontEnd_PackNormalAndRoughness(sourceSurface.Normal, sourceSurface.Roughness, 0.0f);
-#   else
-            NormalRoughness[idx] = float4(normalize(sourceSurface.Normal), saturate(sourceSurface.Roughness));
-#   endif
-        }
-    }
-
-#   if defined(DLSS_RR) 
-    if (sourceSurface.CoatStrength > 0)
-    {
-        float coatNdotV = saturate(dot(sourceSurface.CoatNormal, sourceBRDFContext.ViewDirection));
-        const float2 coatEnvBRDF = BRDF::EnvBRDF(sourceSurface.CoatRoughness, coatNdotV);
-        SpecularAlbedo[idx] = float3(sourceSurface.CoatF0 * coatEnvBRDF.x + coatEnvBRDF.y);
-    }
-    else
-    {
-        const float2 envBRDF2 = BRDF::EnvBRDF(sourceSurface.Roughness, sourceBRDFContext.NdotV);
-        SpecularAlbedo[idx] = float3(sourceSurface.F0 * envBRDF2.x + envBRDF2.y);
-    }
-#   endif
-    
-    // In FILL mode, emissive along delta paths was captured in BUILD → skip to avoid double-counting
-    direct = 0;
-#endif // FILL
-
  #if defined(SHARC) && SHARC_DEBUG
     HashGridParameters gridParameters = GetSharcGridParameters();
 
@@ -859,20 +437,14 @@ void Main()
     
     // Point lights of supported primary hits are resolved by the ReSTIR DI pass, which adds them to the output
     bool evalPointLights = true;
-#if defined(RESTIR_DI) && PATH_TRACER_MODE != PATH_TRACER_MODE_BUILD_STABLE_PLANES
+#if defined(RESTIR_DI)
     {
-#   if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        const bool diPrimaryHit = fillIsPrimaryHit;
-        const float3 diThroughput = fillPlaneThp;
-#   else
-        const bool diPrimaryHit = true;
         const float3 diThroughput = Camera.IsUnderwater != 0 ? exp(-underwaterAbsorption * sourcePayload.hitDistance) : float3(1.0f, 1.0f, 1.0f);
-#   endif
         const bool diNonDelta = (sourceBSDF.GetLobes(sourceSurface) & (uint)LobeType::NonDelta) != 0;
         // With a single light there is nothing to resample, it's always the one picked
         const bool diManyLights = GetPointLightCount(sourceInstance.LightData) > 1;
 
-        if (diPrimaryHit && diManyLights && diNonDelta && sourceMaterial.Feature != Feature::kHairTint && IsReSTIRSupported(sourceSurface))
+        if (diManyLights && diNonDelta && sourceMaterial.Feature != Feature::kHairTint && IsReSTIRSupported(sourceSurface))
         {
             // Instances list every light touching their bounds, most don't reach every pixel
             if (IsAnyPointLightInRange(sourceInstance.LightData, sourceSurface.Position))
@@ -883,7 +455,6 @@ void Main()
 #endif
 
     // Indirect lighting of supported surfaces is resolved by the ReSTIR GI pass, which adds it to the output.
-    // Behind a mirror or glass this is the stable plane's surface; without stable planes only primary hits are used.
 #if defined(RESTIR_GI_CAPTURE)
     const bool giSurface = LIGHTING_MODE != LIGHTING_MODE_DIFFUSE && Raytracing.EnableReSTIRGI &&
         (sourceBSDF.GetLobes(sourceSurface) & (uint)LobeType::NonDelta) != 0 &&
@@ -893,13 +464,7 @@ void Main()
     {
         // Matches the view depth delta of the motion vectors
         float giDepth = ScreenToViewDepth(computeClipDepthCameraRelative(sourceSurface.CameraRelativePosition), Camera.CameraData);
-#   if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        if (!fillIsPrimaryHit)
-            giDepth = fillSceneLength;
-        float3 giThroughput = fillPlaneThp;
-#   else
         float3 giThroughput = Camera.IsUnderwater != 0 ? exp(-underwaterAbsorption * sourcePayload.hitDistance) : float3(1.0f, 1.0f, 1.0f);
-#   endif
 
         SurfaceDataBuffer[giSurfaceIdx] = PSD_Pack(
             sourceSurface.Position, sourceSurface.Normal, sourceSurface.Tangent, sourceSurface.Bitangent,
@@ -944,10 +509,10 @@ void Main()
         }
         
         // Delta lobe lighting: check if delta reflection/refraction directions see any analytical lights.
-        // Skip for pure delta surfaces — their delta lighting was captured in BUILD's stable radiance.
-        if (sourceHasDeltaLobes && sourceHasNonDeltaLobes)
+        // The sun's disk is tiny, so a mirror image of it can exceed what the output holds.
+        if (sourceHasDeltaLobes)
         {
-            directSpecular += EvalDeltaLobeLighting(sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true);
+            directSpecular += min(EvalDeltaLobeLighting(sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true), NRD_FP16_MAX);
         }
     }
 #else
@@ -973,20 +538,14 @@ void Main()
         }
         
         // Delta lobe lighting: check if delta reflection/refraction directions see any analytical lights.
-        // Skip for pure delta surfaces — their delta lighting was captured in BUILD's stable radiance.
-        if (sourceHasDeltaLobes && sourceHasNonDeltaLobes)
+        // The sun's disk is tiny, so a mirror image of it can exceed what the output holds.
+        if (sourceHasDeltaLobes)
         {
-            direct += EvalDeltaLobeLighting(sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true);
+            direct += min(EvalDeltaLobeLighting(sourceSurface, sourceBRDFContext, sourceInstance, sourceBSDF, randomSeed, true), NRD_FP16_MAX);
         }
     }
 #endif
     
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-    // Accumulate primary surface direct lighting with plane throughput baked in
-    // (GetAllRadiance no longer multiplies by stored thp)
-    if (any(direct > 0))
-        fillPathL += float4(direct * fillPlaneThp, 0);
-#endif
     
     float3 direction;
 #if defined(RAW_RADIANCE)
@@ -994,13 +553,8 @@ void Main()
 #endif
 
 #if defined(NRD)
-#   if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-    float3 diffuseRadiance = directDiffuse * fillPlaneThp;
-    float3 specularRadiance = directSpecular * fillPlaneThp;
-#   else
     float3 diffuseRadiance = directDiffuse;
     float3 specularRadiance = directSpecular;
-#   endif
 #else
     float3 radiance = float3(0.0f, 0.0f, 0.0f);
 #endif
@@ -1032,11 +586,68 @@ void Main()
     SharcHitData sharcHitData;
 #endif    
     
-    [loop]
-    for (uint i = 0; i < MAX_SAMPLES; i++)
+#if defined(DELTA_SPLIT)
+    // Both sides are lit where they first land, then only one of them goes on to gather indirect light
+    DeltaLobe splitReflection = DeltaLobe::make();
+    DeltaLobe splitTransmission = DeltaLobe::make();
+    bool deltaSplit = false;
+
+    if (sourceSurface.SpecTrans >= 1.0f && sourceSurface.CoatStrength <= 0.0f && sourceSurface.FuzzWeight <= 0.0f &&
+        (sourceBSDF.GetLobes(sourceSurface) & (uint)LobeType::NonDelta) == 0)
     {
-        const uint sampleIndex = Camera.FrameIndex * MAX_SAMPLES + i;
+        DeltaLobe sourceDeltaLobes[cMaxDeltaLobes];
+        int sourceDeltaLobeCount;
+        float sourceNonDeltaPart;
+        sourceBSDF.EvalDeltaLobes(sourceBRDFContext, sourceSurface, sourceDeltaLobes, sourceDeltaLobeCount, sourceNonDeltaPart);
+
+        splitTransmission = sourceDeltaLobes[0];
+        splitReflection = sourceDeltaLobes[1];
+        deltaSplit = Color::RGBToLuminance(splitReflection.thp) >= kDeltaSplitMinThroughput &&
+            Color::RGBToLuminance(splitTransmission.thp) >= kDeltaSplitMinThroughput;
+    }
+
+    const float splitReflectionLuminance = Color::RGBToLuminance(splitReflection.thp);
+    const float splitReflectionP = deltaSplit ?
+        clamp(splitReflectionLuminance / (splitReflectionLuminance + Color::RGBToLuminance(splitTransmission.thp)), 0.1f, 0.9f) : 0.0f;
+    bool splitReflectionLanded = false;
+    float3 splitAlbedo = 0.0f;
+
+    // What is seen through the water or glass, as if it was on the primary ray
+    float3 splitBackgroundPosition = 0.0f;
+    float3 splitBackgroundMotion = 0.0f;
+    bool splitBackgroundVisible = false;
+
+    const uint pathsPerSample = deltaSplit ? 2 : 1;
+#else
+    const uint pathsPerSample = 1;
+#endif
+
+    [loop]
+    for (uint i = 0; i < MAX_SAMPLES * pathsPerSample; i++)
+    {
+        const uint sampleIndex = Camera.FrameIndex * MAX_SAMPLES + i / pathsPerSample;
         randomSeed = InitRandomSeed(idx, size, sampleIndex);
+
+#if defined(DELTA_SPLIT)
+        // Both sides restart from the same seed, so they agree on which one goes on
+        const bool splitIsTransmission = deltaSplit && (i & 1) != 0;
+        const bool splitPicksReflection = deltaSplit && Random(randomSeed) < splitReflectionP;
+        bool splitLanded = false;
+
+        // Neutral unless the path lands on something with an albedo of its own
+        float3 splitHitAlbedo = 0.5f;
+        float3 splitHitThroughput = 0.0f;
+
+        // Refraction makes things look closer, by the ratio of the refractive indices
+        float splitApparentDistance = primarySceneDistance;
+        float splitRelativeIOR = 1.0f;
+        float3 splitPreviousPosition = sourceSurface.Position;
+
+        if (splitIsTransmission)
+            splitBackgroundVisible = true;
+        else
+            splitReflectionLanded = false;
+#endif
 
 #if defined(SHARC) && SHARC_UPDATE
         SharcInit(sharcState);
@@ -1056,11 +667,7 @@ void Main()
         payload = sourcePayload;
         
         float3 sampleRadiance = float3(0.0f, 0.0f, 0.0f);
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        float3 throughput = fillPlaneThp; // start with plane's delta path throughput
-#else
         float3 throughput = float3(1.0f, 1.0f, 1.0f);
-#endif
         bool arrivedViaDelta = false;
         float materialRoughnessPrev = 0.0f;
         bool isEnter = sourceIsEnter;
@@ -1074,13 +681,8 @@ void Main()
 #endif
 
         // Water volume tracking for Beer-Lambert absorption
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        bool insideWaterVolume = fillInsideWater;
-        float3 waterVolumeAbsorption = fillWaterAbsorption;
-#else
         bool insideWaterVolume = Camera.IsUnderwater != 0;
         float3 waterVolumeAbsorption = insideWaterVolume ? underwaterAbsorption : float3(0.0f, 0.0f, 0.0f);
-#endif
         
 #if defined(RAW_RADIANCE)
         float3 throughputDelta = float3(1.0f, 1.0f, 1.0f);
@@ -1095,6 +697,18 @@ void Main()
             float2 scatterExtraSamples;
             GenerateScatterBSDFSamples(idx, sampleIndex, 1, diffuseBounceCount, scatterSamples, scatterExtraSamples);
             nextBsdfValid = bsdf.SampleBSDF(brdfContext, material.Feature, surface, nextBsdfSample, scatterSamples, scatterExtraSamples);
+        }
+#endif
+
+#if defined(DELTA_SPLIT)
+        if (deltaSplit)
+        {
+            nextBsdfSample = (BSDFSample)0;
+            nextBsdfSample.wo = splitIsTransmission ? splitTransmission.dir : splitReflection.dir;
+            nextBsdfSample.weight = splitIsTransmission ? splitTransmission.thp : splitReflection.thp;
+            nextBsdfSample.lobe = splitIsTransmission ? (uint)LobeType::DeltaTransmission : (uint)LobeType::DeltaReflection;
+            nextBsdfSample.lobeP = 1.0f;
+            nextBsdfValid = true;
         }
 #endif
 
@@ -1135,6 +749,16 @@ void Main()
             arrivedViaDelta = isDelta;
 
             throughput *= bsdfSample.isLobe(LobeType::Transmission) ? 1.f : surface.AO;
+
+#   if defined(DELTA_SPLIT)
+            if (splitIsTransmission && !splitLanded)
+            {
+                if (!hasTransmission)
+                    splitBackgroundVisible = false;
+                else if (!surface.IsThinSurface)
+                    splitRelativeIOR *= isEnter ? 1.0f / surface.IOR : surface.IOR;
+            }
+#   endif
 
             // Track water volume entry/exit on transmission
             if (hasTransmission && any(surface.VolumeAbsorption > 0.0f))
@@ -1194,7 +818,13 @@ void Main()
             
 #   if defined(RESTIR_GI_CAPTURE)
             // The boost of surviving a dark surface would be reused by brighter ones, as fireflies
+#       if defined(DELTA_SPLIT)
+            const bool allowRoulette = deltaSplit ? splitLanded : (!giSurface || j > 0);
+#       else
             const bool allowRoulette = !giSurface || j > 0;
+#       endif
+#   elif defined(DELTA_SPLIT)
+            const bool allowRoulette = !deltaSplit || splitLanded;
 #   else
             const bool allowRoulette = true;
 #   endif
@@ -1234,10 +864,6 @@ void Main()
             ray.TMin = 0.0f;  // Offset already handles precision, no additional offset needed
             ray.TMax = RAY_TMAX;
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-            // Track stable plane branch after each scatter
-            StablePlanesOnScatter(fillState, fillPathL, bsdfSample, j + 2, spCtx, idx);
-#endif
 
             if (!bsdfSample.isLobe(LobeType::Delta))
                 rayCone = RayCone::make(rayCone.getWidth(), min(rayCone.getSpreadAngle() + ComputeRayConeSpreadAngleExpansionByScatterPDF(bsdfSample.pdf), 2.0 * K_PI));
@@ -1256,9 +882,26 @@ void Main()
             if (j == 0)
                 accumulatedHitDist = payload.Hit() ? payload.hitDistance : NRD_FP16_MAX;
 #elif defined(DLSS_RR)
-            if (isSpecularSample)
-                specHitDist = payload.hitDistance;
-#endif               
+            // Distance from the primary surface, later bounces don't count
+#   if defined(DELTA_SPLIT)
+            if (j == 0 && isSpecularSample && !splitIsTransmission)
+#   else
+            if (j == 0 && isSpecularSample)
+#   endif
+                specHitDist = payload.Hit() ? payload.hitDistance : NRD_FP16_MAX;
+#endif
+
+#if defined(DELTA_SPLIT)
+            if (j == 0 || (splitIsTransmission && !splitLanded))
+                splitHitThroughput = throughput;
+
+            // Stays the sky unless something is hit
+            if (splitIsTransmission && !splitLanded)
+            {
+                splitBackgroundPosition = sourceDirection * kEnvironmentMapSceneDistance;
+                splitBackgroundMotion = Camera.Position - Camera.PositionPrev;
+            }
+#endif
             
             if (!payload.Hit())
             {
@@ -1278,14 +921,6 @@ void Main()
 
 #if defined(SHARC) && SHARC_UPDATE
                 SharcUpdateMiss(sharcParameters, sharcState, skyIrradiance);
-#elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-                // In FILL mode: skip sky if on stable branch (already captured in BUILD)
-                if (!fillState.hasFlag(kStablePlaneFlag_OnBranch))
-                {
-                    float specAvg = isSpecular ? Color::RGBToLuminance(skyIrradiance * throughput) : 0;
-                    fillPathL += float4(skyIrradiance * throughput, specAvg);
-                    sampleRadiance += skyIrradiance * throughput;
-                }
 #else
                 sampleRadiance += skyIrradiance * throughput;
 #endif                
@@ -1307,16 +942,7 @@ void Main()
                     giSample.Add(surface.Emissive, throughput);
                 else
 #endif
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-                if (!fillState.hasFlag(kStablePlaneFlag_OnBranch) && any(surface.Emissive > 0))
-                {
-                    float specAvg = isSpecular ? Color::RGBToLuminance(surface.Emissive * throughput) : 0;
-                    fillPathL += float4(surface.Emissive * throughput, specAvg);
-                    sampleRadiance += surface.Emissive * throughput;
-                }
-#else
                 sampleRadiance += surface.Emissive * throughput;
-#endif
                 float3 fn = dot(direction, surface.FaceNormal) <= 0.0f ? surface.FaceNormal : -surface.FaceNormal;
 #if USE_SIA_INTERPOLATION
                 ray.Origin = OffsetRaySIA(surface.Position, fn, surface.SIAOffset, true);
@@ -1360,13 +986,6 @@ void Main()
 
 #if defined(SHARC) && SHARC_UPDATE
                 SharcUpdateMiss(sharcParameters, sharcState, skyIrradiance);
-#elif PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-                if (!fillState.hasFlag(kStablePlaneFlag_OnBranch))
-                {
-                    float specAvg = isSpecular ? Color::RGBToLuminance(skyIrradiance * throughput) : 0;
-                    fillPathL += float4(skyIrradiance * throughput, specAvg);
-                    sampleRadiance += skyIrradiance * throughput;
-                }
 #else
                 sampleRadiance += skyIrradiance * throughput;
 #endif
@@ -1425,16 +1044,7 @@ void Main()
                 }
 #endif
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-                if (!fillState.hasFlag(kStablePlaneFlag_OnBranch))
-                {
-                    float specAvg = isSpecular ? Color::RGBToLuminance(sharcRadiance * throughput) : 0;
-                    fillPathL += float4(sharcRadiance * throughput, specAvg);
-                    sampleRadiance += sharcRadiance * throughput;
-                }
-#else
                 sampleRadiance += sharcRadiance * throughput;
-#endif
                 break;
             }
 #   endif // !SHARC_UPDATE
@@ -1503,24 +1113,7 @@ void Main()
             }
 #endif
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-            {
-                float3 bounceRadiance = 0;
-                // NEE/direct radiance: always accumulated (not captured in BUILD)
-                if (any(directRadiance > 0))
-                {
-                    bounceRadiance += directRadiance * throughput;
-                }
-                // Emissive: gated by OnBranch (BUILD already captured emissive along delta paths)
-                if (!fillState.hasFlag(kStablePlaneFlag_OnBranch) && any(surface.Emissive > 0))
-                {
-                    bounceRadiance += surface.Emissive * throughput;
-                }
-                float specAvg = isSpecular ? Color::RGBToLuminance(bounceRadiance) : 0;
-                fillPathL += float4(bounceRadiance, specAvg);
-                sampleRadiance += bounceRadiance;
-            }
-#elif defined(SHARC) && SHARC_UPDATE
+#if defined(SHARC) && SHARC_UPDATE
             sampleRadiance += directRadiance * throughput;
             if (!SharcUpdateHit(sharcParameters, sharcState, sharcHitData, directRadiance, Random(randomSeed)))
                 return;
@@ -1531,12 +1124,63 @@ void Main()
             sampleRadiance += surface.Emissive * throughput;
 #endif
 
+#if defined(DELTA_SPLIT)
+            if (deltaSplit && !splitLanded)
+            {
+                if ((j == 0 || splitIsTransmission) && bounceHasNonDeltaLobes)
+                    splitHitAlbedo = surface.DiffuseAlbedo;
+
+                if (splitIsTransmission)
+                {
+                    splitApparentDistance += length(surface.Position - splitPreviousPosition) * splitRelativeIOR;
+                    splitPreviousPosition = surface.Position;
+
+                    splitBackgroundPosition = sourceDirection * splitApparentDistance;
+                    splitBackgroundMotion = surface.PrevCameraRelativePosition - surface.CameraRelativePosition;
+
+                    // Keep going through further glass: picking its faint reflection now and then would only add noise
+                    // to the guides
+                    const DeltaLobe nextTransmission = bounceDeltaLobes[0];
+                    if (!bounceHasNonDeltaLobes && nextBsdfValid && nextTransmission.probability >= 0.5f)
+                    {
+                        nextBsdfSample = (BSDFSample)0;
+                        nextBsdfSample.wo = nextTransmission.dir;
+                        nextBsdfSample.weight = nextTransmission.thp / nextTransmission.probability;
+                        nextBsdfSample.lobe = (uint)LobeType::DeltaTransmission;
+                        nextBsdfSample.lobeP = 1.0f;
+                    }
+                }
+
+                if (bounceHasNonDeltaLobes || j >= kDeltaSplitMaxInterfaces)
+                {
+                    splitLanded = true;
+
+                    // A reflection that only finds sky leaves the refraction as the one to follow
+                    if (splitIsTransmission)
+                    {
+                        if (splitReflectionLanded)
+                        {
+                            if (splitPicksReflection)
+                                break;
+                            throughput /= 1.0f - splitReflectionP;
+                        }
+                    }
+                    else
+                    {
+                        splitReflectionLanded = true;
+                        if (!splitPicksReflection)
+                            break;
+                        throughput /= splitReflectionP;
+                    }
+                }
+            }
+#endif
         }
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-        // Commit remaining radiance to the current plane at path end
-        spCtx.CommitDenoiserRadiance(idx, fillState.planeIndex, fillPathL);
-#endif        
+#if defined(DELTA_SPLIT)
+        splitAlbedo += splitHitAlbedo * splitHitThroughput;
+#endif
+
 
 #if defined(RESTIR_GI_CAPTURE)
         if (giSurface)
@@ -1553,6 +1197,11 @@ void Main()
         float normHitDist = NRD_FrontEnd_TrimHitDistance(accumulatedHitDist, 0.05f);
 #   endif
         
+#   if defined(DELTA_SPLIT)
+        if (splitIsTransmission) {
+            // The specular hit distance is the reflection's
+        } else
+#   endif
         if (isSpecularSample) {
             NRD_FrontEnd_SpecHitDistAveraging_Add(specHitDist, normHitDist);        
         } else {
@@ -1585,39 +1234,7 @@ void Main()
     radiance /= MAX_SAMPLES;
 #endif        
 
-#if PATH_TRACER_MODE == PATH_TRACER_MODE_FILL_STABLE_PLANES
-    // FILL mode output
-#   if defined(NRD)
-    float3 baseRadiance = spCtx.LoadStableRadiance(idx);
-    float3 diffFactor, specFactor;
-    NRD_MaterialFactors(sourceSurface.Normal, sourceBRDFContext.ViewDirection, sourceSurface.DiffuseAlbedo, sourceSurface.F0, sourceSurface.Roughness, diffFactor, specFactor);    
-
-    diffuseRadiance /= diffFactor;
-    specularRadiance /= specFactor;    
-    
-    Output[idx] = float4(baseRadiance, 1.0f);
-#       if defined(NRD_REBLUR)
-    DiffuseRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(diffuseRadiance, diffHitDist, true);
-    SpecularRadiance[idx] = REBLUR_FrontEnd_PackRadianceAndNormHitDist(specularRadiance, specHitDist, true);  
-#       else
-    DiffuseRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(diffuseRadiance, diffHitDist, true);
-    SpecularRadiance[idx] = RELAX_FrontEnd_PackRadianceAndHitDist(specularRadiance, specHitDist, true);  
-#       endif  
-    
-    DiffuseFactor[idx] = diffFactor;
-    SpecularFactor[idx] = specFactor;
-#   else
-    // combine stable radiance (noise-free) with all planes' noisy radiance
-    {
-        float3 totalRadiance = spCtx.GetAllRadiance(idx, true);
-        Output[idx] = float4(LLTrueLinearToGamma(totalRadiance), 1.0f);
-#       if defined(DLSS_RR)    
-        SpecularHitDistance[idx] = specHitDist;
-#       endif
-    }
-#   endif
-#elif !(defined(SHARC) && SHARC_UPDATE)
-    // REFERENCE mode output
+#if !(defined(SHARC) && SHARC_UPDATE)
     // Apply primary ray water absorption when camera is underwater
     if (Camera.IsUnderwater != 0 && any(underwaterAbsorption > 0.0f))
     {
@@ -1654,7 +1271,20 @@ void Main()
     Output[idx] = float4(LLTrueLinearToGamma(direct + radiance), 1.0f);
 
 #   if defined(DLSS_RR)
-    SpecularHitDistance[idx] = specHitDist;     
+    SpecularHitDistance[idx] = specHitDist;
+
+#       if defined(DELTA_SPLIT)
+    // Depth, normal and hit distance describe the water or glass, DLSS-RR finds the motion of the reflection with them.
+    // The motion vectors are left for what is seen through it.
+    if (deltaSplit)
+    {
+        if (splitBackgroundVisible)
+            MotionVectors[idx] = computeMotionVectorCameraRelative(splitBackgroundPosition, splitBackgroundPosition + splitBackgroundMotion);
+
+        DiffuseAlbedo[idx] = saturate(splitAlbedo / MAX_SAMPLES);
+        SpecularAlbedo[idx] = saturate(splitReflection.thp);
+    }
+#       endif
 #   endif    
 #endif
         

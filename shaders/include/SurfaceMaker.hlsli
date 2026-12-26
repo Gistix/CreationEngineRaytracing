@@ -56,11 +56,7 @@ struct SurfaceMaker
         Vertex v0, v1, v2;
         
 #if defined(HAS_PREV_POSITIONS) && !(defined(SHARC) && SHARC_UPDATE)
-#   if defined(PATH_TRACER_MODE) && PATH_TRACER_MODE == PATH_TRACER_MODE_BUILD_STABLE_PLANES
-        const bool computePrevPos = true;
-#   else
         const bool computePrevPos = primary;
-#   endif
         float3 prevPos0 = 0.0f, prevPos1 = 0.0f, prevPos2 = 0.0f;
         
         if (computePrevPos && mesh.HasPrevPositions())
