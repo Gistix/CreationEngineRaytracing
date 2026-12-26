@@ -119,7 +119,7 @@ namespace Standalone
 		return blob;
 	}
 
-	void Composite::Create(ID3D11Device* a_device)
+	void Composite::Create(ID3D11Device* a_device, ID3D11Buffer* a_colorConstants)
 	{
 		m_Device.copy_from(a_device);
 
@@ -143,6 +143,8 @@ namespace Standalone
 		bufferDesc.Usage = D3D11_USAGE_DEFAULT;
 		bufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 		ThrowIfFailed(a_device->CreateBuffer(&bufferDesc, nullptr, m_Constants.put()), "CreateBuffer");
+
+		m_ColorConstants.copy_from(a_colorConstants);
 
 		D3D11_DEPTH_STENCIL_DESC depthDesc{};
 		depthDesc.DepthEnable = TRUE;
@@ -227,11 +229,11 @@ namespace Standalone
 		{
 			ScopedContextState scope(a_context, a_state);
 			auto* uav = a_scratch.uav.get();
-			auto* constants = m_Constants.get();
+			ID3D11Buffer* constants[] = { m_Constants.get(), m_ColorConstants.get() };
 			a_context->CSSetShader(a_shader, nullptr, 0);
 			a_context->CSSetShaderResources(0, static_cast<UINT>(a_srvs.size()), a_srvs.begin());
 			a_context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-			a_context->CSSetConstantBuffers(0, 1, &constants);
+			a_context->CSSetConstantBuffers(0, static_cast<UINT>(std::size(constants)), constants);
 			a_context->Dispatch((desc.Width + 7) / 8, (desc.Height + 7) / 8, 1);
 		}
 
@@ -261,11 +263,11 @@ namespace Standalone
 		ID3D11ShaderResourceView* srvs[] = { a_inputs.main, a_inputs.depth, a_inputs.motionVectors,
 			reinterpret_cast<ID3D11ShaderResourceView*>(scene->srView), reinterpret_cast<ID3D11ShaderResourceView*>(motionVectors->srView) };
 		ID3D11UnorderedAccessView* uavs[] = { a_color, a_motionVectors };
-		auto* constants = m_Constants.get();
+		ID3D11Buffer* constants[] = { m_Constants.get(), m_ColorConstants.get() };
 		a_context->CSSetShader(m_UpscaleInputsCS.get(), nullptr, 0);
 		a_context->CSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
 		a_context->CSSetUnorderedAccessViews(0, static_cast<UINT>(std::size(uavs)), uavs, nullptr);
-		a_context->CSSetConstantBuffers(0, 1, &constants);
+		a_context->CSSetConstantBuffers(0, static_cast<UINT>(std::size(constants)), constants);
 		a_context->Dispatch((m_TraceExtent.x + 7) / 8, (m_TraceExtent.y + 7) / 8, 1);
 		return true;
 	}

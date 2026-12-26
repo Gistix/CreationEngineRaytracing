@@ -54,6 +54,15 @@
           }
         },
         {
+          "id": "bLinearLighting:General",
+          "text": "Linear Lighting",
+          "type": "toggle",
+          "help": "Only with Community Shaders. Turn on when its post processing mode is Post Processing, off for Vanilla.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool"
+          }
+        },
+        {
           "text": "Advanced",
           "type": "header"
         },

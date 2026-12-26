@@ -78,6 +78,12 @@ struct Scene
 #if defined(SKYRIM)
 	// Without it the feature data stays empty and lights carry none of its extra data
 	bool m_HasCommunityShaders = false;
+
+	// No other plugin initialized the renderer, the standalone host runs it
+	bool m_IsStandalone = false;
+
+	// The game's scene is linear, Community Shaders' linear lighting does that. Only set by the standalone host.
+	bool m_LinearScene = false;
 #endif
 
 	INISettings m_INISettings;

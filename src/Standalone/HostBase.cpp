@@ -103,7 +103,14 @@ namespace Standalone
 		samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
 		ThrowIfFailed(m_Device11->CreateSamplerState(&samplerDesc, m_LinearSampler.put()), "CreateSamplerState");
 
-		m_Composite.Create(m_Device11.get());
+		constexpr uint32_t colorConstants[4]{};
+		D3D11_SUBRESOURCE_DATA colorData{ colorConstants };
+		D3D11_BUFFER_DESC bufferDesc{};
+		bufferDesc.ByteWidth = sizeof(colorConstants);
+		bufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		ThrowIfFailed(m_Device11->CreateBuffer(&bufferDesc, &colorData, m_ColorConstants.put()), "CreateBuffer");
+
+		m_Composite.Create(m_Device11.get(), m_ColorConstants.get());
 	}
 
 	void HostBase::CreateRenderer(RendererSettings a_settings)
@@ -199,14 +206,22 @@ namespace Standalone
 		m_Main = WrapOutput(main.shared);
 	}
 
+	void HostBase::SetLinearScene(bool a_linear)
+	{
+		const uint32_t constants[4]{ a_linear };
+		m_Context11->UpdateSubresource(m_ColorConstants.get(), 0, nullptr, constants, 0, 0);
+	}
+
 	void HostBase::ProjectSky(ID3D11ShaderResourceView* a_cube)
 	{
 		ScopedContextState scope(m_Context11.get(), m_PassState.get());
 		auto* sampler = m_LinearSampler.get();
 		auto* uav = m_SkyHemisphereUAV.get();
+		auto* constants = m_ColorConstants.get();
 		m_Context11->CSSetShader(m_CubeToHemiCS.get(), nullptr, 0);
 		m_Context11->CSSetShaderResources(0, 1, &a_cube);
 		m_Context11->CSSetSamplers(0, 1, &sampler);
+		m_Context11->CSSetConstantBuffers(1, 1, &constants);
 		m_Context11->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 		m_Context11->Dispatch(kSkyHemisphereSize / 8, kSkyHemisphereSize / 8, 1);
 		m_SkyCleared = false;

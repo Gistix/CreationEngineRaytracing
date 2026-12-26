@@ -15,7 +15,8 @@ namespace Standalone
 			ID3D11ShaderResourceView* motionVectors = nullptr;
 		};
 
-		void Create(ID3D11Device* a_device);
+		// The color constants are the host's, see GameColor.hlsli
+		void Create(ID3D11Device* a_device, ID3D11Buffer* a_colorConstants);
 
 		// Extents, camera and the fog the game's deferred composite applied to the raster scene.
 		// While upscaling the traced extent is smaller and has its own jitter.
@@ -61,6 +62,7 @@ namespace Standalone
 		winrt::com_ptr<ID3D11PixelShader> m_DepthMotionVectorsPS;
 
 		winrt::com_ptr<ID3D11Buffer> m_Constants;
+		winrt::com_ptr<ID3D11Buffer> m_ColorConstants;
 		winrt::com_ptr<ID3D11DepthStencilState> m_DepthState;
 		winrt::com_ptr<ID3D11BlendState> m_BlendState;
 		winrt::com_ptr<ID3D11RasterizerState> m_RasterizerState;

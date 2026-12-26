@@ -22,6 +22,8 @@ namespace Standalone
 		struct Values
 		{
 			bool enabled = true;
+			// Follows Community Shaders' linear lighting
+			bool linearLighting = false;
 			Upscaling upscaling = Upscaling::Native;
 			ReconstructionModel reconstructionModel = ReconstructionModel::Default;
 			HairOverride hairOverride;

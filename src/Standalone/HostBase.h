@@ -46,6 +46,9 @@ namespace Standalone
 		SharedTarget CreateShared(uint32_t a_width, uint32_t a_height, DXGI_FORMAT a_format, UINT a_bindFlags);
 		Output WrapOutput(ID3D11Texture2D* a_texture);
 
+		// Whether the game's own scene is linear, see GameColor.hlsli
+		void SetLinearScene(bool a_linear);
+
 		void ProjectSky(ID3D11ShaderResourceView* a_cube);
 		void ClearSky();
 
@@ -125,6 +128,7 @@ namespace Standalone
 		winrt::com_ptr<ID3DDeviceContextState> m_PassState;
 		winrt::com_ptr<ID3D11ComputeShader> m_CubeToHemiCS;
 		winrt::com_ptr<ID3D11SamplerState> m_LinearSampler;
+		winrt::com_ptr<ID3D11Buffer> m_ColorConstants;
 		Composite m_Composite;
 
 		SharedTarget m_SkyHemisphere;

@@ -60,6 +60,7 @@ PAGES = {
         toggle("bRenderTreeLOD:General", "Render Tree LOD", "Path traces distant trees. They are missing without it.", True),
         toggle("bRenderGrass:General", "Render Grass", "Path traces grass, which costs performance. It is missing without it.", True),
         choice("iRasterCull:General", "Raster Cull", "Skips the game's own drawing of what path tracing replaces. Full skips more of the game's work.", 1, "Disabled", "Enabled", "Full"),
+        toggle("bLinearLighting:General", "Linear Lighting", "Only with Community Shaders. Turn on when its post processing mode is Post Processing, off for Vanilla.", False),
         header("Advanced"),
         toggle("bShaderExecutionReordering:Advanced", "Shader Execution Reordering", "Groups similar rays for speed, on GPUs that support it.", True),
         toggle("bUseRayQuery:Advanced", "Use Ray Query", "Traces from compute shaders. Ignored while Shader Execution Reordering is active. " + RESTART, True),

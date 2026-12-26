@@ -82,12 +82,13 @@ namespace Standalone
 		template <class F>
 		void ForEachSetting(Config::Values& a_values, F&& a_visit)
 		{
-			auto& [enabled, upscaling, model, hair, settings, renderer] = a_values;
+			auto& [enabled, linearLighting, upscaling, model, hair, settings, renderer] = a_values;
 
 			a_visit("bEnabled:General", enabled, 0, 1);
 			a_visit("bRenderTreeLOD:General", settings.ExperimentalSettings.RenderTreeLOD, 0, 1);
 			a_visit("bRenderGrass:General", settings.ExperimentalSettings.RenderGrass, 0, 1);
 			a_visit("iRasterCull:General", settings.ExperimentalSettings.PathTracingCull, 0, 2);
+			a_visit("bLinearLighting:General", linearLighting, 0, 1);
 			a_visit("iBounces:General", settings.RaytracingSettings.Bounces, 1, 8);
 			a_visit("iSamplesPerPixel:General", settings.RaytracingSettings.SamplesPerPixel, 1, 16);
 			a_visit("iRussianRoulette:General", settings.RaytracingSettings.RussianRoulette, 0, 2);

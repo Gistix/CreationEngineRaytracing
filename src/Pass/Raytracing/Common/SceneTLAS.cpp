@@ -119,14 +119,15 @@ namespace Pass
 			// Colour comes from CS linear lighting (SkySync sets it per sun/moon). Alpha stays in Fade because the
 			// non-LL path in DirLightToLinear applies the sRGB transfer to Color before the alpha is applied.
 			auto llColor = scene->m_FeatureData->LinearLighting.directionalLightColor;
-			if (!scene->m_HasCommunityShaders) {
-				// The game scales the light in gamma space, so the intensity has to be converted like the color
+			if (scene->m_IsStandalone) {
+				// The game scales the light in gamma space, so the intensity has to be converted like the color.
+				// Community Shaders' linear lighting scales it in linear.
 				const auto& runtimeData = dirLight->GetLightRuntimeData();
 				float intensity = runtimeData.fade;
 				if (auto* imageSpace = RE::ImageSpaceManager::GetSingleton())
 					intensity *= imageSpace->GetImageSpaceData().baseData.hdr.sunlightScale;
 				const auto color = Util::Celestial::ToLightInputSpace(Util::Math::Float3(runtimeData.diffuse), scene->m_FeatureData->LinearLighting);
-				if (scene->m_FeatureData->LinearLighting.enableLinearLighting)
+				if (scene->m_FeatureData->LinearLighting.enableLinearLighting && !scene->m_LinearScene)
 					intensity = std::pow(std::max(intensity, 0.0f), 2.2f);
 				llColor = float4(color.x, color.y, color.z, intensity);
 			}

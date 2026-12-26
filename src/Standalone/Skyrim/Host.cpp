@@ -1,6 +1,7 @@
 #include "Host.h"
 
 #include "API.h"
+#include "Hooks.h"
 #include "Renderer.h"
 #include "Scene.h"
 #include "SkyCube.h"
@@ -17,8 +18,9 @@ namespace Standalone
 			{
 				const auto result = func(a_adapter, a_driverType, a_software, a_flags, a_featureLevels, a_featureLevelCount, a_sdkVersion,
 					a_swapChainDesc, a_swapChain, a_device, a_featureLevel, a_context);
+				// The game's resources have to be shareable from the first one
 				if (SUCCEEDED(result) && a_device && *a_device)
-					Host::Get().OnDeviceCreated(*a_device);
+					Hooks::InstallD3D11(*a_device);
 				return result;
 			}
 			static inline decltype(&thunk) func = nullptr;
@@ -135,7 +137,7 @@ namespace Standalone
 		}
 
 		if (Scene::GetSingleton()->IsDXVK()) {
-			logger::error("[Standalone] DXVK is not supported without Community Shaders, standalone mode is off");
+			logger::info("[Standalone] DXVK needs a plugin that hosts the renderer, standalone mode is off");
 			return;
 		}
 
@@ -157,7 +159,11 @@ namespace Standalone
 
 			stl::write_thunk_call<BSShaderAccumulator_RenderBlendedDecals>(blendedDecals);
 			stl::write_thunk_call<Main_UpdateJitter>(jitter);
-			stl::write_thunk_call<Main_PostProcessing>(postProcessing);
+			// Community Shaders sets up TAA in its own hook on this call, the function itself runs after that
+			if (Scene::GetSingleton()->m_HasCommunityShaders)
+				stl::detour_thunk<Main_PostProcessing>(REL::RelocationID(99023, 105674));
+			else
+				stl::write_thunk_call<Main_PostProcessing>(postProcessing);
 		} catch (const std::exception& error) {
 			logger::error("[Standalone] {}, standalone mode is off", error.what());
 			return;
@@ -174,7 +180,7 @@ namespace Standalone
 
 	void Host::OnDataLoaded()
 	{
-		if (!m_Installed || m_Failed)
+		if (!m_Installed || m_Failed || m_Hosted)
 			return;
 
 		if (!m_ResourcesReady) {
@@ -196,30 +202,30 @@ namespace Standalone
 		SuppressAmbientOcclusion(false);
 	}
 
-	void Host::OnDeviceCreated(ID3D11Device* a_device)
+	void Host::OnRenderTargetsCreated()
 	{
-		if (m_RendererReady) {
-			logger::warn("[Standalone] The game created a second D3D11 device, keeping the first");
+		if (m_ResourcesReady || m_Hosted)
+			return;
+
+		// A host initializes the renderer in its own hook on this function, it is installed before ours and ran already
+		if (Renderer::GetSingleton()->IsInitialized()) {
+			m_Hosted = true;
+			logger::info("[Standalone] Another plugin hosts the renderer, standalone mode is off");
 			return;
 		}
 
+		// The renderer tracks the game's buffers and textures, so it has to be ready before the first menu frees any
 		Guard("Setup", [&] {
-			CreateDevice(a_device);
+			CreateDevice(::Renderer::GetNativeD3D11Device());
 			CreatePasses();
 			CreateRenderer(Config::Get().GetValues().renderer);
 			m_RayReconstruction.Initialize(m_Device12.get());
 
-			m_RendererReady = true;
+			Scene::GetSingleton()->m_IsStandalone = true;
 			logger::info("[Standalone] Renderer initialized");
-		});
-	}
 
-	void Host::OnRenderTargetsCreated()
-	{
-		// The renderer tracks the game's buffers and textures, so it has to be ready before the first menu frees any
-		if (!m_RendererReady || m_ResourcesReady)
-			return;
-		Guard("Creating resources", [&] { m_ResourcesReady = CreateResources(); });
+			m_ResourcesReady = CreateResources();
+		});
 	}
 
 	bool Host::CreateResources()
@@ -248,8 +254,11 @@ namespace Standalone
 	{
 		// Ray Reconstruction can turn itself off
 		const bool changed = Config::Get().Update();
-		if (!changed && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
+		const auto ratios = Util::Adapter::GetDynamicResolutionRatios();
+		const bool upscaled = ratios.x < 1.0f || ratios.y < 1.0f;
+		if (!changed && upscaled == m_GameUpscaled && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
 			return;
+		m_GameUpscaled = upscaled;
 		ReadSettings();
 		::UpdateSettings(m_Values.settings);
 		UpdateFeatureData();
@@ -260,9 +269,16 @@ namespace Standalone
 		m_Values = Config::Get().GetValues();
 		m_RayReconstructionAvailable = m_RayReconstruction.IsAvailable();
 
+		auto* scene = Scene::GetSingleton();
+		scene->m_LinearScene = m_Values.linearLighting && scene->m_HasCommunityShaders;
+		SetLinearScene(scene->m_LinearScene);
+
 		auto& denoiser = m_Values.settings.GeneralSettings.Denoiser;
 		if (denoiser == Denoiser::DLSS_RR && !m_RayReconstructionAvailable) {
 			logger::warn("[Standalone] DLSS Ray Reconstruction is off, {}. Using NRD Reblur", m_RayReconstruction.GetUnavailableReason());
+			denoiser = Denoiser::NRD_Reblur;
+		} else if (denoiser == Denoiser::DLSS_RR && m_GameUpscaled) {
+			logger::warn("[Standalone] DLSS Ray Reconstruction is off while the game itself is upscaled. Using NRD Reblur");
 			denoiser = Denoiser::NRD_Reblur;
 		}
 
@@ -334,9 +350,10 @@ namespace Standalone
 		if (m_Reconstructing) {
 			UpdateTraceJitter(m_TraceSize);
 		} else {
-			// Clip space offsets to pixels
+			// Clip space offsets to rendered pixels
 			const auto* state = RE::BSGraphics::State::GetSingleton();
-			SetJitter({ -state->projectionPosScaleX * state->screenWidth * 0.5f, state->projectionPosScaleY * state->screenHeight * 0.5f });
+			const auto ratios = Util::Adapter::GetDynamicResolutionRatios();
+			SetJitter({ -state->projectionPosScaleX * state->screenWidth * ratios.x * 0.5f, state->projectionPosScaleY * state->screenHeight * ratios.y * 0.5f });
 		}
 		::UpdateCamera();
 

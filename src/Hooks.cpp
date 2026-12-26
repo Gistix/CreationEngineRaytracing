@@ -114,14 +114,17 @@ namespace Hooks
 	{
 		static RE::BSGraphics::TriShapeDX12* thunk(RE::MemoryManager* a_memoryManager, [[ maybe_unused ]] size_t size, int32_t a_alignment, bool a_alignmentRequired)
 		{
-			const auto& renderer = Renderer::GetSingleton();
-			if (renderer->IsVulkan() || !renderer->IsInitialized())
+			if (Renderer::GetSingleton()->IsVulkan())
 				return func(a_memoryManager, size, a_alignment, a_alignmentRequired);
 
+			// Also before the renderer is initialized, TriShape_Dtor reads these from every shape once it is
 			auto* triShape = func(a_memoryManager, sizeof(RE::BSGraphics::TriShapeDX12), a_alignment, a_alignmentRequired);
 
-			if (triShape)
+			if (triShape) {
+				triShape->vertexBufferDX12 = nullptr;
+				triShape->indexBufferDX12 = nullptr;
 				triShape->ownsDX12Buffers = true;
+			}
 
 			return triShape;
 		}
@@ -1164,6 +1167,11 @@ namespace Hooks
 
 	void InstallD3D11(ID3D11Device* a_device)
 	{
+		// The standalone host installs them before it knows whether it initializes the renderer
+		static bool installed = false;
+		if (std::exchange(installed, true))
+			return;
+
 		stl::detour_vfunc<3, ID3D11Device_CreateBuffer>(a_device);
 		stl::detour_vfunc<5, ID3D11Device_CreateTexture2D>(a_device);
 	}

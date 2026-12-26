@@ -25,7 +25,6 @@ namespace Standalone
 		bool ConsumeReconstructed() { return std::exchange(m_Reconstructed, false); }
 
 		// Frame events, all on the render thread
-		void OnDeviceCreated(ID3D11Device* a_device);
 		void OnRenderTargetsCreated();
 		void OnPreRenderWorld();
 		void OnPostRenderWorld() { m_Traced = false; }
@@ -54,7 +53,7 @@ namespace Standalone
 		void CopyDepth();
 
 		bool m_Installed = false;
-		bool m_RendererReady = false;
+		bool m_Hosted = false;
 		bool m_ResourcesReady = false;
 		bool m_Traced = false;
 
@@ -63,6 +62,9 @@ namespace Standalone
 		// Whether Ray Reconstruction denoises, and what it traces at
 		bool m_Reconstructing = false;
 		bool m_RayReconstructionAvailable = false;
+
+		// The game renders below its output resolution, Community Shaders' upscaling does that
+		bool m_GameUpscaled = false;
 		uint2 m_TraceSize{};
 
 		// This frame is reconstructed, and the last one was

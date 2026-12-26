@@ -55,12 +55,7 @@ void MessageHandler(CESE::MessagingInterface::Message* message)
 	{
 		if (errors.empty()) {
 			Scene::GetSingleton()->PostPostLoad();
-#if defined(SKYRIM)
-			if (!Scene::GetSingleton()->m_HasCommunityShaders)
-				Standalone::Host::Get().Install();
-#elif defined(FALLOUT4)
 			Standalone::Host::Get().Install();
-#endif
 		}
 
 		break;
