@@ -1,7 +1,7 @@
 // Raster culling: one thread per (draw record, view).
-// Appends the visible draws of each (view, class) list and counts them in DrawCounts (one uint per list, at the
-// list's first record / MaxDraws), drawn with drawIndirectCount. Draws whose indices sit in an index pool go to the
-// pool's section of the indexed lists instead (IndexedArgs), drawn with drawIndexedIndirectCount.
+// Appends the visible draws of each view to the list of their class and index pool (RasterCullConstants::Lists) and
+// counts them in DrawCounts, drawn with drawIndirectCount. Draws whose indices sit in an index pool go to IndexedArgs,
+// drawn with drawIndexedIndirectCount.
 //
 // Phase 0, every view: frustum test, plus for the main view a HiZ test against last frame's pyramid
 // (reprojected with last frame's camera). Draws rejected only by the HiZ set their bit in OccludedBits.
@@ -13,6 +13,8 @@
 #include "interop/RasterView.hlsli"
 #include "interop/Mesh.hlsli"
 #include "interop/Properties.hlsli"
+#include "interop/Instance.hlsli"
+#include "interop/Transform.hlsli"
 #include "interop/Material/MaterialBaseData.hlsli"
 #include "include/WaveSize.hlsli"
 #include "include/Vulkan.hlsli"
@@ -28,6 +30,9 @@ StructuredBuffer<RasterView>        Views           : register(t4);
 Texture2D<float>                    HiZ             : register(t5);
 ByteAddressBuffer                   MaterialBuffer  : register(t6);
 ByteAddressBuffer                   IndexPoolTable  : register(t7);
+StructuredBuffer<Instance>          Instances       : register(t8);
+StructuredBuffer<Transform>         Transforms      : register(t9);
+StructuredBuffer<float4>            MeshBounds      : register(t10);
 
 RWStructuredBuffer<DrawIndirectCommand> Args        : register(u0);
 RWByteAddressBuffer                 OccludedBits    : register(u1);
@@ -35,7 +40,8 @@ RWByteAddressBuffer                 DrawCounts      : register(u2);
 RWStructuredBuffer<DrawIndexedIndirectCommand> IndexedArgs : register(u3);
 
 // Draw class, or ~0u when the raster doesn't own the draw (it stays with the game)
-// Must agree with Util::Culling::ShouldCullForRaster, which removes the same geometry from the game's passes.
+// Must agree with Util::Culling::ShouldCullForRaster, which removes the same geometry from the game's passes, and
+// IndexPools::Update, which sizes the lists.
 uint Classify(Mesh mesh, Properties props)
 {
     const MaterialBaseData material = MaterialBuffer.Load<MaterialBaseData>(mesh.GetMaterialOffset());
@@ -53,13 +59,32 @@ uint Classify(Mesh mesh, Properties props)
     if (material.Feature == Feature::kEye)
         return ~0u;
 
+    const bool twoSided = (props.ShaderFlags & ShaderFlags::kTwoSided) != 0;
+
     if ((props.AlphaFlags & AlphaFlags::Test) != 0)
-        return RasterDrawClass::AlphaTest;
+        return twoSided ? RasterDrawClass::AlphaTestTwoSided : RasterDrawClass::AlphaTest;
 
-    if ((props.ShaderFlags & ShaderFlags::kTwoSided) != 0)
-        return RasterDrawClass::TwoSided;
+    return twoSided ? RasterDrawClass::TwoSided : RasterDrawClass::Opaque;
+}
 
-    return RasterDrawClass::Opaque;
+// World space bounding sphere: the mesh's own where it has one, the whole instance's (cluster) otherwise
+float4 GetBound(uint geometrySlot, uint instanceIndex, Mesh mesh)
+{
+    const float4 instanceBound = InstanceBounds[instanceIndex];
+    const float4 meshBound = MeshBounds[geometrySlot];
+    if (meshBound.w <= 0.0f)
+        return instanceBound;
+
+    const float3x4 instanceTransform = Instances[instanceIndex].Transform;
+    const float3x4 meshTransform = Transforms[mesh.MeshID].Transform;
+
+    const float3 center = mul(instanceTransform, float4(mul(meshTransform, float4(meshBound.xyz, 1.0f)), 1.0f));
+    const float3x3 rotation = mul((float3x3)instanceTransform, (float3x3)meshTransform);
+    const float scale = sqrt(max(dot(rotation[0], rotation[0]), max(dot(rotation[1], rotation[1]), dot(rotation[2], rotation[2]))));
+
+    // A little slack for the rounding far from the world origin
+    const float radius = meshBound.w * scale * 1.01f + 1.0f;
+    return radius < instanceBound.w ? float4(center, radius) : instanceBound;
 }
 
 bool FrustumTest(RasterView view, float3 center, float radius)
@@ -147,9 +172,9 @@ void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint i
         if (listKey == ~0u)
             break;
 
-        const uint pool = listKey / RasterDrawClass::Count;
-        const uint listBase = argsBase + (listKey % RasterDrawClass::Count) * Cull.MaxDraws;
-        const uint listIndex = listBase / Cull.MaxDraws;
+        const uint2 section = Cull.Lists[listKey].xy;
+        const uint listBase = argsBase + section.x;
+        const uint countIndex = argsBase / Cull.MaxDraws * RasterDrawLists::Count + listKey;
 
         const bool append = key == listKey;
         const uint waveCount = WaveActiveCountBits(append);
@@ -157,14 +182,18 @@ void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint i
 
         uint waveFirst = 0;
         if (WaveIsFirstLane())
-            DrawCounts.InterlockedAdd((listIndex + pool * Cull.NumLists) * 4u, waveCount, waveFirst);
+            DrawCounts.InterlockedAdd(countIndex * 4u, waveCount, waveFirst);
         const uint record = WaveReadLaneFirst(waveFirst) + waveOffset;
 
         if (append)
         {
             key = ~0u;
 
-            if (pool == 0)
+            // Sections are sized for every draw of the list, the test only protects the next section
+            if (record >= section.y)
+                continue;
+
+            if (indexPool == 0)
             {
                 DrawIndirectCommand cmd;
                 cmd.DrawIndex = drawIndex;
@@ -174,8 +203,7 @@ void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint i
                 cmd.StartInstanceLocation = 0u;
                 Args[listBase + record] = cmd;
             }
-            // Sections are sized for every draw of the pool, the test only protects the next section
-            else if (record < Cull.IndexPools[pool - 1].y)
+            else
             {
                 DrawIndexedIndirectCommand cmd;
                 cmd.DrawIndex = drawIndex;
@@ -184,22 +212,22 @@ void AppendArgs(uint argsBase, uint drawIndex, uint drawClass, Mesh mesh, uint i
                 cmd.StartIndexLocation = mesh.IndexOffset / 2u;
                 cmd.BaseVertexLocation = 0;
                 cmd.StartInstanceLocation = 0u;
-                IndexedArgs[listBase + Cull.IndexPools[pool - 1].x + record] = cmd;
+                IndexedArgs[listBase + record] = cmd;
             }
         }
     }
 }
 
-// Id of the index pool the mesh's indices sit in, 0 when the raster can't draw it indexed
+// Id of the index pool the mesh's indices sit in, 0 when the raster can't draw it indexed. As IndexPools::Update.
 uint GetIndexPool(Mesh mesh)
 {
     const uint indexID = mesh.IndexID;
     const uint pool = (IndexPoolTable.Load(indexID & ~3u) >> ((indexID & 3u) * 8u)) & 0xFFu;
 
-    if (pool == 0 || pool > RasterIndexPools::Max || (mesh.IndexOffset & 1u) != 0)
+    if (Cull.Indexed == 0 || pool > RasterIndexPools::Max || (mesh.IndexOffset & 1u) != 0)
         return 0;
 
-    return Cull.IndexPools[pool - 1].y != 0 ? pool : 0;
+    return pool;
 }
 
 WAVE_SIZE(32)
@@ -223,9 +251,7 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
     const uint indexPool = GetIndexPool(mesh);
     const uint instanceCount = (mesh.Type == MeshType::MergedInstance) ? max(mesh.InstanceCount, 1u) : 1u;
 
-    // Instance (cluster) bound: every draw of the cluster shares it.
-    // TODO: per-mesh bounds would cull far tighter on large clusters (whole buildings, landscape quads)
-    const float4 bound = InstanceBounds[instanceIndex];
+    const float4 bound = GetBound(geometrySlot, instanceIndex, mesh);
 
     const uint bitWord = (drawIndex >> 5) * 4u;
     const uint bitMask = 1u << (drawIndex & 31u);

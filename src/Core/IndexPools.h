@@ -3,6 +3,7 @@
 #include <PCH.h>
 
 #include "Mesh.hlsli"
+#include "Properties.hlsli"
 #include "RasterView.hlsli"
 
 // The D3D12 resources behind the triangle (index) descriptors, for indexed raster draws.
@@ -23,20 +24,25 @@ public:
 	// Every index descriptor creation, pool or not: a descriptor slot reused by a non-pool buffer must read 0 again
 	void Register(uint32_t descriptor, ID3D12Resource* resource, nvrhi::IBuffer* buffer);
 
-	// A pool's section of an indexed draw list: every list is split by pool, so the sections never exceed the draw count
+	// One of the draw lists every view has, per pool id (0: not indexed) and RasterDrawClass. The non-indexed and the
+	// indexed lists fill a buffer each, so neither exceeds the draw count.
 	struct Section
 	{
 		uint32_t first = 0;
+		// Upper bounds, the culling only removes draws
 		uint32_t count = 0;
+		uint32_t localCasters = 0;
+		uint32_t sunCasters = 0;
 	};
 
-	// Uploads the table when it changed and sizes the sections from this frame's draws.
-	// remap: packed (instance << 16) | geometry slot per draw, meshes: the mesh data by geometry slot.
-	void Update(nvrhi::ICommandList* commandList, const uint32_t* remap, uint32_t numDraws, const MeshData* meshes);
+	// Uploads the table when it changed and sizes the sections from this frame's draws, as Cull.hlsl sorts them.
+	// remap: packed (instance << 16) | geometry slot per draw, meshes: the mesh data by geometry slot, properties: by mesh id.
+	void Update(nvrhi::ICommandList* commandList, const uint32_t* remap, uint32_t numDraws, const MeshData* meshes, const PropertiesData* properties, bool indexed);
 
 	nvrhi::IBuffer* GetTable() const { return m_TableBuffer; }
-	// By pool index (id - 1), as of the last Update
-	const Section& GetSection(uint32_t pool) const { return m_Sections[pool]; }
+	// By list, pool id * RasterDrawClass::Count + class, as of the last Update
+	const Section& GetSection(uint32_t list) const { return m_Sections[list]; }
+	// By pool id, null for 0
 	nvrhi::IBuffer* GetBuffer(uint32_t pool) const { return m_SectionBuffers[pool]; }
 
 private:
@@ -52,6 +58,6 @@ private:
 	bool m_TableDirty = true;
 
 	nvrhi::BufferHandle m_TableBuffer;
-	eastl::array<Section, RasterIndexPools::Max> m_Sections{};
-	eastl::array<nvrhi::IBuffer*, RasterIndexPools::Max> m_SectionBuffers{};
+	eastl::array<Section, RasterDrawLists::Count> m_Sections{};
+	eastl::array<nvrhi::IBuffer*, RasterIndexPools::Max + 1> m_SectionBuffers{};
 };

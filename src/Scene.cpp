@@ -278,9 +278,14 @@ void Scene::SetRasterTargets(const RasterTargets& targets)
 	PushRasterState();
 }
 
+bool Scene::HasRasterFrame() const
+{
+	return m_RasterContext && m_RasterContext->IsFrameActive();
+}
+
 RasterOutputs Scene::GetRasterOutputs()
 {
-	if (!m_RasterContext || !m_RasterContext->IsFrameActive())
+	if (!HasRasterFrame())
 		return {};
 
 	return m_RasterContext->GetOutputs();
@@ -289,6 +294,11 @@ RasterOutputs Scene::GetRasterOutputs()
 uint32_t Scene::TakeRasterSunShadowSlices()
 {
 	return m_RasterContext ? m_RasterContext->TakeSunShadowSlices() : 0;
+}
+
+uint32_t Scene::TakeRasterLocalShadowSlices(const void* light)
+{
+	return m_RasterContext ? m_RasterContext->TakeLocalShadowSlices(light) : 0;
 }
 
 void Scene::OnRasterSunShadowsCleared()

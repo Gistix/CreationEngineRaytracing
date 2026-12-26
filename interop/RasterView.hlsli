@@ -18,6 +18,10 @@ namespace RasterViewFlags
     static const uint32_t SunShadow = (1 << 3);
     // Casters are also culled against ReceiverPlanes swept along LightDirection
     static const uint32_t ReceiverCull = (1 << 4);
+    // One half of an omni light's shadow, see ParaboloidPosition in Depth.hlsl
+    static const uint32_t Paraboloid = (1 << 5);
+    // The half behind the light
+    static const uint32_t ParaboloidBack = (1 << 6);
 }
 
 // Each view has one indirect argument list per class, the class picks the pipeline
@@ -25,12 +29,14 @@ namespace RasterDrawClass
 {
     static const uint32_t Opaque = 0;     // back face culled, no pixel shader for depth
     static const uint32_t TwoSided = 1;   // no culling, no pixel shader for depth
-    static const uint32_t AlphaTest = 2;  // no culling, alpha tested pixel shader
-    static const uint32_t Count = 3;
+    static const uint32_t AlphaTest = 2;  // back face culled, alpha tested pixel shader
+    static const uint32_t AlphaTestTwoSided = 3;
+    static const uint32_t Count = 4;
 }
 
 INTEROP_STRUCT(RasterView, 16)
 {
+    // Paraboloid: to light space instead
     float4x4 ViewProj;
     // Main view: last frame's unjittered view projection, relative to CameraData::PositionPrev, for the HiZ reprojection
     float4x4 PrevViewProj;
@@ -39,11 +45,12 @@ INTEROP_STRUCT(RasterView, 16)
     // left, top, width, height in pixels of the view's target
     float4 ViewportRect;
     uint Flags;
-    // First indirect record of the view: ((viewIndex * RasterDrawClass::Count + class) * MaxDraws) + drawIndex
+    // First indirect record of the view: viewIndex * MaxDraws, split into RasterCullConstants::Lists
     uint ArgsBase;
     // Depth target slice (0 for the main view, the shadow array slice for shadow views)
     uint Slice;
-    uint Pad0;
+    // Paraboloid: depth is the distance to the light over its radius
+    float LightRadius;
     // ReceiverCull: the region whose shadows the view holds (a sun cascade: the main camera's side planes and the
     // cascade's camera depth slab), camera relative, normals pointing inwards
     float4 ReceiverPlanes[6];
@@ -59,6 +66,12 @@ namespace RasterIndexPools
     static const uint32_t Max = 16;
 }
 
+// Lists of a view: index pool id (0: not indexed) * RasterDrawClass::Count + class
+namespace RasterDrawLists
+{
+    static const uint32_t Count = (RasterIndexPools::Max + 1) * RasterDrawClass::Count;
+}
+
 INTEROP_STRUCT(RasterCullConstants, 16)
 {
     uint NumDraws;
@@ -70,11 +83,11 @@ INTEROP_STRUCT(RasterCullConstants, 16)
     uint HiZMipCount;
     // Records of the main view recovery pass start here
     uint RecoveryArgsBase;
-    // Lists per index pool: a pool's counts start at pool id * NumLists in DrawCounts (id 0: the non-indexed lists)
-    uint NumLists;
+    // 0: every draw goes to the non-indexed lists
+    uint Indexed;
     uint3 Pad0;
-    // Per pool (id - 1): first record of the pool's section in every indexed list (x) and its size (y, 0: not indexed)
-    uint4 IndexPools[RasterIndexPools::Max];
+    // Per list: first record within the view (x) and size (y). The non-indexed and the indexed lists sit in their own buffers.
+    uint4 Lists[RasterDrawLists::Count];
 };
 VALIDATE_CBUFFER(RasterCullConstants, 16);
 

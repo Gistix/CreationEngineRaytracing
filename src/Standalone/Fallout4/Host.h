@@ -3,6 +3,7 @@
 #include "PCH.h"
 
 #include "Config.h"
+#include "RasterMerge.h"
 #include "Standalone/HostBase.h"
 
 namespace Standalone
@@ -28,14 +29,23 @@ namespace Standalone
 		void OnResetState();
 		void OnUpdateWater();
 		void OnPreDeferredPrePass();
+		void OnPreWorldPrepassBatches();
+		void OnShadowLightRendered(const RE::BSShadowLight* a_light);
 		void OnPostForwardSky();
 		void OnPreImagespace();
 		void OnPostImagespace() { m_Reconstructed = false; }
 
 	private:
+		struct RasterTarget
+		{
+			SharedTarget shared;
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+		};
+
 		bool CreateResources();
 
 		void ApplySettings();
+		void PushSettings();
 		void ReadSettings();
 		void UpdateFeatureData();
 		void UpdateStatus();
@@ -43,6 +53,10 @@ namespace Standalone
 		void UpdateJitter();
 		void UpdateCompositeConstants();
 		void Trace();
+
+		// False until the game's prepass targets are known
+		bool EnsureRasterTargets();
+		void CreateRasterTarget(RasterTarget& a_target, const RasterMerge::Shape& a_shape, UINT a_bindFlags, uint32_t a_arraySize = 1);
 
 		// Final scene at native resolution
 		bool Reconstruct();
@@ -55,7 +69,26 @@ namespace Standalone
 		bool m_Composited = false;
 		bool m_Reconstructed = false;
 
+		// This frame or the last culled the game's draws, which can leave non-finite pixels
+		bool m_Sanitize = false;
+
 		Config::Values m_Values;
+
+		// Kept while nothing is enabled, the passes don't have to be rebuilt then
+		Mode m_Mode = Mode::PathTracing;
+
+		// GPU driven raster targets, created to match the game's
+		RasterMerge m_RasterMerge;
+		RasterMerge::Shapes m_PrepassShapes{};
+		RasterMerge::Shapes m_RasterShapes{};
+		std::array<RasterTarget, RasterMerge::kTargets> m_RasterGBuffer;
+		RasterTarget m_RasterDepth;
+		RasterMerge::Shape m_ShadowShape{};
+		RasterTarget m_RasterShadowDepth;
+		// This frame's shadow views, for the game's shadow light renders
+		RasterOutputs m_RasterOutputs;
+		bool m_RasterDrawn = false;
+		bool m_PrepassWarned = false;
 
 		bool m_RayReconstructionAvailable = false;
 		bool m_WantsRayReconstruction = false;

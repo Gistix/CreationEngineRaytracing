@@ -43,7 +43,7 @@ namespace Standalone
 		// The renderer's results, after it is initialized
 		void ConnectOutputs();
 
-		SharedTarget CreateShared(uint32_t a_width, uint32_t a_height, DXGI_FORMAT a_format, UINT a_bindFlags);
+		SharedTarget CreateShared(uint32_t a_width, uint32_t a_height, DXGI_FORMAT a_format, UINT a_bindFlags, uint32_t a_arraySize = 1);
 		Output WrapOutput(ID3D11Texture2D* a_texture);
 
 		// Whether the game's own scene is linear, see GameColor.hlsli

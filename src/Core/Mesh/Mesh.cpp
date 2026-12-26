@@ -10,6 +10,10 @@ Mesh::Mesh(RE::BSTriShape* bsTriShape, nvrhi::ICommandList* commandList)
 	m_Name = MakeDebugName(bsTriShape);
 	m_BSTriShape = bsTriShape;
 	m_Type = Type::Default;
+#if defined(FALLOUT4)
+	const auto& bound = bsTriShape->modelBound;
+	m_ModelBound = float4(bound.center.x, bound.center.y, bound.center.z, bound.fRadius);
+#endif
 
 	const auto& geometryData = Util::Adapter::GetGeometryRuntimeData(bsTriShape);
 

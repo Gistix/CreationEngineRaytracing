@@ -14,7 +14,7 @@
 struct VertexOut
 {
     float4 Position : SV_POSITION;
-    float ClipDistance : SV_ClipDistance0;
+    float2 ClipDistance : SV_ClipDistance0;
 #if defined(ALPHA_TEST)
     float2 TexCoord : TEXCOORD0;
     float VertexAlpha : TEXCOORD1;
@@ -23,14 +23,35 @@ struct VertexOut
 #endif
 };
 
+// The projection DFLight.hlsl (POINTOMNI) looks omni shadow maps up with. Each half covers a hemisphere of light space
+// along z, depth is linear in the distance to the light. y is the signed distance to the plane between the halves.
+float4 ParaboloidPosition(RasterView view, float3 relativePosition, out float hemisphere)
+{
+    const float4 lightSpace = mul(view.ViewProj, float4(relativePosition, 1.0f));
+    const float3 position = lightSpace.xyz / lightSpace.w;
+    const float distance = max(length(position), 1e-4f);
+    const float3 direction = position / distance;
+
+    const float side = (view.Flags & RasterViewFlags::ParaboloidBack) != 0 ? -1.0f : 1.0f;
+    hemisphere = direction.z * side;
+
+    // The front half's rows run along y, the back half's against it, with x mirrored
+    const float2 map = direction.xy * float2(side, -1.0f) / max(1.0f + hemisphere, 1e-3f);
+    return float4(map, distance / view.LightRadius, 1.0f);
+}
+
 VertexOut MainVS(in uint vertexID : SV_VertexID, in uint instanceID : SV_InstanceID)
 {
     const RasterVertex rv = FetchRasterVertex(Draw.DrawIndex, vertexID, instanceID);
     const RasterView view = Views[Draw.ViewIndex];
 
     VertexOut o;
-    o.Position = ViewClipPosition(view, rv.RelativePosition);
-    o.ClipDistance = LODClipDistance(rv.Props, rv.WorldPosition);
+    float hemisphere = 1.0f;
+    if ((view.Flags & RasterViewFlags::Paraboloid) != 0)
+        o.Position = ParaboloidPosition(view, rv.RelativePosition, hemisphere);
+    else
+        o.Position = ViewClipPosition(view, rv.RelativePosition);
+    o.ClipDistance = float2(LODClipDistance(rv.Props, rv.WorldPosition), hemisphere);
 
 #if defined(ALPHA_TEST)
     o.TexCoord = rv.Vertex.Texcoord0;

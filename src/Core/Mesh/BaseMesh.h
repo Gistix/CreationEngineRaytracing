@@ -228,6 +228,8 @@ public:
 	uint16_t GetMeshIndex() const { return m_MeshIndex; }
 
 	const auto& GetWorldBound() const { return m_WorldBound; }
+	// Mesh-local bounding sphere, a radius of 0 when the vertices move or the mesh has none
+	const float4& GetModelBound() const { return m_ModelBound; }
 
 	// LOD geometry whose bound reaches into the active LOD clip volume
 	bool TouchesLODClipVolume(const Util::Adapter::LODClipVolume& volume) const;
@@ -350,6 +352,7 @@ protected:
 	bool m_IsReady = false;
 
 	RE::NiBound m_WorldBound;
+	float4 m_ModelBound{};
 
 	mutable uint64_t m_LastVisitedFrame = Constants::INVALID_FRAME_INDEX;
 

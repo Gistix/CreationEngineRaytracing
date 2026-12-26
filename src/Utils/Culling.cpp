@@ -101,13 +101,20 @@ namespace Util
 		{
 			auto* scene = Scene::GetSingleton();
 
-			if (scene->ApplyPathTracingCull()) {
-				auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
-				const bool isSun = shadowSceneNode && light == static_cast<const RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight);
-				return !(isSun && KeepsGodrayCasters());
-			}
+			auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
+			const bool isSun = shadowSceneNode && light == static_cast<const RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight);
 
-			return scene->ApplyRasterCull();
+			if (scene->ApplyPathTracingCull())
+				return !(isSun && KeepsGodrayCasters());
+
+			if (!scene->ApplyRasterShadowCull())
+				return false;
+
+			// CERT draws all of the world's shadows. Other scenes (Interface3D) keep theirs.
+			if (isSun || !light)
+				return true;
+			const auto isLight = [&](const auto& other) { return other.get() == light; };
+			return shadowSceneNode && std::any_of(shadowSceneNode->shadowLights.begin(), shadowSceneNode->shadowLights.end(), isLight);
 		}
 
 		bool ShouldSkipSunShadowCasters()
@@ -236,7 +243,7 @@ namespace Util
 				if (scene->ApplyRasterCull()) {
 					// DoQuery's shadow caster walk feeds only the sun's caster walk, skipped (ShouldSkipShadowCasters)
 					if (walk == Walk::kShadowCaster)
-						return CullMode::kSkip;
+						return scene->ApplyRasterShadowCull() ? CullMode::kSkip : CullMode::kNone;
 
 					// The result also sets the object's visibility flag and calls its visibility callbacks
 					return CullMode::kTest;

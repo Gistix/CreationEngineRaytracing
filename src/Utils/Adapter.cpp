@@ -839,6 +839,27 @@ namespace Util
 #endif
 		}
 
+#if defined(FALLOUT4)
+		bool HasSunShadows()
+		{
+			// DrawWorld::SetShadows is only "mov [flag], cl", the flag has no address library ID shared by NG and AE
+			static const bool* flag = [] {
+				const REL::Relocation<const std::uint8_t*> setShadows{ REL::VariantID{ 1275479, 2318353 } };
+				const auto* code = setShadows.get();
+				if (code[0] != 0x88 || code[1] != 0x0D) {
+					logger::warn("DrawWorld::SetShadows is patched, sun shadows are drawn in every interior");
+					return static_cast<const bool*>(nullptr);
+				}
+
+				std::int32_t offset;
+				std::memcpy(&offset, code + 2, sizeof(offset));
+				return reinterpret_cast<const bool*>(code + 6 + offset);
+			}();
+
+			return !flag || *flag;
+		}
+#endif
+
 		RE::NiIntegersExtraData* GetIntegersExtraData(RE::BSTriShape* a_triShape, const char* a_name)
 		{
 #if defined(SKYRIM)

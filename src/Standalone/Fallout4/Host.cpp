@@ -109,6 +109,41 @@ namespace Standalone
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		// The world's opaque batches, the first person model has a call of its own
+		struct DrawWorld_DeferredPrePass_WorldBatches
+		{
+			static void thunk(RE::BSShaderAccumulator* a_accumulator, std::int32_t a_shaderType, bool a_alpha, std::int32_t a_group)
+			{
+				Host::Get().OnPreWorldPrepassBatches();
+				func(a_accumulator, a_shaderType, a_alpha, a_group);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// Lights render their shadow maps one at a time, right before the lighting reads them
+		template <class Light>
+		struct ShadowLight_Render
+		{
+			static void thunk(Light* a_light, std::uint32_t a_mask)
+			{
+				func(a_light, a_mask);
+				Host::Get().OnShadowLightRendered(a_light);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+
+			static void Install()
+			{
+				REL::Relocation<std::uintptr_t> vtbl{ Light::VTABLE[0] };
+				func = vtbl.write_vfunc(RE::BSShadowLight::RENDER_SLOT, thunk);
+			}
+		};
+
+		// Without a sun the spot lights still use this target
+		ID3D11Texture2D* ShadowMapTexture()
+		{
+			return Util::Adapter::GetDepthStencilTexture(static_cast<uint32_t>(RE::BSGraphics::RenderTargetManager::QShadowMapArrayDepthStencil()));
+		}
+
 		// DrawWorld::Forward draws the sky, then the clouds with this call. Water, alpha and effects follow
 		// and must be drawn over the path traced scene.
 		struct DrawWorld_Forward_Clouds
@@ -194,7 +229,11 @@ namespace Standalone
 			const auto temporalData = FindCall("DrawWorld::Begin", RE::ID::DrawWorld::Begin,
 				{ 0x3C1, 0x38C, 0x38C }, RE::ID::BSGraphics::State::UpdateTemporalData);
 
+			const auto worldBatches = FindCall("DrawWorld::DeferredPrePass", RE::ID::DrawWorld::DeferredPrePass,
+				{ 0x36A, 0x371, 0x371 }, RE::ID::BSShaderAccumulator::RenderBatches);
+
 			HookCall<CreateDeviceAndSwapChain>(createDevice);
+			HookCall<DrawWorld_DeferredPrePass_WorldBatches>(worldBatches);
 			HookCall<DrawWorld_Begin_UpdateTemporalData>(temporalData);
 			HookCall<DrawWorld_Forward_Clouds>(clouds);
 			HookCall<DrawWorld_RenderUI_RenderEffectRange>(imagespace);
@@ -206,6 +245,9 @@ namespace Standalone
 		stl::detour_thunk<Renderer_ResetState>(RE::ID::BSGraphics::Renderer::ResetState);
 		stl::detour_thunk<DrawWorld_SetUpdateWaterFunc>(RE::ID::DrawWorld::SetUpdateWaterFunc);
 		stl::detour_thunk<DrawWorld_DeferredPrePass>(RE::ID::DrawWorld::DeferredPrePass);
+		ShadowLight_Render<RE::BSShadowDirectionalLight>::Install();
+		ShadowLight_Render<RE::BSShadowFrustumLight>::Install();
+		ShadowLight_Render<RE::BSShadowParabolicLight>::Install();
 
 		REL::Relocation<std::uintptr_t> temporalAA{ RE::VTABLE::ImageSpaceEffectTemporalAA[0] };
 		ImageSpaceEffectTemporalAA_IsActive::func = temporalAA.write_vfunc(0x8, ImageSpaceEffectTemporalAA_IsActive::thunk);
@@ -221,6 +263,8 @@ namespace Standalone
 		m_Traced = false;
 		m_Composited = false;
 		m_Reconstructed = false;
+		m_RasterDrawn = false;
+		m_RasterOutputs = {};
 	}
 
 	void Host::OnDeviceCreated(ID3D11Device* a_device)
@@ -233,6 +277,7 @@ namespace Standalone
 		Guard("Setup", [&] {
 			CreateDevice(a_device);
 			CreatePasses();
+			m_RasterMerge.Create(m_Device11.get());
 
 			CreateRenderer(Config::Get().Snapshot().renderer);
 
@@ -255,11 +300,13 @@ namespace Standalone
 		Config::Get().ConsumeChanges();
 		ReadSettings();
 		::Initialize(m_Values.settings);
+		if (m_Values.raster)
+			::UpdateRasterSettings(m_Values.rasterSettings);
 		UpdateFeatureData();
 
 		ConnectOutputs();
 
-		logger::info("[Standalone] Path tracing at {}x{}", sceneDesc.Width, sceneDesc.Height);
+		logger::info("[Standalone] Resources ready at {}x{}", sceneDesc.Width, sceneDesc.Height);
 		UpdateStatus();
 		return true;
 	}
@@ -286,16 +333,29 @@ namespace Standalone
 		if (!changed && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
 			return;
 		ReadSettings();
-		::UpdateSettings(m_Values.settings);
+		PushSettings();
 		UpdateFeatureData();
 		UpdateStatus();
+	}
+
+	void Host::PushSettings()
+	{
+		// Both rebuild the passes, this order never builds path tracing with the raster on
+		if (!m_Values.raster)
+			::UpdateRasterSettings(m_Values.rasterSettings);
+		::UpdateSettings(m_Values.settings);
+		if (m_Values.raster)
+			::UpdateRasterSettings(m_Values.rasterSettings);
 	}
 
 	void Host::ReadSettings()
 	{
 		m_Values = Config::Get().Snapshot();
+		if (m_Values.enabled || m_Values.raster)
+			m_Mode = m_Values.settings.GeneralSettings.Mode;
+		m_Values.settings.GeneralSettings.Mode = m_Mode;
 		m_RayReconstructionAvailable = m_RayReconstruction.IsAvailable();
-		m_WantsRayReconstruction = m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR;
+		m_WantsRayReconstruction = !m_Values.raster && m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR;
 		if (m_WantsRayReconstruction && !m_RayReconstructionAvailable)
 			m_Values.settings.GeneralSettings.Denoiser = Denoiser::NRD_Reblur;
 
@@ -319,6 +379,8 @@ namespace Standalone
 	void Host::UpdateStatus()
 	{
 		auto status = std::format("Running at {}x{}.", m_SceneSize.x, m_SceneSize.y);
+		if (m_Values.raster)
+			status += " GPU driven renderer is on.";
 		if (m_Upscaling)
 			status += std::format(" Path tracing at {}x{}, upscaled.", m_TraceSize.x, m_TraceSize.y);
 		if (m_WantsRayReconstruction && !m_RayReconstructionAvailable)
@@ -368,7 +430,8 @@ namespace Standalone
 	{
 		UpdateJitter();
 		::UpdateCamera();
-		UpdateSkyHemisphere();
+		if (m_Values.enabled)
+			UpdateSkyHemisphere();
 
 		RunOnD3D12([] {
 			::Execute();
@@ -408,23 +471,130 @@ namespace Standalone
 		return true;
 	}
 
+	void Host::CreateRasterTarget(RasterTarget& a_target, const RasterMerge::Shape& a_shape, UINT a_bindFlags, uint32_t a_arraySize)
+	{
+		a_target.shared = CreateShared(a_shape.width, a_shape.height, a_shape.format, D3D11_BIND_SHADER_RESOURCE | a_bindFlags, a_arraySize);
+		a_target.srv = nullptr;
+		ThrowIfFailed(m_Device11->CreateShaderResourceView(a_target.shared.texture.get(), nullptr, a_target.srv.put()), "Creating a raster target view");
+	}
+
+	bool Host::EnsureRasterTargets()
+	{
+		if (m_PrepassShapes[0].format == DXGI_FORMAT_UNKNOWN)
+			return false;
+
+		// The game renders its own shadow maps until this exists
+		auto shadowShape = m_ShadowShape;
+		if (auto* texture = ShadowMapTexture()) {
+			const auto desc = Describe(texture);
+			shadowShape = { desc.Width, desc.Height, DXGI_FORMAT_R32_FLOAT };
+		}
+
+		if (m_RasterShapes == m_PrepassShapes && m_ShadowShape == shadowShape)
+			return true;
+
+		if (m_RasterShapes != m_PrepassShapes) {
+			for (uint32_t i = 0; i < RasterMerge::kTargets; i++)
+				CreateRasterTarget(m_RasterGBuffer[i], m_PrepassShapes[i], D3D11_BIND_RENDER_TARGET);
+			CreateRasterTarget(m_RasterDepth, { m_SceneSize.x, m_SceneSize.y, DXGI_FORMAT_R32_FLOAT }, D3D11_BIND_UNORDERED_ACCESS);
+		}
+		if (m_ShadowShape != shadowShape)
+			// Spot and omni light maps, packed. Fewer slices when each takes 128 MB.
+			CreateRasterTarget(m_RasterShadowDepth, shadowShape, D3D11_BIND_UNORDERED_ACCESS, shadowShape.width > 2048 ? 5 : 9);
+
+		::RasterTargets targets{};
+		targets.albedo = m_RasterGBuffer[0].shared.native.get();
+		targets.normal = m_RasterGBuffer[1].shared.native.get();
+		targets.material = m_RasterGBuffer[2].shared.native.get();
+		targets.auxA = m_RasterGBuffer[3].shared.native.get();
+		targets.specTint = m_RasterGBuffer[4].shared.native.get();
+		targets.motionVectors = m_RasterGBuffer[5].shared.native.get();
+		targets.depth = m_RasterDepth.shared.native.get();
+		targets.shadowDepth = m_RasterShadowDepth.shared.native.get();
+		::SetRasterTargets(targets);
+
+		m_RasterShapes = m_PrepassShapes;
+		m_ShadowShape = shadowShape;
+		logger::info("[Standalone] GPU driven renderer at {}x{}, shadow maps at {}x{}", m_RasterShapes[0].width, m_RasterShapes[0].height, m_ShadowShape.width, m_ShadowShape.height);
+		return true;
+	}
+
+	void Host::OnShadowLightRendered(const RE::BSShadowLight* a_light)
+	{
+		if (!m_RasterOutputs.shadowViewCount)
+			return;
+
+		Guard("Merging the GPU driven shadows", [&] {
+			auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
+			for (uint32_t i = 0; i < m_RasterOutputs.shadowViewCount; i++) {
+				const auto& view = m_RasterOutputs.shadowViews[i];
+				if (view.light != a_light)
+					continue;
+
+				auto& target = manager->GetDepthStencilTarget(view.depthStencilTarget);
+				auto* depth = view.arraySlice < std::size(target.dsView) ? reinterpret_cast<ID3D11DepthStencilView*>(target.dsView[view.arraySlice]) : nullptr;
+				if (depth)
+					m_RasterMerge.DrawShadow(m_Context11.get(), m_PassState.get(), depth, m_RasterShadowDepth.srv.get(), view);
+			}
+		});
+	}
+
+	void Host::OnPreWorldPrepassBatches()
+	{
+		const bool drawn = std::exchange(m_RasterDrawn, false);
+		if (!m_ResourcesReady || !m_Values.raster)
+			return;
+
+		Guard("Merging the GPU driven raster", [&] {
+			const auto bindings = RasterMerge::GetBindings(m_Context11.get());
+			if (!bindings) {
+				if (!std::exchange(m_PrepassWarned, true))
+					logger::warn("[Standalone] The game's prepass has other targets than expected, the GPU driven renderer can't draw");
+				return;
+			}
+			m_PrepassShapes = bindings->shapes;
+			if (!drawn || m_RasterShapes != m_PrepassShapes)
+				return;
+
+			RasterMerge::Inputs inputs;
+			for (uint32_t i = 0; i < RasterMerge::kTargets; i++)
+				inputs.gbuffer[i] = m_RasterGBuffer[i].srv.get();
+			inputs.depth = m_RasterDepth.srv.get();
+			m_RasterMerge.Draw(m_Context11.get(), m_PassState.get(), *bindings, inputs, Renderer::GetSingleton()->GetDynamicResolution());
+		});
+	}
+
 	void Host::OnPreDeferredPrePass()
 	{
+		m_RasterDrawn = false;
+		m_RasterOutputs = {};
 		m_Traced = false;
 		m_Composited = false;
 		m_Reconstructed = false;
 		if (!m_ResourcesReady)
 			return;
 
-		Guard("Path tracing", [&] {
+		Guard("Rendering", [&] {
+			const auto active = [&] { return m_Values.enabled || m_Values.raster; };
+			m_Sanitize = active();
 			ApplySettings();
-			if (!m_Values.enabled || !HasWorldCamera())
+			m_Sanitize |= active();
+			if (!active() || !HasWorldCamera())
 				return;
 
 			if (auto* sceneColor = TargetTexture(kSceneColor)) {
 				const auto desc = Describe(sceneColor);
 				if (desc.Width != m_SceneSize.x || desc.Height != m_SceneSize.y)
 					throw std::runtime_error("the game's resolution changed, restart it to continue");
+			}
+
+			if (m_Values.raster) {
+				if (!EnsureRasterTargets())
+					return;
+				Trace();
+				m_RasterDrawn = Scene::GetSingleton()->HasRasterFrame();
+				::GetRasterOutputs(m_RasterOutputs);
+				return;
 			}
 
 			const bool rasterCulled = m_Values.settings.ExperimentalSettings.PathTracingCull != PTCullMode::Disabled;
@@ -469,9 +639,15 @@ namespace Standalone
 
 	void Host::OnPreImagespace()
 	{
-		if (!m_ResourcesReady || !m_Values.enabled)
+		if (!m_ResourcesReady)
 			return;
-		Guard("Sanitizing the scene", [&] { m_Composite.Sanitize(m_Context11.get(), m_PassState.get()); });
+		if (m_Sanitize) {
+			Guard("Sanitizing the scene", [&] {
+				m_Composite.Sanitize(m_Context11.get(), m_PassState.get());
+			});
+		}
+		if (!m_Values.enabled)
+			return;
 
 		Guard("DLSS Ray Reconstruction", [&] {
 			if (std::exchange(m_Composited, false) && !m_Upscaling && m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR) {

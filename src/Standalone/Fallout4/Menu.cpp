@@ -36,7 +36,7 @@ namespace Standalone::Menu
 		const std::vector<Page>& GetPages()
 		{
 			static const std::vector<Page> pages{
-				{ "home", "general", "Home", "Path tracing switch and how it fits into the game", "house", { "general", "home-advanced", "debug" } },
+				{ "home", "general", "Home", "Path tracing switch and how it fits into the game", "house", { "general", "gpu-driven-raster", "home-advanced", "debug" } },
 				{ "path_tracing", "path_tracing", "General", "Bounces, samples and denoising", "sun", { "path-tracing", "advanced" } },
 				{ "material", "path_tracing", "Material", "Surface roughness, metalness and diffuse model", "palette", { "material" } },
 				{ "lighting", "path_tracing", "Lighting", "Light strengths", "lightbulb", { "lighting" } },

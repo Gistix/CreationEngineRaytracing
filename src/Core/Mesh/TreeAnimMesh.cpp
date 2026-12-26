@@ -15,6 +15,7 @@ TreeAnimMesh::TreeAnimMesh(RE::BSTriShape* bsTriShape, nvrhi::ICommandList* comm
 	m_IsReady = false;
 
 	m_Type = Type::TreeAnim;
+	m_ModelBound = {};
 
 	const auto slotIndex = m_VertexBuffer.m_Descriptor.Get();
 	auto device = Renderer::GetSingleton()->GetDevice();

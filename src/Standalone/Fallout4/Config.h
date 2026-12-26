@@ -3,6 +3,7 @@
 #include "PCH.h"
 
 #include "Standalone/RayReconstruction.h"
+#include "Types/RasterSettings.h"
 #include "Types/Settings.h"
 
 #include <DearModdingUI/Client.h>
@@ -34,6 +35,9 @@ namespace Standalone
 		struct Values
 		{
 			bool enabled = true;
+			// GPU driven raster, while path tracing is off
+			bool raster = false;
+			RasterSettings rasterSettings;
 			GodrayMode godrays = GodrayMode::Shadowed;
 			Upscaling upscaling = Upscaling::Native;
 			ReconstructionModel reconstructionModel = ReconstructionModel::Default;

@@ -5,6 +5,7 @@
 MeshManager::MeshManager()
 	: 	m_MeshSlots(sizeof(uint32_t), Constants::NUM_MESHES_MAX, 0),
 	m_GeometrySlots(sizeof(MeshData), Constants::NUM_MESHES_MAX, 0),
+	m_MeshBoundSlots(sizeof(float4), Constants::NUM_MESHES_MAX),
 	m_TransformSlots(sizeof(float3x4), Constants::NUM_MESHES_MAX),
 	m_PrevTransformSlots(sizeof(float3x4), Constants::NUM_MESHES_MAX),
 	m_PropertiesSlots(sizeof(PropertiesData), Constants::NUM_MESHES_MAX, 0),
@@ -43,6 +44,12 @@ void MeshManager::CreateBuffers()
 		.setDebugName("Mesh Buffer");
 
 	m_MeshBuffer = device->createBuffer(meshDesc);
+
+	m_MeshBoundBuffer = device->createBuffer(nvrhi::BufferDesc()
+		.setByteSize(Constants::NUM_MESHES_MAX * sizeof(float4))
+		.setStructStride(sizeof(float4))
+		.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource)
+		.setDebugName("Mesh Bound Buffer"));
 
 	auto propsDesc = nvrhi::BufferDesc()
 		.setByteSize(Constants::NUM_MESHES_MAX * sizeof(PropertiesData))
@@ -98,6 +105,11 @@ void MeshManager::WriteTransformData(uint32_t index, const float3x4& transform, 
 void MeshManager::WriteMeshData(uint32_t index, const MeshData& meshData)
 {
 	m_GeometrySlots.Write(index * sizeof(MeshData), &meshData, sizeof(MeshData));
+}
+
+void MeshManager::WriteMeshBound(uint32_t index, const float4& bound)
+{
+	m_MeshBoundSlots.Write(index * sizeof(float4), &bound, sizeof(float4));
 }
 
 void MeshManager::WritePropertiesData(uint32_t index, const PropertiesData& data)
@@ -179,6 +191,13 @@ void MeshManager::Flush(nvrhi::ICommandList* commandList)
 		const uint8_t* mirror = static_cast<const uint8_t*>(m_GeometrySlots.GetMirror());
 		for (const auto& [offset, size] : dirtyRanges)
 			commandList->writeBuffer(m_MeshBuffer, mirror + offset, size, offset);
+	}
+
+	{
+		auto dirtyRanges = m_MeshBoundSlots.ConsumeDirtyRanges();
+		const uint8_t* mirror = static_cast<const uint8_t*>(m_MeshBoundSlots.GetMirror());
+		for (const auto& [offset, size] : dirtyRanges)
+			commandList->writeBuffer(m_MeshBoundBuffer, mirror + offset, size, offset);
 	}
 
 	// Upload dirty properties

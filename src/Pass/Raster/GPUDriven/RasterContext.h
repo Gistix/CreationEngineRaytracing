@@ -26,6 +26,11 @@ namespace Pass::Raster::GPUDriven
 			Main,
 			SunShadow,    // slope bias, depth clip off (pancaking casters behind the near plane)
 			LocalShadow,  // slope bias
+			// As LocalShadow, for views whose projection mirrors the winding
+			LocalShadowMirrored,
+			// The same for a view copied into the engine's array
+			DirectShadow,
+			DirectShadowMirrored,
 			Count
 		};
 
@@ -57,20 +62,20 @@ namespace Pass::Raster::GPUDriven
 		void DrawDepth(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, DepthPipeline pipeline, uint32_t viewIndex, bool recovery);
 		void DrawGBuffer(nvrhi::ICommandList* commandList, bool recovery);
 
-		void ResolveDepth(nvrhi::ICommandList* commandList, nvrhi::ITexture* source, nvrhi::ITexture* destination, uint32_t slices);
+		void ResolveDepth(nvrhi::ICommandList* commandList, nvrhi::ITexture* source, nvrhi::ITexture* destination, std::span<const DepthRegion> regions);
 
 		nvrhi::ITexture* GetMainDepth() const { return m_MainDepth; }
 		nvrhi::ITexture* GetShadowDepth() const { return m_ShadowDepth; }
 		nvrhi::ITexture* GetSharedShadowDepth() const { return m_SharedShadowDepth; }
-		// The sun's cascades in the engine's format, copied slice by slice into the engine's own shadow array opened on
-		// D3D12. Both null when that failed. Not drawn into the engine's array directly: D3D11 sharing costs it the
-		// depth compression, which makes the draws several times slower.
+		// The sun's cascades, or without a sun the first spot or omni light, in the engine's format. Copied slice by slice
+		// into the engine's own shadow array opened on D3D12. Both null when that failed. Not drawn into the engine's array
+		// directly: D3D11 sharing costs it the depth compression, which makes the draws several times slower.
 		nvrhi::ITexture* GetSunShadowDepth() const { return m_SunShadowDepth; }
 		nvrhi::ITexture* GetEngineShadowDepth() const { return m_EngineShadowDepth; }
 		nvrhi::ITexture* GetSharedDepth() const { return m_SharedDepth; }
 		nvrhi::IFramebuffer* GetMainDepthFramebuffer();
-		// Where a shadow view draws: the engine's sun array or a slice of CERT's shadow depth
-		nvrhi::IFramebuffer* GetShadowFramebuffer(const RasterView& view);
+		// Where a shadow view draws: the array copied into the engine's or a slice of CERT's shadow depth
+		nvrhi::IFramebuffer* GetShadowFramebuffer(uint32_t viewIndex);
 
 		const ViewSet& GetViewSet() const { return m_ViewSet; }
 
@@ -86,6 +91,8 @@ namespace Pass::Raster::GPUDriven
 		// Slices of the engine's shadow array holding this frame's cascades, which the sun's shadow render must not
 		// clear. Once per frame: the spot lights draw over slice 0 afterwards.
 		uint32_t TakeSunShadowSlices();
+		// The same for a spot or omni light about to render. None left once another light rendered over them.
+		uint32_t TakeLocalShadowSlices(const void* light);
 		// The game cleared them anyway: from the next frame on the cascades go through the caller's copy
 		void OnSunShadowsCleared();
 
@@ -168,8 +175,7 @@ namespace Pass::Raster::GPUDriven
 		nvrhi::ShaderHandle m_GBufferVS[2];
 		nvrhi::ShaderHandle m_GBufferPS;
 
-		// [pipeline][class], created against the first framebuffer they draw into
-		// [pipeline][class][indexed]
+		// [pipeline][class][indexed], created against the first framebuffer they draw into
 		nvrhi::GraphicsPipelineHandle m_DepthPipelines[static_cast<uint32_t>(DepthPipeline::Count)][RasterDrawClass::Count][2];
 		nvrhi::GraphicsPipelineHandle m_GBufferPipelines[RasterDrawClass::Count][2];
 
@@ -194,11 +200,10 @@ namespace Pass::Raster::GPUDriven
 
 		void DrawLists(nvrhi::ICommandList* commandList, nvrhi::GraphicsState& state, const ClassPipelines& pipelines, uint32_t argsBase, uint32_t viewIndex);
 
-		// Args layout: [view][class][draw] for kMaxViews views, then the main view's recovery [class][draw]
-		uint32_t ViewArgsBase(uint32_t viewIndex) const { return viewIndex * RasterDrawClass::Count * m_MaxDraws; }
+		// Args layout: [view][draw] for kMaxViews views, then the main view's recovery [draw], each split into its lists
+		// (IndexPools::Section). One record count per view and list.
+		uint32_t ViewArgsBase(uint32_t viewIndex) const { return viewIndex * m_MaxDraws; }
 		uint32_t RecoveryArgsBase() const { return ViewArgsBase(kMaxViews); }
-		// One record count per list, at the list's index: argsBase / m_MaxDraws + class, plus kNumDrawLists per index pool id
-		static constexpr uint32_t kNumDrawLists = (kMaxViews + 1) * RasterDrawClass::Count;
 
 		eastl::array<nvrhi::BindingSetHandle, Constants::MAX_FRAMES_IN_FLIGHT> m_CullBindingSets;
 		eastl::array<bool, Constants::MAX_FRAMES_IN_FLIGHT> m_CullBindingSetDirty{};

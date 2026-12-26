@@ -178,11 +178,19 @@ namespace Standalone
 			{ GodrayMode::Shadowed, "Shadowed" } })
 			.isVisible = [this] { return Read<PTCullMode>(CERT(ExperimentalSettings.PathTracingCull)) != PTCullMode::Disabled; };
 
+		Group("gpu-driven-raster", "GPU Driven Renderer");
+		Toggle("GPUDrivenRaster", "GPU Driven Renderer", "Experimental. Draws most of the game's opaque geometry on the GPU instead of the game's own draws. Only used while Path Tracing is off.", FIELD(raster));
+		Toggle("GPUDrivenOcclusion", "Occlusion Culling", "Skips objects hidden behind others.", FIELD(rasterSettings.OcclusionCulling)).isVisible = When(FIELD(raster));
+
 		Group("home-advanced", "Advanced");
 		Toggle("ShaderExecutionReordering", "Shader Execution Reordering", "Groups similar rays for speed, on GPUs that support it.", CERT(AdvancedSettings.ShaderExecutionReordering));
 		Toggle("UseRayQuery", "Use Ray Query", "Traces from compute shaders. Ignored while Shader Execution Reordering is active. Needs a restart.", FIELD(renderer.UseRayQuery));
 
 		Group("debug", "Debug");
+		Choice<TimingMode>("Timings", "Timings", "Writes the CPU and GPU time of each pass to CreationEngineRaytracing.log every frame. Extended adds the scene update.", CERT(DebugSettings.Timings), {
+			{ TimingMode::Disabled, "Disabled" },
+			{ TimingMode::Standard, "Standard" },
+			{ TimingMode::Extended, "Extended" } });
 		Toggle("ValidationLayer", "Validation Layer", "Checks rendering calls for errors, slow. Needs a restart.", FIELD(renderer.ValidationLayer));
 
 		Group("path-tracing", "General");
@@ -370,9 +378,15 @@ namespace Standalone
 		settings.ExperimentalSettings.GodrayShadows = values.godrays == GodrayMode::Shadowed;
 
 		// Nothing may be culled from the raster scene while path tracing is off
+		values.raster = values.raster && !values.enabled;
+		values.rasterSettings.Enabled = values.raster;
 		if (!values.enabled) {
-			settings.Enabled = false;
+			settings.Enabled = values.raster;
 			settings.ExperimentalSettings.PathTracingCull = PTCullMode::Disabled;
+		}
+		if (values.raster) {
+			settings.GeneralSettings.Mode = Mode::None;
+			settings.GeneralSettings.Denoiser = Denoiser::None;
 		}
 		return values;
 	}

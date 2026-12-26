@@ -271,6 +271,7 @@ uint32_t BLASCluster::UpdateGeometry()
 					mesh->GetInstanceCount());
 
 				meshManager->WriteMeshData(entry.geometryIndex, md);
+				meshManager->WriteMeshBound(entry.geometryIndex, float4(0.0f, 0.0f, 0.0f, 0.0f));
 			}
 			else {
 				for (size_t i = 0; i < entries.size(); i++) {
@@ -295,6 +296,7 @@ uint32_t BLASCluster::UpdateGeometry()
 					);
 
 					meshManager->WriteMeshData(entry.geometryIndex, md);
+					meshManager->WriteMeshBound(entry.geometryIndex, mesh->GetModelBound());
 				}
 			}
 		}

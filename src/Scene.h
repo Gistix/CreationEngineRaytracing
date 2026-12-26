@@ -156,6 +156,9 @@ struct Scene
 	// Geometry the raster draws is kept out of the game's prepass and shadow map registration
 	inline bool ApplyRasterCull() { return IsRasterActive() && CanCull(); }
 
+	// Without a shadow target the game renders its own shadow maps
+	inline bool ApplyRasterShadowCull() { return m_RasterTargets.shadowDepth && ApplyRasterCull(); }
+
 	// Whether a raster view of this frame can draw a world space sphere (true until the views exist)
 	bool IsVisibleToRaster(const RE::NiBound& bound) const;
 
@@ -204,8 +207,12 @@ struct Scene
 	void SetRasterTargets(const RasterTargets& targets);
 	RasterOutputs GetRasterOutputs();
 
+	// Whether the last Execute drew into the raster targets
+	bool HasRasterFrame() const;
+
 	// Around the sun's shadow render, see Context::TakeSunShadowSlices
 	uint32_t TakeRasterSunShadowSlices();
+	uint32_t TakeRasterLocalShadowSlices(const void* light);
 	void OnRasterSunShadowsCleared();
 
 	// Inserts the raster passes after Transform Composition

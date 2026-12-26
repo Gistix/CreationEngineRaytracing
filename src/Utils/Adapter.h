@@ -315,6 +315,10 @@ namespace Util
 
 		RE::BSPortalGraph* GetPortalGraph(RE::NiNode* node);
 		RE::ShadowSceneNode* GetShadowSceneNode(uint32_t index = 0);
+#if defined(FALLOUT4)
+		// Whether the game renders the sun's shadow maps: outdoors, and in interiors lit by the sky
+		bool HasSunShadows();
+#endif
 
 		RE::NiIntegersExtraData* GetIntegersExtraData(RE::BSTriShape* a_triShape, const char* a_name);
 		RE::NiBinaryExtraData* GetBinaryExtraData(RE::BSTriShape* a_triShape, const char* a_name);

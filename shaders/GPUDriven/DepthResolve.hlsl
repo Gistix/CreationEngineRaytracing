@@ -5,7 +5,9 @@
 
 struct ResolveConstants
 {
+    uint2 Offset;
     uint2 Size;
+    uint Slice;
 };
 VK_PUSH_CONSTANT ConstantBuffer<ResolveConstants> PC : register(b0);
 
@@ -18,5 +20,6 @@ void Main(uint3 dispatchThreadID : SV_DispatchThreadID)
     if (any(dispatchThreadID.xy >= PC.Size))
         return;
 
-    Dst[dispatchThreadID] = Src.Load(int4(dispatchThreadID, 0));
+    const uint3 texel = uint3(dispatchThreadID.xy + PC.Offset, PC.Slice);
+    Dst[texel] = Src.Load(int4(texel, 0));
 }

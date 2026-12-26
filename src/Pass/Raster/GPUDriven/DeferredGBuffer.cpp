@@ -13,6 +13,9 @@ namespace Pass::Raster::GPUDriven
 		if (m_Context->UsesRecovery())
 			m_Context->DrawGBuffer(commandList, true);
 
-		m_Context->ResolveDepth(commandList, m_Context->GetMainDepth(), m_Context->GetSharedDepth(), 1);
+		if (auto* sharedDepth = m_Context->GetSharedDepth()) {
+			const DepthRegion region{ {}, uint2(sharedDepth->getDesc().width, sharedDepth->getDesc().height), 0 };
+			m_Context->ResolveDepth(commandList, m_Context->GetMainDepth(), sharedDepth, { &region, 1 });
+		}
 	}
 }

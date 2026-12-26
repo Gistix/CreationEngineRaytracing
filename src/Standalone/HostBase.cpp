@@ -119,13 +119,13 @@ namespace Standalone
 			throw std::runtime_error("the renderer did not initialize");
 	}
 
-	HostBase::SharedTarget HostBase::CreateShared(uint32_t a_width, uint32_t a_height, DXGI_FORMAT a_format, UINT a_bindFlags)
+	HostBase::SharedTarget HostBase::CreateShared(uint32_t a_width, uint32_t a_height, DXGI_FORMAT a_format, UINT a_bindFlags, uint32_t a_arraySize)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_width;
 		desc.Height = a_height;
 		desc.MipLevels = 1;
-		desc.ArraySize = 1;
+		desc.ArraySize = a_arraySize;
 		desc.Format = a_format;
 		desc.SampleDesc = { 1, 0 };
 		desc.Usage = D3D11_USAGE_DEFAULT;

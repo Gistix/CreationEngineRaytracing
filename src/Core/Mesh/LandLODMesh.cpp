@@ -11,6 +11,7 @@ LandLODMesh::LandLODMesh(RE::BSTriShape* bsTriShape, nvrhi::ICommandList* comman
 	if (!IsReady())
 		return;
 	m_IsReady = false;
+	m_ModelBound = {};
 
 	m_Flags.set(Flags::LandLOD4);
 
