@@ -40,6 +40,9 @@
 
 #include "include/NRD.hlsli"
 
+#include "raytracing/include/SkyGuides.hlsli"
+#include "raytracing/include/DeltaSplit.hlsli"
+
 float3 GetUnderwaterAbsorption()
 {
 #if defined(SKYRIM)
@@ -54,29 +57,6 @@ float3 GetUnderwaterAbsorption()
     return 0.0f;
 #endif
 }
-
-static const float kEnvironmentMapSceneDistance = 50000.0f;
-
-#if defined(DLSS_RR)
-// Values the DLSS-RR integration guide recommends for sky pixels
-void WriteSkyGuides(uint2 idx)
-{
-    DiffuseAlbedo[idx] = float3(0.5f, 0.5f, 0.5f);
-    SpecularAlbedo[idx] = float3(0.0f, 0.0f, 0.0f);
-    SpecularHitDistance[idx] = NRD_FP16_MAX;
-}
-#endif
-
-// Water and glass trace their reflection and refraction separately instead of picking one at random
-#if defined(STABLE_PLANES) && !(defined(SHARC) && SHARC_UPDATE) && LIGHTING_MODE != LIGHTING_MODE_DIFFUSE
-#   define DELTA_SPLIT 1
-
-// Lobes weaker than this aren't worth a path of their own
-static const float kDeltaSplitMinThroughput = 0.01f;
-
-// Further water and glass surfaces each side follows before one of them is dropped
-static const uint kDeltaSplitMaxInterfaces = 2;
-#endif
 
 #if defined(RESTIR_GI)
 #   define RESTIR_GI_CAPTURE 1
@@ -555,8 +535,6 @@ void Main()
 #if defined(NRD)
     float3 diffuseRadiance = directDiffuse;
     float3 specularRadiance = directSpecular;
-#else
-    float3 radiance = float3(0.0f, 0.0f, 0.0f);
 #endif
     bool isSpecular = false;
     
@@ -587,7 +565,9 @@ void Main()
 #endif    
     
 #if defined(DELTA_SPLIT)
-    // Both sides are lit where they first land, then only one of them goes on to gather indirect light
+    // Both sides are lit where they first land, then only one of them goes on to gather indirect light.
+    // The refraction starts over from a handful of values: whatever it reads from the primary surface has to be kept
+    // around while the reflection is traced, which every pixel pays for.
     DeltaLobe splitReflection = DeltaLobe::make();
     DeltaLobe splitTransmission = DeltaLobe::make();
     bool deltaSplit = false;
@@ -609,13 +589,14 @@ void Main()
     const float splitReflectionLuminance = Color::RGBToLuminance(splitReflection.thp);
     const float splitReflectionP = deltaSplit ?
         clamp(splitReflectionLuminance / (splitReflectionLuminance + Color::RGBToLuminance(splitTransmission.thp)), 0.1f, 0.9f) : 0.0f;
-    bool splitReflectionLanded = false;
     float3 splitAlbedo = 0.0f;
 
-    // What is seen through the water or glass, as if it was on the primary ray
-    float3 splitBackgroundPosition = 0.0f;
-    float3 splitBackgroundMotion = 0.0f;
-    bool splitBackgroundVisible = false;
+#   if defined(DLSS_RR)
+    // Depth, normal and hit distance describe the water or glass, DLSS-RR finds the motion of the reflection with them.
+    // The motion vectors are left for what is seen through it.
+    if (deltaSplit)
+        SpecularAlbedo[idx] = saturate(splitReflection.thp);
+#   endif
 
     const uint pathsPerSample = deltaSplit ? 2 : 1;
 #else
@@ -623,30 +604,14 @@ void Main()
 #endif
 
     [loop]
-    for (uint i = 0; i < MAX_SAMPLES * pathsPerSample; i++)
+    for (uint i = 0; i < MAX_SAMPLES; i++)
     {
-        const uint sampleIndex = Camera.FrameIndex * MAX_SAMPLES + i / pathsPerSample;
+        const uint sampleIndex = Camera.FrameIndex * MAX_SAMPLES + i;
         randomSeed = InitRandomSeed(idx, size, sampleIndex);
 
 #if defined(DELTA_SPLIT)
-        // Both sides restart from the same seed, so they agree on which one goes on
-        const bool splitIsTransmission = deltaSplit && (i & 1) != 0;
         const bool splitPicksReflection = deltaSplit && Random(randomSeed) < splitReflectionP;
-        bool splitLanded = false;
-
-        // Neutral unless the path lands on something with an albedo of its own
-        float3 splitHitAlbedo = 0.5f;
-        float3 splitHitThroughput = 0.0f;
-
-        // Refraction makes things look closer, by the ratio of the refractive indices
-        float splitApparentDistance = primarySceneDistance;
-        float splitRelativeIOR = 1.0f;
-        float3 splitPreviousPosition = sourceSurface.Position;
-
-        if (splitIsTransmission)
-            splitBackgroundVisible = true;
-        else
-            splitReflectionLanded = false;
+        bool splitReflectionLanded = false;
 #endif
 
 #if defined(SHARC) && SHARC_UPDATE
@@ -658,14 +623,72 @@ void Main()
         bsdf = sourceBSDF;
         rayCone = sourceRayCone; 
         
-#if defined(NRD)
-        float accumulatedHitDist = 0;
-#endif        
-        
         material = sourceMaterial;
         instance = sourceInstance;
         payload = sourcePayload;
         
+        float3 faceNormalOriented = dot(brdfContext.ViewDirection, surface.FaceNormal) >= 0.0f ? surface.FaceNormal : -surface.FaceNormal;
+#if LIGHTING_MODE != LIGHTING_MODE_DIFFUSE
+        BSDFSample nextBsdfSample;
+        bool nextBsdfValid;
+        {
+            float4 scatterSamples;
+            float2 scatterExtraSamples;
+            GenerateScatterBSDFSamples(idx, sampleIndex, 1, 0, scatterSamples, scatterExtraSamples);
+            nextBsdfValid = bsdf.SampleBSDF(brdfContext, material.Feature, surface, nextBsdfSample, scatterSamples, scatterExtraSamples);
+        }
+#endif
+
+#if defined(DELTA_SPLIT)
+#   if USE_SIA_INTERPOLATION
+        const float3 splitOrigin = OffsetRaySIA(surface.Position, faceNormalOriented, surface.SIAOffset, true);
+#   else
+        const float3 splitOrigin = OffsetRay(surface.Position, faceNormalOriented, surface.PositionError, true);
+#   endif
+        const float3 splitDirection = splitTransmission.dir;
+        const uint3 splitPacked = f32tof16(splitTransmission.thp) | (f32tof16(surface.VolumeAbsorption) << 16);
+
+        if (deltaSplit)
+        {
+            nextBsdfSample = MakeDeltaSample(splitReflection.dir, splitReflection.thp, LobeType::DeltaReflection);
+            nextBsdfValid = true;
+        }
+#endif
+
+        [loop]
+        for (uint path = 0; path < pathsPerSample; path++)
+        {
+#if defined(DELTA_SPLIT)
+        const bool splitIsTransmission = path != 0;
+        bool splitLanded = false;
+
+        // Refraction makes things look closer, by the ratio of the refractive indices
+        float splitApparentDistance = primarySceneDistance;
+        float splitRelativeIOR = 1.0f;
+        bool splitBackgroundVisible = splitIsTransmission;
+
+        if (splitIsTransmission)
+        {
+            surface = (Surface)0;
+            surface.Primary = true;
+            // Already offset, a face normal of zero keeps it as is
+            surface.Position = splitOrigin;
+            surface.VolumeAbsorption = float3(f16tof32(splitPacked.x >> 16), f16tof32(splitPacked.y >> 16), f16tof32(splitPacked.z >> 16));
+            surface.IOR = sourceSurface.IOR;
+            surface.IsThinSurface = sourceSurface.IsThinSurface;
+            faceNormalOriented = 0.0f;
+            rayCone = RayCone::make(Raytracing.PixelConeSpreadAngle * primarySceneDistance, Raytracing.PixelConeSpreadAngle);
+
+            nextBsdfSample = MakeDeltaSample(splitDirection, f16tof32(splitPacked & 0xFFFF), LobeType::DeltaTransmission);
+            nextBsdfValid = true;
+        }
+
+#endif
+
+#if defined(NRD)
+        float accumulatedHitDist = 0;
+#endif
+
         float3 sampleRadiance = float3(0.0f, 0.0f, 0.0f);
         float3 throughput = float3(1.0f, 1.0f, 1.0f);
         bool arrivedViaDelta = false;
@@ -683,33 +706,9 @@ void Main()
         // Water volume tracking for Beer-Lambert absorption
         bool insideWaterVolume = Camera.IsUnderwater != 0;
         float3 waterVolumeAbsorption = insideWaterVolume ? underwaterAbsorption : float3(0.0f, 0.0f, 0.0f);
-        
+
 #if defined(RAW_RADIANCE)
         float3 throughputDelta = float3(1.0f, 1.0f, 1.0f);
-#endif
-
-        float3 faceNormalOriented = dot(brdfContext.ViewDirection, surface.FaceNormal) >= 0.0f ? surface.FaceNormal : -surface.FaceNormal;
-#if LIGHTING_MODE != LIGHTING_MODE_DIFFUSE
-        BSDFSample nextBsdfSample;
-        bool nextBsdfValid;
-        {
-            float4 scatterSamples;
-            float2 scatterExtraSamples;
-            GenerateScatterBSDFSamples(idx, sampleIndex, 1, diffuseBounceCount, scatterSamples, scatterExtraSamples);
-            nextBsdfValid = bsdf.SampleBSDF(brdfContext, material.Feature, surface, nextBsdfSample, scatterSamples, scatterExtraSamples);
-        }
-#endif
-
-#if defined(DELTA_SPLIT)
-        if (deltaSplit)
-        {
-            nextBsdfSample = (BSDFSample)0;
-            nextBsdfSample.wo = splitIsTransmission ? splitTransmission.dir : splitReflection.dir;
-            nextBsdfSample.weight = splitIsTransmission ? splitTransmission.thp : splitReflection.thp;
-            nextBsdfSample.lobe = splitIsTransmission ? (uint)LobeType::DeltaTransmission : (uint)LobeType::DeltaReflection;
-            nextBsdfSample.lobeP = 1.0f;
-            nextBsdfValid = true;
-        }
 #endif
 
         [loop]
@@ -892,20 +891,32 @@ void Main()
 #endif
 
 #if defined(DELTA_SPLIT)
-            if (j == 0 || (splitIsTransmission && !splitLanded))
-                splitHitThroughput = throughput;
-
-            // Stays the sky unless something is hit
             if (splitIsTransmission && !splitLanded)
             {
-                splitBackgroundPosition = sourceDirection * kEnvironmentMapSceneDistance;
-                splitBackgroundMotion = Camera.Position - Camera.PositionPrev;
+                splitApparentDistance += payload.hitDistance * splitRelativeIOR;
+
+                if (Color::RGBToLuminance(throughput) < kDeltaSplitMinRefraction)
+                    break;
             }
 #endif
             
             if (!payload.Hit())
             {
                 float3 skyIrradiance = SampleSky(SkyHemisphere, direction) * Raytracing.Sky;
+
+#if defined(DELTA_SPLIT)
+                if (deltaSplit && !splitLanded && (j == 0 || splitIsTransmission))
+                {
+                    splitAlbedo += 0.5f * throughput;
+#   if defined(DLSS_RR)
+                    if (splitBackgroundVisible)
+                    {
+                        const float3 skyPosition = sourceDirection * kEnvironmentMapSceneDistance;
+                        MotionVectors[idx] = computeMotionVectorCameraRelative(skyPosition, skyPosition + (Camera.Position - Camera.PositionPrev));
+                    }
+#   endif
+                }
+#endif
 
 #if defined(RESTIR_GI_CAPTURE)
                 if (j == 0 && giScatterPdf > 0.0f)
@@ -959,6 +970,10 @@ void Main()
                 if (insideWaterVolume)
                     throughput *= exp(-waterVolumeAbsorption * payload.hitDistance);
 
+#if defined(DELTA_SPLIT)
+                splitApparentDistance += payload.hitDistance * splitRelativeIOR;
+#endif
+
                 if (!payload.Hit())
                 {
                     effectMiss = true;
@@ -972,6 +987,20 @@ void Main()
             if (effectMiss)
             {
                 float3 skyIrradiance = SampleSky(SkyHemisphere, direction) * Raytracing.Sky;
+
+#if defined(DELTA_SPLIT)
+                if (deltaSplit && !splitLanded && (j == 0 || splitIsTransmission))
+                {
+                    splitAlbedo += 0.5f * throughput;
+#   if defined(DLSS_RR)
+                    if (splitBackgroundVisible)
+                    {
+                        const float3 skyPosition = sourceDirection * kEnvironmentMapSceneDistance;
+                        MotionVectors[idx] = computeMotionVectorCameraRelative(skyPosition, skyPosition + (Camera.Position - Camera.PositionPrev));
+                    }
+#   endif
+                }
+#endif
 
 #if defined(RESTIR_GI_CAPTURE)
                 if (j == 0 && giScatterPdf > 0.0f)
@@ -1127,31 +1156,32 @@ void Main()
 #if defined(DELTA_SPLIT)
             if (deltaSplit && !splitLanded)
             {
-                if ((j == 0 || splitIsTransmission) && bounceHasNonDeltaLobes)
-                    splitHitAlbedo = surface.DiffuseAlbedo;
+                const bool splitLands = bounceHasNonDeltaLobes || j >= kDeltaSplitMaxInterfaces;
+
+                // Neutral when it's more water or glass
+                if (splitIsTransmission ? splitLands : j == 0)
+                    splitAlbedo += (bounceHasNonDeltaLobes ? surface.DiffuseAlbedo : 0.5f) * throughput;
 
                 if (splitIsTransmission)
                 {
-                    splitApparentDistance += length(surface.Position - splitPreviousPosition) * splitRelativeIOR;
-                    splitPreviousPosition = surface.Position;
-
-                    splitBackgroundPosition = sourceDirection * splitApparentDistance;
-                    splitBackgroundMotion = surface.PrevCameraRelativePosition - surface.CameraRelativePosition;
+#   if defined(DLSS_RR)
+                    // As if it was on the primary ray
+                    if (splitBackgroundVisible)
+                    {
+                        const float3 backgroundPosition = sourceDirection * splitApparentDistance;
+                        MotionVectors[idx] = computeMotionVectorCameraRelative(backgroundPosition,
+                            backgroundPosition + (surface.PrevCameraRelativePosition - surface.CameraRelativePosition));
+                    }
+#   endif
 
                     // Keep going through further glass: picking its faint reflection now and then would only add noise
                     // to the guides
                     const DeltaLobe nextTransmission = bounceDeltaLobes[0];
                     if (!bounceHasNonDeltaLobes && nextBsdfValid && nextTransmission.probability >= 0.5f)
-                    {
-                        nextBsdfSample = (BSDFSample)0;
-                        nextBsdfSample.wo = nextTransmission.dir;
-                        nextBsdfSample.weight = nextTransmission.thp / nextTransmission.probability;
-                        nextBsdfSample.lobe = (uint)LobeType::DeltaTransmission;
-                        nextBsdfSample.lobeP = 1.0f;
-                    }
+                        nextBsdfSample = MakeDeltaSample(nextTransmission.dir, nextTransmission.thp / nextTransmission.probability, LobeType::DeltaTransmission);
                 }
 
-                if (bounceHasNonDeltaLobes || j >= kDeltaSplitMaxInterfaces)
+                if (splitLands)
                 {
                     splitLanded = true;
 
@@ -1176,11 +1206,6 @@ void Main()
             }
 #endif
         }
-
-#if defined(DELTA_SPLIT)
-        splitAlbedo += splitHitAlbedo * splitHitThroughput;
-#endif
-
 
 #if defined(RESTIR_GI_CAPTURE)
         if (giSurface)
@@ -1216,8 +1241,9 @@ void Main()
         else
             diffuseRadiance += sampleRadiance;
 #else
-        radiance += sampleRadiance;
+        direct += sampleRadiance / MAX_SAMPLES;
 #endif
+        }
 
 #if defined(SHARC) && SHARC_UPDATE
         return;
@@ -1230,8 +1256,6 @@ void Main()
     diffuseRadiance /= MAX_SAMPLES;
     specularRadiance /= MAX_SAMPLES;
     // A lobe that was not sampled must stay at exactly 0, NRD reconstructs its hit distance from the neighbours
-#else
-    radiance /= MAX_SAMPLES;
 #endif        
 
 #if !(defined(SHARC) && SHARC_UPDATE)
@@ -1244,8 +1268,6 @@ void Main()
 #   if defined(NRD)
         diffuseRadiance *= primaryWaterAttenuation;
         specularRadiance *= primaryWaterAttenuation;
-#   else
-        radiance *= primaryWaterAttenuation;
 #   endif
     }
     
@@ -1268,22 +1290,14 @@ void Main()
     DiffuseFactor[idx] = diffFactor;
     SpecularFactor[idx] = specFactor;    
 #else    
-    Output[idx] = float4(LLTrueLinearToGamma(direct + radiance), 1.0f);
+    Output[idx] = float4(LLTrueLinearToGamma(direct), 1.0f);
 
 #   if defined(DLSS_RR)
     SpecularHitDistance[idx] = specHitDist;
 
 #       if defined(DELTA_SPLIT)
-    // Depth, normal and hit distance describe the water or glass, DLSS-RR finds the motion of the reflection with them.
-    // The motion vectors are left for what is seen through it.
     if (deltaSplit)
-    {
-        if (splitBackgroundVisible)
-            MotionVectors[idx] = computeMotionVectorCameraRelative(splitBackgroundPosition, splitBackgroundPosition + splitBackgroundMotion);
-
         DiffuseAlbedo[idx] = saturate(splitAlbedo / MAX_SAMPLES);
-        SpecularAlbedo[idx] = saturate(splitReflection.thp);
-    }
 #       endif
 #   endif    
 #endif
