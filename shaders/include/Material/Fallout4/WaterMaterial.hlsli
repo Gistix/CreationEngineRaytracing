@@ -9,6 +9,13 @@
 #include "include/FlowMap.hlsli"
 #include "include/Wetness.hlsli"
 
+// Water normal maps only store XY
+float3 UnpackWaterNormal(float2 texel)
+{
+    const float2 normal = texel * 2.0f - 1.0f;
+    return float3(normal, sqrt(1.0f - min(dot(normal, normal), 1.0f)));
+}
+
 void WaterMaterial(inout Surface surface, in float2 texCoord0, in float3 tangentWS, in float3 bitangentWS, in Mesh mesh, in Properties props)
 {
     WaterMaterialData water = Materials[0].Load<WaterMaterialData>(mesh.GetMaterialOffset());
@@ -102,7 +109,7 @@ void WaterMaterial(inout Surface surface, in float2 texCoord0, in float3 tangent
     {
         float2 normalCoord1 = normalScroll1 + scrollAdjust1;
         Texture2D normals01Texture = Textures[NonUniformResourceIndex(water.NormalsTexture1)];
-        float3 normals1 = normals01Texture.SampleLevel(DefaultSampler, normalCoord1, mipLevel).xyz * 2.0 + float3(-1, -1, -2);
+        float3 normals1 = UnpackWaterNormal(normals01Texture.SampleLevel(DefaultSampler, normalCoord1, mipLevel).xy) - float3(0, 0, 1);
 
         if (hasBlendNormals)
         {
@@ -112,15 +119,20 @@ void WaterMaterial(inout Surface surface, in float2 texCoord0, in float3 tangent
             Texture2D normals02Texture = Textures[NonUniformResourceIndex(water.NormalsTexture2)];
             Texture2D normals03Texture = Textures[NonUniformResourceIndex(water.NormalsTexture3)];
 
-            float3 normals2 = normals02Texture.SampleLevel(DefaultSampler, normalCoord2, mipLevel).xyz * 2.0 - 1.0;
-            float3 normals3 = normals03Texture.SampleLevel(DefaultSampler, normalCoord3, mipLevel).xyz * 2.0 - 1.0;
+            float3 normals2 = UnpackWaterNormal(normals02Texture.SampleLevel(DefaultSampler, normalCoord2, mipLevel).xy);
+            float3 normals3 = UnpackWaterNormal(normals03Texture.SampleLevel(DefaultSampler, normalCoord3, mipLevel).xy);
+
+            // The two detail layers fade out between the falloff distance and 8192 units
+            const float cameraDistance = distance(surface.Position, Camera.Position);
+            const float detailFade = saturate((8192.0f - cameraDistance) / max(8192.0f - water.NormalFalloff, 1.0f));
 
             surface.Normal = normalize(
                 float3(0, 0, 1) +
                 water.Amplitude1 * normals1 +
-                water.Amplitude2 * normals2 +
-                water.Amplitude3 * normals3
+                water.Amplitude2 * detailFade * normals2 +
+                water.Amplitude3 * detailFade * normals3
             );
+            surface.Normal = normalize(lerp(float3(0, 0, 1), surface.Normal, water.NormalStrength));
         }
         else
         {

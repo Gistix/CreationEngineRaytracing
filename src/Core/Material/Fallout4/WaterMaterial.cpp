@@ -26,13 +26,16 @@ void WaterMaterial::UpdateData(RE::BSShaderMaterial* shaderMaterial)
 	data->NormalScroll3.x = water->normalsScroll2.r; data->NormalScroll3.y = water->normalsScroll2.g;
 	
 	data->UVScale1 = water->normalsScale.r;
-	data->UVScale2 = water->normalsScale.b;
-	data->UVScale3 = water->normalsAmplitude.r; // Assuming amplitude/scale packed
+	data->UVScale2 = water->normalsScale.g;
+	data->UVScale3 = water->normalsScale.b;
 
 	data->Amplitude1 = water->normalsAmplitude.r;
 	data->Amplitude2 = water->normalsAmplitude.g;
 	data->Amplitude3 = water->normalsAmplitude.b;
 	data->Amplitude4 = water->normalsAmplitude.a;
+
+	data->NormalFalloff = water->waterParams1.r;
+	data->NormalStrength = water->waterParams2.g;
 }
 
 void WaterMaterial::UpdateTextures(RE::BSShaderMaterial* shaderMaterial)

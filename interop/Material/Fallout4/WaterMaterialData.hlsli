@@ -20,6 +20,8 @@ INTEROP_STRUCT(WaterMaterialData : MaterialBaseData, 4)
     half Amplitude3;  
     half3 ShallowColor;
     half Amplitude4;
+    half NormalFalloff;
+    half NormalStrength;
     uint16_t NormalsTexture1;
     uint16_t NormalsTexture2;
     uint16_t NormalsTexture3;
