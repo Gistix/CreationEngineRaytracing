@@ -254,27 +254,10 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
 
     if (baseMaterial.Type == Type::Water)
     {
-        const Triangle geomTriangle = GetTriangle(mesh, primitiveIndex);
-        half2 texcoord0, texcoord1, texcoord2;
-        half unusedAlpha0, unusedAlpha1, unusedAlpha2;
-        GetTriangleTexcoords(mesh, geomTriangle, false,
-            texcoord0, texcoord1, texcoord2, unusedAlpha0, unusedAlpha1, unusedAlpha2);
-        const float2 texCoord = baseMaterial.TexCoord(Interpolate(texcoord0, texcoord1, texcoord2, uvw));
-
-        Vertex v0, v1, v2;
-        GetVertices(mesh, props, geomTriangle, v0, v1, v2);
-        const Transform meshTransform = GetMeshTransform(mesh, geometryIndex);
-
-        float3x3 objectToWorld3x3 = mul((float3x3)instance.Transform, (float3x3)meshTransform.Transform);
-        float3 normalWS = normalize(mul(NormalTransformMatrix(objectToWorld3x3), Interpolate(v0.Normal, v1.Normal, v2.Normal, uvw)));
-        float3 tangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Tangent, v1.Tangent, v2.Tangent, uvw)));
-        float3 bitangentWS = normalize(mul(objectToWorld3x3, Interpolate(v0.Bitangent, v1.Bitangent, v2.Bitangent, uvw)));
-
-        Surface surface = (Surface)0;
-        WaterMaterial(surface, texCoord, tangentWS, bitangentWS, mesh, props);
-
-        float3 transmittance = exp(-surface.VolumeAbsorption * hitDistance);
-        return ApplyFresnelTransmittance(surface.Normal, surface.F0, direction, transmittance, transmitanceInOut);
+        // Flat water, the ripples would cost several texture samples for a barely visible difference
+        const WaterMaterialData water = Materials[0].Load<WaterMaterialData>(mesh.GetMaterialOffset());
+        float3 transmittance = exp(-GetWaterAbsorption(water) * hitDistance);
+        return ApplyFresnelTransmittance(float3(0.0f, 0.0f, 1.0f), 0.02f, direction, transmittance, transmitanceInOut);
     }
 
     const bool isTransmissive = ((props.AlphaFlags & AlphaFlags::Transmission) != 0) || ((props.ShaderFlags & ShaderFlags::kRefraction) != 0);

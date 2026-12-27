@@ -16,6 +16,14 @@ float3 UnpackWaterNormal(float2 texel)
     return float3(normal, sqrt(1.0f - min(dot(normal, normal), 1.0f)));
 }
 
+float3 GetWaterAbsorption(WaterMaterialData water)
+{
+    // Distance-based absorption via Beer-Lambert law instead of flat surface tint.
+    static const float WATER_ABSORPTION_REFERENCE_DEPTH = 600.0;
+    float3 waterColor = saturate(water.ShallowColor.rgb);
+    return -log(max(waterColor, 1e-4)) / WATER_ABSORPTION_REFERENCE_DEPTH * Raytracing.WaterAbsorptionScale;
+}
+
 void WaterMaterial(inout Surface surface, in float2 texCoord0, in float3 tangentWS, in float3 bitangentWS, in Mesh mesh, in Properties props)
 {
     WaterMaterialData water = Materials[0].Load<WaterMaterialData>(mesh.GetMaterialOffset());
@@ -160,10 +168,7 @@ void WaterMaterial(inout Surface surface, in float2 texCoord0, in float3 tangent
     surface.Bitangent = cross(surface.Normal, surface.Tangent);
     surface.Bitangent *= (dot(surface.Bitangent, bitangentWS) < 0.0f) ? -1.0f : 1.0f;
 
-    // Distance-based absorption via Beer-Lambert law instead of flat surface tint.
-    static const float WATER_ABSORPTION_REFERENCE_DEPTH = 600.0;
-    float3 waterColor = saturate(water.ShallowColor.rgb);
-    surface.VolumeAbsorption = -log(max(waterColor, 1e-4)) / WATER_ABSORPTION_REFERENCE_DEPTH * Raytracing.WaterAbsorptionScale;
+    surface.VolumeAbsorption = GetWaterAbsorption(water);
     surface.TransmissionColor = float3(1.0f, 1.0f, 1.0f);
     surface.SpecTrans = 1.0f;
 }

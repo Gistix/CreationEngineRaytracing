@@ -711,8 +711,11 @@ void Main()
         float3 throughputDelta = float3(1.0f, 1.0f, 1.0f);
 #endif
 
+        // Entering and leaving water don't count as bounces, what's under water would get less indirect light than the shore
+        uint maxBounces = MAX_BOUNCES;
+
         [loop]
-        for (uint j = 0; j < MAX_BOUNCES; j++)
+        for (uint j = 0; j < maxBounces; j++)
         {
             BSDFSample bsdfSample;
             bool isPrimaryReplacement = false;
@@ -765,6 +768,9 @@ void Main()
                 // isEnter (front face) + transmission = entering volume
                 insideWaterVolume = isEnter;
                 waterVolumeAbsorption = insideWaterVolume ? surface.VolumeAbsorption : float3(0.0f, 0.0f, 0.0f);
+
+                if (isEnter)
+                    maxBounces++;
             }
 
 #   if defined(RAW_RADIANCE)
@@ -841,7 +847,7 @@ void Main()
             float rrProb = saturate(0.85 - rrVal);
             rrProb *= rrProb;
 
-            rrProb = allowRoulette ? saturate(rrProb + max(0, ((float)j / (float)MAX_BOUNCES - 0.4f))) : 0.0f;
+            rrProb = allowRoulette ? saturate(rrProb + max(0, ((float)((int)(j + MAX_BOUNCES) - (int)maxBounces) / (float)MAX_BOUNCES - 0.4f))) : 0.0f;
 
             if (Random(randomSeed) < rrProb)
                 break;
@@ -1022,6 +1028,27 @@ void Main()
             }
 #endif
             
+#if LIGHTING_MODE != LIGHTING_MODE_DIFFUSE
+            // Light scattered under water leaves it without changing direction. Refracting it would lose the paths that
+            // are reflected back or run out of bounces at the surface. The direction is the one above the water, so the
+            // absorption has to follow the steeper path that light coming from there takes below it.
+            if (material.Type == Type::Water && !arrivedViaDelta && dot(direction, surface.FaceNormal) > 0.0f)
+            {
+                const float cosAbove = max(dot(direction, surface.FaceNormal), kMinCosTheta);
+                float cosBelow;
+                const float waterFresnel = evalFresnelDielectric(1.0f / surface.IOR, cosAbove, cosBelow);
+                const float excessDistance = payload.hitDistance * (1.0f - cosAbove / cosBelow);
+                const float3 waterTransmittance = (1.0f - waterFresnel) * exp(min(waterVolumeAbsorption * excessDistance, 80.0f));
+
+                nextBsdfSample = MakeDeltaSample(direction, waterTransmittance, LobeType::DeltaTransmission);
+                nextBsdfValid = true;
+                isEnter = false;
+                faceNormalOriented = -surface.FaceNormal;
+                maxBounces++;
+                continue;
+            }
+#endif
+
             // ReSTIR GI: capture secondary surface geometry before SHaRC may terminate the path
 #if defined(RESTIR_GI_CAPTURE)
             // The lighting of hair and transmissive surfaces depends too much on the view direction to be reused.
@@ -1091,7 +1118,7 @@ void Main()
 
             faceNormalOriented = dot(brdfContext.ViewDirection, surface.FaceNormal) >= 0.0f ? surface.FaceNormal : -surface.FaceNormal;
 #if LIGHTING_MODE != LIGHTING_MODE_DIFFUSE
-            if (j + 1 < MAX_BOUNCES)
+            if (j + 1 < maxBounces)
             {
                 float4 scatterSamples;
                 float2 scatterExtraSamples;

@@ -506,7 +506,8 @@ nvrhi::rt::InstanceDesc BLASCluster::MakeInstanceDesc() const
 	if (m_Flags.all(Flags::FrustumCulled))
 		instanceMask |= InstanceMask::FrustumCulled;
 
-	auto instanceFlags = m_Flags.all(Flags::TwoSided) ? nvrhi::rt::InstanceFlags::TriangleCullDisable : nvrhi::rt::InstanceFlags::None;
+	// Rays leaving the water have to hit its surface too, that's where the absorption ends
+	auto instanceFlags = m_Flags.any(Flags::TwoSided, Flags::Water) ? nvrhi::rt::InstanceFlags::TriangleCullDisable : nvrhi::rt::InstanceFlags::None;
 
 	// Every hit on clipped LOD must reach the hit test, opacity micromaps included
 	if (m_Flags.all(Flags::LODClipped))
