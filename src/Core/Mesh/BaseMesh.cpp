@@ -81,13 +81,12 @@ eastl::unique_ptr<BaseMesh> BaseMesh::Create(RE::BSTriShape* bsTriShape, nvrhi::
 
 		if (Util::Adapter::AsMultiStreamInstanceTriShape(bsTriShape))
 		{
-#if defined(SKYRIM)
 			// Grass is a multi-stream shape like tree LOD; it carries an owned parent so its
 			// per-group merged meshes follow the normal mesh lifecycle.
 			auto* shaderProperty = geometryData.shaderProperty;
 			if (shaderProperty && shaderProperty->GetRTTI() == Constants::rtti::BSGrassShaderProperty.get())
 				return validate(eastl::make_unique<MultiStreamInstanceMesh>(bsTriShape, commandList));
-#endif
+
 			return validate(eastl::make_unique<InstancedMesh>(bsTriShape, commandList));
 		}
 

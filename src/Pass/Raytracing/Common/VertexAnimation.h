@@ -44,7 +44,7 @@ namespace Pass
 		std::mutex m_QueueMutex;
 
 		bool PrepareMeshes(nvrhi::ICommandList* commandList, uint32_t& numMeshes, uint32_t& numVertices);
-		bool PrepareGrass(nvrhi::ICommandList* commandList, uint32_t& numGroups, uint32_t& numVertices);
+		bool PrepareGrass(nvrhi::ICommandList* commandList, uint32_t& numGroups);
 
 	public:
 		VertexAnimation(Renderer* renderer);

@@ -31,4 +31,11 @@ void INISettings::Initialize()
 	windGrassMultiplier = GetFloat("fWindGrassMultiplier:Display", 1.0f);
 	grassStartFadeDistance = GetFloat("fGrassStartFadeDistance:Grass", 7000.0f);
 	grassFadeRange = GetFloat("fGrassFadeRange:Grass", 1000.0f);
+
+#if defined(FALLOUT4)
+	windLowestFrequency = GetFloat("fWindLowestFrequency:Weather", 0.5f);
+	windHighestFrequency = GetFloat("fWindHighestFrequency:Weather", 4.0f);
+	windSpeedLowestLowMultiplier = GetFloat("fWindSpeedLowestLowMultiplier:Weather", 0.0f);
+	windSpeedHighestHighMultiplier = GetFloat("fWindSpeedHighestHighMultiplier:Weather", 1.5f);
+#endif
 }

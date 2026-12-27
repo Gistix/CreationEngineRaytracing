@@ -340,6 +340,20 @@ namespace Util
 		// wavePeriod comes from GetGrassWavePeriod at creation).
 		void GetGrassWindParams(float& a_strength, float& a_timerScale);
 		float GetGrassWavePeriod(RE::BSShaderProperty* a_grassShaderProperty);
+#elif defined(FALLOUT4)
+		// Grass wind inputs, as BSDFPrePassShader::SetupGeometry sets them: angle = WindVector.x, speedMin, speedMax and
+		// frequency = WindVectorEx.xyz, timerScale = WindVector.w / wavePeriod.
+		struct GrassWindParams
+		{
+			float speedMin;
+			float speedMax;
+			float frequency;
+			float angle;
+			float timerScale;
+		};
+
+		GrassWindParams GetGrassWindParams();
+		float GetGrassWavePeriod(RE::BSShaderProperty* a_grassShaderProperty);
 #endif
 	}
 }

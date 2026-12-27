@@ -24,6 +24,7 @@ namespace Pass
 		nvrhi::BindingLayoutDesc globalBindingLayoutDesc;
 		globalBindingLayoutDesc.visibility = nvrhi::ShaderType::Compute;
 		globalBindingLayoutDesc.bindings = {
+			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(GrassWindConstants)),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2)
@@ -96,7 +97,7 @@ namespace Pass
 		return true;
 	}
 
-	bool VertexAnimation::PrepareGrass(nvrhi::ICommandList* commandList, uint32_t& numGroups, uint32_t& numVertices)
+	bool VertexAnimation::PrepareGrass(nvrhi::ICommandList* commandList, uint32_t& numGroups)
 	{
 		for (auto& [mesh, data] : m_QueuedGrass) {
 			if (numGroups >= MAX_GRASS_GROUPS) {
@@ -105,7 +106,6 @@ namespace Pass
 			}
 
 			m_GrassData[numGroups++] = data;
-			numVertices = std::max(numVertices, data.InstanceCount * data.VertexCount);
 		}
 		m_QueuedGrass.clear();
 
@@ -126,6 +126,7 @@ namespace Pass
 
 		nvrhi::BindingSetDesc bindingSetDesc;
 		bindingSetDesc.bindings = {
+			nvrhi::BindingSetItem::PushConstants(0, sizeof(GrassWindConstants)),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_Buffer[currentSlot]),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_GrassBuffer[currentSlot]),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(2, meshManager->GetInstanceTransformBuffer())
@@ -144,14 +145,13 @@ namespace Pass
 		uint32_t numMeshes = 0;
 		uint32_t meshVertexCount = 0;
 		uint32_t numGroups = 0;
-		uint32_t grassVertexCount = 0;
 
 		bool hasMeshes = false;
 		bool hasGrass = false;
 		{
 			std::scoped_lock lock(m_QueueMutex);
 			hasMeshes = PrepareMeshes(commandList, numMeshes, meshVertexCount);
-			hasGrass = PrepareGrass(commandList, numGroups, grassVertexCount);
+			hasGrass = PrepareGrass(commandList, numGroups);
 		}
 
 		if (!hasMeshes && !hasGrass)
@@ -176,6 +176,10 @@ namespace Pass
 		if (hasMeshes) {
 			state.pipeline = m_ComputePipeline;
 			commandList->setComputeState(state);
+
+			// Only grass reads the constants, but the layout is shared
+			const GrassWindConstants constants{};
+			commandList->setPushConstants(&constants, sizeof(constants));
 			commandList->dispatch(numMeshes, Util::Math::DivideRoundUp(meshVertexCount, 32u));
 		}
 
@@ -183,7 +187,13 @@ namespace Pass
 		if (hasGrass) {
 			state.pipeline = m_GrassComputePipeline;
 			commandList->setComputeState(state);
-			commandList->dispatch(Util::Math::DivideRoundUp(grassVertexCount, 64u), numGroups);
+
+			// Groups differ a lot in size, one dispatch for all would pad each of them to the largest
+			for (uint32_t i = 0; i < numGroups; i++) {
+				const GrassWindConstants constants{ i };
+				commandList->setPushConstants(&constants, sizeof(constants));
+				commandList->dispatch(Util::Math::DivideRoundUp(m_GrassData[i].InstanceCount * m_GrassData[i].VertexCount, 64u));
+			}
 		}
 	}
 }

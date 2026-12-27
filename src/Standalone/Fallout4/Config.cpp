@@ -65,6 +65,8 @@ namespace Standalone
 		settings.LightingSettings.Emissive = 2.0f;
 		settings.LightingSettings.Effect = 2.0f;
 		settings.LightingSettings.Sky = 2.0f;
+		// Raster Cull stops the game's own grass
+		settings.ExperimentalSettings.RenderGrass = true;
 		// Only Community Shaders reads the visibility volume
 		settings.VolumetricSettings.Enabled = false;
 		return settings;
@@ -177,6 +179,8 @@ namespace Standalone
 			{ GodrayMode::Unshadowed, "Unshadowed" },
 			{ GodrayMode::Shadowed, "Shadowed" } })
 			.isVisible = [this] { return Read<PTCullMode>(CERT(ExperimentalSettings.PathTracingCull)) != PTCullMode::Disabled; };
+
+		Toggle("RenderGrass", "Grass", "Traces grass. Without it, Raster Cull leaves the ground bare.", CERT(ExperimentalSettings.RenderGrass));
 
 		Group("home-advanced", "Advanced");
 		Toggle("ShaderExecutionReordering", "Shader Execution Reordering", "Groups similar rays for speed, on GPUs that support it.", CERT(AdvancedSettings.ShaderExecutionReordering));
