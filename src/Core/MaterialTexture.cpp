@@ -62,7 +62,7 @@ bool MaterialTexture::Update(MaterialBase* a_owner, RE::NiTexture* a_sourceTextu
 	if (a_sourceTexture && !resource)
 		a_owner->MarkTexturesDirty();
 
-	if (sourceTexture == a_sourceTexture && sourceResource == resource)
+	if (!sourceTexture && !a_sourceTexture)
 		return false;
 
 	if (resource != sourceResource) {
@@ -80,11 +80,18 @@ bool MaterialTexture::Update(MaterialBase* a_owner, RE::NiTexture* a_sourceTextu
 		}
 	}
 
-	texture = MaterialManager::GetTexture(a_sourceTexture, a_defaultDescriptor, a_type);
+	// The slot may have been released even if the resource pointer is unchanged
+	auto current = MaterialManager::GetTexture(a_sourceTexture, a_defaultDescriptor, a_type);
+	const bool changed = sourceTexture != a_sourceTexture || sourceResource != resource ||
+	                     texture.texture.lock() != current.texture.lock();
+
 	sourceTexture = a_sourceTexture;
 	sourceResource = resource;
 
-	return true;
+	if (changed)
+		texture = eastl::move(current);
+
+	return changed;
 }
 #else
 bool MaterialTexture::Update(RE::NiTexture* a_sourceTexture, const eastl::shared_ptr<DescriptorHandle>& a_defaultDescriptor, TextureType a_type)

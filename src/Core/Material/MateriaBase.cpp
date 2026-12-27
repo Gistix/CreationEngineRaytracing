@@ -68,8 +68,8 @@ void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 	if (isWater)
 		UpdateData(shaderMaterial);
 
-	// Cleared first, so a signal during the read is not lost
-	m_TexturesDirty.store(false, std::memory_order_relaxed);
+	// Cleared first (exchange, not store), so a signal during the read is not lost
+	m_TexturesDirty.exchange(false, std::memory_order_seq_cst);
 	UpdateTextures(shaderMaterial);
 
 	// Write skips unchanged data, so an update that changed nothing uploads nothing.

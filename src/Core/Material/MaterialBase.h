@@ -65,6 +65,9 @@ struct MaterialBase
 	{
 		m_SourceType = shaderMaterial->GetType();
 		m_SourceFeature = shaderMaterial->GetFeature();
+#if defined(FALLOUT4)
+		m_SourceUniqueCode = shaderMaterial->uniqueCode;
+#endif
 	}
 
 	// Replaces the game material's feature, kept across updates
@@ -77,6 +80,11 @@ struct MaterialBase
 	// False for another material at a reused address
 	bool IsSource(RE::BSShaderMaterial* shaderMaterial) const
 	{
+#if defined(FALLOUT4)
+		// Unique materials all share hash key -1
+		if (shaderMaterial && shaderMaterial->uniqueCode != m_SourceUniqueCode)
+			return false;
+#endif
 		return shaderMaterial && shaderMaterial->hashKey == m_HashKey &&
 		       shaderMaterial->GetType() == m_SourceType && shaderMaterial->GetFeature() == m_SourceFeature;
 	}
@@ -113,6 +121,9 @@ struct MaterialBase
 	// Unaffected by OverrideFeature
 	RE::BSShaderMaterial::Type m_SourceType{};
 	RE::BSShaderMaterial::Feature m_SourceFeature{};
+#if defined(FALLOUT4)
+	uint32_t m_SourceUniqueCode = 0;
+#endif
 
 	static constexpr uint16_t NO_FEATURE_OVERRIDE = std::numeric_limits<uint16_t>::max();
 	uint16_t m_FeatureOverride = NO_FEATURE_OVERRIDE;
