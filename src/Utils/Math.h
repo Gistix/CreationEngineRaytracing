@@ -2,6 +2,8 @@
 
 #include "Interop/BoneTransform.hlsli"
 
+#include <bit>
+
 namespace Util
 {
 	namespace Math
@@ -66,6 +68,12 @@ namespace Util
 			float3x4 result;
 			XMStoreFloat3x4(&result, GetXMFromNiTransform(rootWorldInverse * geometryWorld));
 			return result;
+		}
+
+		// Compares raw bits: exact, and reliable for NaN under /fp:fast
+		inline bool TexCoordEqual(const RE::NiPoint2& a, const RE::NiPoint2& b)
+		{
+			return std::bit_cast<uint64_t>(a) == std::bit_cast<uint64_t>(b);
 		}
 
 		bool MatrixNearEqual(const float3x4& a, const float3x4& b, float epsilon = 1e-5f);

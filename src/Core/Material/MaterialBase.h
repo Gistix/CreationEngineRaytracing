@@ -54,7 +54,7 @@ struct MaterialBase
 
 	uint32_t GetHashKey() const { return m_HashKey; }
 
-	// Water re-reads data and textures every frame; others re-read textures only when marked dirty
+	// Water re-reads data and textures every frame; others re-read UVs when they change and textures when marked dirty
 	void Update(RE::BSShaderMaterial* shaderMaterial);
 
 	// New textures loaded, a texture resource released, or one still loading
@@ -117,6 +117,12 @@ struct MaterialBase
 
 	// Set from any thread, cleared by Update
 	std::atomic<bool> m_TexturesDirty = false;
+
+	// Game UV offset and scale last read by Update; the initial NaN never matches, so the first Update reads them
+	static constexpr float UNREAD_UV = std::numeric_limits<float>::quiet_NaN();
+	std::atomic<RE::NiPoint2> m_TexCoordOffset{ RE::NiPoint2(UNREAD_UV, UNREAD_UV) };
+	std::atomic<RE::NiPoint2> m_TexCoordScale{ RE::NiPoint2(UNREAD_UV, UNREAD_UV) };
+	static_assert(std::atomic<RE::NiPoint2>::is_always_lock_free);
 
 	// Unaffected by OverrideFeature
 	RE::BSShaderMaterial::Type m_SourceType{};

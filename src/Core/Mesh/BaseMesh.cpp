@@ -586,7 +586,7 @@ void BaseMesh::UpdateMaterial()
 		m_SourceMaterial = shaderProperty->material;
 	}
 
-	// No-op unless water or marked dirty
+	// No-op unless water, marked dirty or its UVs moved
 	m_Material->Update(m_SourceMaterial);
 }
 

@@ -56,7 +56,16 @@ void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 	// Checked by every mesh every frame; most materials stop here
 	// Water animates its normals: data and textures every frame
 	const bool isWater = m_SourceType == RE::BSShaderMaterial::Type::kWater;
-	if (!isWater && !m_TexturesDirty.load(std::memory_order_relaxed))
+
+	// The game animates UVs in place (Fallout 4 eye look, scrolling materials) without any signal
+	const auto texCoordOffset = shaderMaterial->texCoordOffset[0];
+	const auto texCoordScale = shaderMaterial->texCoordScale[0];
+	const bool texCoordChanged =
+		!Util::Math::TexCoordEqual(texCoordOffset, m_TexCoordOffset.load(std::memory_order_relaxed)) ||
+		!Util::Math::TexCoordEqual(texCoordScale, m_TexCoordScale.load(std::memory_order_relaxed));
+
+	const bool texturesDirty = m_TexturesDirty.load(std::memory_order_relaxed);
+	if (!isWater && !texturesDirty && !texCoordChanged)
 		return;
 
 	// One of the meshes sharing this material does the work; the others skip it for this frame.
@@ -68,9 +77,18 @@ void MaterialBase::Update(RE::BSShaderMaterial* shaderMaterial)
 	if (isWater)
 		UpdateData(shaderMaterial);
 
-	// Cleared first (exchange, not store), so a signal during the read is not lost
-	m_TexturesDirty.exchange(false, std::memory_order_seq_cst);
-	UpdateTextures(shaderMaterial);
+	if (texCoordChanged) {
+		m_Data->TexCoordOffset = Util::Math::Float2(texCoordOffset);
+		m_Data->TexCoordScale = Util::Math::Float2(texCoordScale);
+		m_TexCoordOffset.store(texCoordOffset, std::memory_order_relaxed);
+		m_TexCoordScale.store(texCoordScale, std::memory_order_relaxed);
+	}
+
+	if (isWater || texturesDirty) {
+		// Cleared first (exchange, not store), so a signal during the read is not lost
+		m_TexturesDirty.exchange(false, std::memory_order_seq_cst);
+		UpdateTextures(shaderMaterial);
+	}
 
 	// Write skips unchanged data, so an update that changed nothing uploads nothing.
 	auto* manager = m_ManagerRaw;
