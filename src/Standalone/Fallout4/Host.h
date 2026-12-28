@@ -62,6 +62,9 @@ namespace Standalone
 		bool m_Upscaling = false;
 		uint2 m_TraceSize{};
 
+		// The game renders below its output resolution, Community Shaders' upscaling does that
+		bool m_GameUpscaled = false;
+
 		// Ray Reconstruction inputs and output, created when it first runs
 		SharedTarget m_ReconstructionColor;
 		SharedTarget m_ReconstructionMotionVectors;

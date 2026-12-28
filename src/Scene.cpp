@@ -52,9 +52,12 @@ void Scene::Load()
 {
 	Hooks::InstallEarly();
 
+#if defined(SKYRIM)
+	// Any d3d11.dll or dxgi.dll next to the game counts, on Fallout 4 that is usually ReShade or ENB
 	m_IsDXVK = Util::DXVK::IsRunning();
 	if (m_IsDXVK)
 		logger::info("DXVK detected via d3d11.dll/dxgi.dll proxy - Switching to Vulkan mode.");
+#endif
 }
 
 void Scene::PostPostLoad()

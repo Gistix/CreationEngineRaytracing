@@ -10,9 +10,6 @@ namespace Standalone
 {
 	namespace
 	{
-		// Plugins that drive this one through API.h
-		constexpr std::array kHosts{ L"FO4CommunityShaders.dll", L"Raytracing.dll" };
-
 		// Address of a call inside an engine function. Fails if the game's code isn't what we expect there.
 		std::uintptr_t FindCall(const char* a_name, const REL::VariantID& a_function, const std::array<std::ptrdiff_t, 3>& a_offsets, const REL::VariantID& a_target)
 		{
@@ -143,6 +140,12 @@ namespace Standalone
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		bool IsGameUpscaled()
+		{
+			const auto ratios = Util::Adapter::GetDynamicResolutionRatios();
+			return ratios.x < 1.0f || ratios.y < 1.0f;
+		}
+
 		// The camera the renderer reads, missing until the world is first drawn
 		bool HasWorldCamera()
 		{
@@ -164,18 +167,6 @@ namespace Standalone
 
 	void Host::Install()
 	{
-		for (const auto* module : kHosts) {
-			if (GetModuleHandleW(module)) {
-				logger::info("[Standalone] {} is loaded and hosts the renderer, standalone mode is off", stl::utf16_to_utf8(module).value_or("Another plugin"s));
-				return;
-			}
-		}
-
-		if (Scene::GetSingleton()->IsDXVK()) {
-			logger::error("[Standalone] DXVK is not supported without Community Shaders, standalone mode is off");
-			return;
-		}
-
 		// The renderer has to track the game's resources from the first one
 		if (const auto* data = RE::BSGraphics::GetRendererData(); data && data->device) {
 			logger::error("[Standalone] The game's renderer already exists, standalone mode is off");
@@ -227,6 +218,13 @@ namespace Standalone
 	{
 		if (m_RendererReady) {
 			logger::warn("[Standalone] The game created a second D3D11 device, keeping the first");
+			return;
+		}
+
+		// Community Shaders initializes the renderer in its own hook on this call, it is installed before ours and ran already
+		if (Renderer::GetSingleton()->IsInitialized()) {
+			logger::info("[Standalone] Another plugin hosts the renderer, standalone mode is off");
+			SetStatus("Off, another plugin runs the renderer. Path tracing uses that plugin's settings, not these.");
 			return;
 		}
 
@@ -283,7 +281,7 @@ namespace Standalone
 	{
 		// Ray Reconstruction can turn itself off
 		const bool changed = Config::Get().ConsumeChanges();
-		if (!changed && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
+		if (!changed && IsGameUpscaled() == m_GameUpscaled && m_RayReconstruction.IsAvailable() == m_RayReconstructionAvailable)
 			return;
 		ReadSettings();
 		::UpdateSettings(m_Values.settings);
@@ -296,7 +294,8 @@ namespace Standalone
 		m_Values = Config::Get().Snapshot();
 		m_RayReconstructionAvailable = m_RayReconstruction.IsAvailable();
 		m_WantsRayReconstruction = m_Values.settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR;
-		if (m_WantsRayReconstruction && !m_RayReconstructionAvailable)
+		m_GameUpscaled = IsGameUpscaled();
+		if (m_WantsRayReconstruction && (!m_RayReconstructionAvailable || m_GameUpscaled))
 			m_Values.settings.GeneralSettings.Denoiser = Denoiser::NRD_Reblur;
 
 		m_TraceSize = m_SceneSize;
@@ -323,6 +322,8 @@ namespace Standalone
 			status += std::format(" Path tracing at {}x{}, upscaled.", m_TraceSize.x, m_TraceSize.y);
 		if (m_WantsRayReconstruction && !m_RayReconstructionAvailable)
 			status += std::format(" DLSS Ray Reconstruction is off, {}. Using NRD Reblur.", m_RayReconstruction.GetUnavailableReason());
+		else if (m_WantsRayReconstruction && m_GameUpscaled)
+			status += " DLSS Ray Reconstruction is off while the game itself is upscaled. Using NRD Reblur.";
 
 		SetStatus(std::move(status));
 	}
@@ -352,7 +353,7 @@ namespace Standalone
 			return;
 		}
 
-		// Clip space offsets to pixels
+		// Clip space offsets to rendered pixels, the game's camera divides them by the dynamic resolution
 		const auto& state = Util::Adapter::GetGraphicsState();
 		SetJitter({ -state.offsetX * state.screenWidth * 0.5f, state.offsetY * state.screenHeight * 0.5f });
 	}
