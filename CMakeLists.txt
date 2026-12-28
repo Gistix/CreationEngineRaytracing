@@ -164,6 +164,17 @@ if(BUILD_SKYRIM)
     install(DIRECTORY ${CMAKE_SOURCE_DIR}/package/Skyrim/ DESTINATION . COMPONENT Mod)
 endif()
 
+if(BUILD_FALLOUT4)
+    # Ship an empty config so the settings are saved into the mod's own file.
+    # Never replaces an existing one, it holds the user's settings.
+    install(CODE "
+        set(_config_dir \"\${CMAKE_INSTALL_PREFIX}/${PLUGIN_INSTALL_DIR}\")
+        if(NOT EXISTS \"\${_config_dir}/CreationEngineRaytracing.json\")
+            file(INSTALL \"${CMAKE_SOURCE_DIR}/package/Fallout4/F4SE/Plugins/CreationEngineRaytracing.json\" DESTINATION \"\${_config_dir}\")
+        endif()
+    " COMPONENT Mod)
+endif()
+
 option(BUILD_BENCHMARKS "Build microbenchmarks" ON)
 if(BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
