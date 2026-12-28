@@ -14,6 +14,9 @@
 #include "interop/Transform.hlsli"
 #include "interop/Light.hlsli"
 #include "interop/SHaRCData.hlsli"
+#if defined(DECALS)
+#   include "interop/Decal.hlsli"
+#endif
 
 #include "interop/SharcTypes.h"
 #include "include/Vulkan.hlsli"
@@ -103,6 +106,9 @@ Texture2D<float4>                           ProjNoiseMap                : regist
 StructuredBuffer<Transform>                 Transforms                  : register(t11);
 StructuredBuffer<uint>                      InstanceLightList           : register(t12);
 StructuredBuffer<uint>                      PrecomputedSobolBuffer      : register(t13);
+#if defined(DECALS)
+StructuredBuffer<Decal>                     Decals                      : register(t14);
+#endif
 ByteAddressBuffer                           MeshSlotRemap               : register(t19);
 ByteAddressBuffer                           PropertiesBuffer            : register(t20);
 StructuredBuffer<Transform>                 InstanceTransforms          : register(t23);

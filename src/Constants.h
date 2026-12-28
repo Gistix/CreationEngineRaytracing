@@ -40,6 +40,9 @@ namespace Constants
 
 	static constexpr uint32_t NUM_INSTANCES_MAX = UINT16_MAX;
 
+	// Fallout 4 deferred decals
+	static constexpr uint32_t NUM_DECALS_MAX = 4096;
+
 	// Pre-sized instance transform pool (world matrices for grouped/merged instance BLASes).
 	static constexpr uint32_t NUM_INSTANCE_TRANSFORMS_MAX = 1u << 19;
 	static constexpr uint32_t NUM_GRASS_INSTANCES_MAX = NUM_INSTANCE_TRANSFORMS_MAX;

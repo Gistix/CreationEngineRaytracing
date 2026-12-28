@@ -10,6 +10,9 @@
 #include "core/Light.h"
 #include "core/MaterialManager.h"
 #include "Core/TextureManager.h"
+#if defined(FALLOUT4)
+#	include "Core/Fallout4/DecalManager.h"
+#endif
 
 #include "Light.hlsli"
 #include "Mesh.hlsli"
@@ -147,6 +150,9 @@ class SceneGraph
 	eastl::unique_ptr<MeshManager> m_MeshManager;
 	eastl::unique_ptr<BLASManager> m_BLASManager;
 	eastl::unique_ptr<OmmManager> m_OmmManager;
+#if defined(FALLOUT4)
+	eastl::unique_ptr<DecalManager> m_DecalManager;
+#endif
 
 	std::shared_mutex m_OwnerClusterMutex;
 	std::shared_mutex m_OrphanClusterMutex;
@@ -257,6 +263,9 @@ public:
 	inline auto& GetMeshManager() const { return m_MeshManager; }
 	inline auto& GetBLASManager() const noexcept { return m_BLASManager; }
 	inline auto& GetOmmManager() const noexcept { return m_OmmManager; }
+#if defined(FALLOUT4)
+	inline auto& GetDecalManager() const noexcept { return m_DecalManager; }
+#endif
 	inline auto& GetMaterialDescriptors() const { return m_MaterialManager->GetDescriptors(); }
 
 	inline const auto& GetDirectMeshes() { return m_Meshes; }

@@ -78,6 +78,11 @@ namespace Util
 				} else if (settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR)
 					defines.emplace_back(L"DLSS_RR", L"1");
 
+#if defined(FALLOUT4)
+				if (settings.AdvancedSettings.Decals)
+					defines.emplace_back(L"DECALS", L"1");
+#endif
+
 				if (settings.AdvancedSettings.StablePlanes)
 					defines.emplace_back(L"STABLE_PLANES");
 

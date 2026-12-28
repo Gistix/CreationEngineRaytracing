@@ -106,6 +106,11 @@ namespace Pass
 			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(7));
 		}
 
+#if defined(FALLOUT4)
+		if (settings.AdvancedSettings.Decals)
+			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(14)); // Decals
+#endif
+
 		const bool nrd = (settings.GeneralSettings.Denoiser == Denoiser::NRD_Reblur ||
 			settings.GeneralSettings.Denoiser == Denoiser::NRD_Relax);
 		const bool dlssrr = (settings.GeneralSettings.Denoiser == Denoiser::DLSS_RR);
@@ -307,6 +312,11 @@ namespace Pass
 			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(6, m_SHaRC->GetResolveBuffer()));
 			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(7, m_SHaRC->GetHashEntriesBuffer()));
 		}
+
+#if defined(FALLOUT4)
+		if (settings.AdvancedSettings.Decals)
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(14, sceneGraph->GetDecalManager()->GetBuffer()));
+#endif
 
 		const bool nrd = (settings.GeneralSettings.Denoiser == Denoiser::NRD_Reblur ||
 			settings.GeneralSettings.Denoiser == Denoiser::NRD_Relax);

@@ -63,6 +63,10 @@ void SceneGraph::Initialize()
 
 	m_MaterialManager = eastl::make_shared<MaterialManager>();
 
+#if defined(FALLOUT4)
+	m_DecalManager = eastl::make_unique<DecalManager>(device);
+#endif
+
 	// Triangle bindless descriptor table
 	{
 		nvrhi::BindlessLayoutDesc bindlessLayoutDesc;
@@ -1104,6 +1108,10 @@ void SceneGraph::Update(nvrhi::ICommandList* commandList)
 
 	m_MeshManager->Flush(commandList);
 
+#if defined(FALLOUT4)
+	m_DecalManager->Update(commandList);
+#endif
+
 	if (timings) {
 		const auto nowTp = std::chrono::high_resolution_clock::now();
 		m_UpdateTimings.push_back({"SG::BufferWrites", 0.0f, std::chrono::duration<float, std::milli>(nowTp - phaseStart).count()});
@@ -1211,6 +1219,10 @@ void SceneGraph::BuildClusters(nvrhi::ICommandList* commandList)
 
 	// BuildUpdate only queues builds; record them as one batch before the TLAS build reads them.
 	m_BLASManager->SubmitBuilds(commandList);
+
+#if defined(FALLOUT4)
+	m_DecalManager->BuildBox(commandList);
+#endif
 }
 
 void SceneGraph::ReleaseTexture(RE::BSGraphics::Texture* texture)
@@ -1220,6 +1232,11 @@ void SceneGraph::ReleaseTexture(RE::BSGraphics::Texture* texture)
 		return;
 
 	m_TextureManager->ReleaseTexture(texture);
+
+#if defined(FALLOUT4)
+	if (m_DecalManager)
+		m_DecalManager->OnTextureReleased();
+#endif
 }
 
 void SceneGraph::ReleaseTexture(ID3D11Resource* d3d11Resource)
@@ -1231,6 +1248,9 @@ void SceneGraph::ReleaseTexture(ID3D11Resource* d3d11Resource)
 
 #if defined(FALLOUT4)
 	MaterialTexture::OnResourceReleased(static_cast<ID3D11Texture2D*>(d3d11Resource));
+
+	if (m_DecalManager)
+		m_DecalManager->OnTextureReleased();
 #endif
 }
 

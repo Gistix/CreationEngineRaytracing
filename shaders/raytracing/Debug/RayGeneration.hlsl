@@ -32,7 +32,7 @@
 #endif
 
 #ifndef INSTANCE_MASK
-#   define INSTANCE_MASK (0xFF)
+#   define INSTANCE_MASK (0x7F) // InstanceMask::All, leaves the decal boxes out
 #endif
 
 Payload TraceRayOpaque(RaytracingAccelerationStructure scene, RayDesc ray, inout uint randomSeed)

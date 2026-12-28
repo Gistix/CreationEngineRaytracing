@@ -181,6 +181,7 @@ namespace Standalone
 			.isVisible = [this] { return Read<PTCullMode>(CERT(ExperimentalSettings.PathTracingCull)) != PTCullMode::Disabled; };
 
 		Toggle("RenderGrass", "Grass", "Traces grass. Without it, Raster Cull leaves the ground bare.", CERT(ExperimentalSettings.RenderGrass));
+		Toggle("Decals", "Decals", "Traces projected decals such as puddles and stains.", CERT(AdvancedSettings.Decals));
 
 		Group("home-advanced", "Advanced");
 		Toggle("ShaderExecutionReordering", "Shader Execution Reordering", "Groups similar rays for speed, on GPUs that support it.", CERT(AdvancedSettings.ShaderExecutionReordering));

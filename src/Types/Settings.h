@@ -242,6 +242,7 @@ struct AdvancedSettings
 	DiffuseBRDF DiffuseBRDF = DiffuseBRDF::Burley;
 	SSSSettings SSSSettings;
 	bool StablePlanes = false;
+	bool Decals = true; // Fallout 4: deferred decals (puddles, stains) in path tracing
 };
 
 struct WaterSettings

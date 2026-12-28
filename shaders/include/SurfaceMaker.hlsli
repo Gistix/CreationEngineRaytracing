@@ -16,6 +16,10 @@
 
 #include "include/Surface.hlsli"
 
+#if defined(DECALS)
+#   include "raytracing/include/Decals.hlsli"
+#endif
+
 #if !defined(GAME_DEF)
 #   define SKYRIM
 #endif
@@ -261,6 +265,13 @@ struct SurfaceMaker
         {
             LightingMaterial(surface, texCoord0, vertexColor, normalWS, tangentWS, bitangentWS, mesh, props, boneRotation, -rayDir, payload.hitDistance);
         }
+
+#if defined(DECALS)
+        // Opaque static surfaces only, as deferred decals. Primary hits and what mirrors or glass show in their place.
+        [branch]
+        if (primary && material.Type == Type::Lighting && surface.SpecTrans == 0.0f && mesh.Type != MeshType::Skinned && mesh.Type != MeshType::Dynamic)
+            ApplyDecals(surface, rayDir, rayCone);
+#endif
         
         surface.Roughness = PBR::Roughness(surface.Roughness, Raytracing.Roughness.x, Raytracing.Roughness.y);
         surface.Metallic = Remap(surface.Metallic, Raytracing.Metalness.x, Raytracing.Metalness.y);

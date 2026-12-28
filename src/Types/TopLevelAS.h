@@ -67,7 +67,14 @@ public:
 
 		// Phase G gave every valid cluster a contiguous instance range [GetInstanceIndex(), + GetInstanceCount()),
 		// so each cluster writes its own slots and the array is filled in parallel with no ordering pass.
-		const uint32_t topLevelInstances = sceneGraph->GetNumInstancesFrame();
+		const uint32_t meshInstances = sceneGraph->GetNumInstancesFrame();
+#if defined(FALLOUT4)
+		// Decal boxes go after the meshes, their instance IDs index the decal buffer instead
+		const auto& decalManager = sceneGraph->GetDecalManager();
+		const uint32_t topLevelInstances = meshInstances + decalManager->GetNumInstances();
+#else
+		const uint32_t topLevelInstances = meshInstances;
+#endif
 		const auto ringSlot = Renderer::GetSingleton()->GetCurrentSlot();
 
 		// The BLASes this slot's TLAS referenced are done on the GPU once the slot comes around again
@@ -87,7 +94,7 @@ public:
 
 			const uint32_t first = cluster->GetInstanceIndex();
 			const uint32_t count = cluster->GetInstanceCount();
-			if (count == 0 || first > topLevelInstances || count > topLevelInstances - first)
+			if (count == 0 || first > meshInstances || count > meshInstances - first)
 				return;
 
 			cluster->WriteInstanceDescs(m_InstanceDescs.data() + first, blasRefs.data() + first, count);
@@ -98,8 +105,12 @@ public:
 		for (const auto& written : m_WrittenPerTask)
 			writtenInstances += written.count;
 
-		if (writtenInstances != topLevelInstances)
-			logger::critical("TopLevelAS::UpdateInstance - Mismatch in number of instances ({}) and TLAS instances ({}).", topLevelInstances, writtenInstances);
+		if (writtenInstances != meshInstances)
+			logger::critical("TopLevelAS::UpdateInstance - Mismatch in number of instances ({}) and TLAS instances ({}).", meshInstances, writtenInstances);
+
+#if defined(FALLOUT4)
+		decalManager->WriteInstanceDescs(m_InstanceDescs.data() + meshInstances, blasRefs.data() + meshInstances);
+#endif
 
 		if (!m_Handle[ringSlot] || topLevelInstances > m_NumInstances[ringSlot] - Constants::TLAS_INSTANCES_THRESHOLD) {
 			float topLevelInstancesRatio = std::ceil(topLevelInstances / static_cast<float>(Constants::TLAS_INSTANCES_STEP));
