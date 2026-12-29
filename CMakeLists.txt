@@ -4,7 +4,7 @@ set(CMAKE_POLICY_WARNING_CMP0116 OFF)
 
 project(
     CreationEngineRaytracing
-    VERSION 0.1.2
+    VERSION 0.1.3
     LANGUAGES CXX
 )
 
