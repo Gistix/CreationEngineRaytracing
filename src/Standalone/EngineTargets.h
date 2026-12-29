@@ -50,7 +50,7 @@ namespace Standalone
 		std::uint32_t ngae;
 		RE::BSGraphics::RenderTargetID og;
 	};
-	inline constexpr TargetSlot kSceneColor{ 4, RE::BSGraphics::RenderTargetID::kMainCopy };
+	inline constexpr TargetSlot kSceneColor{ 4, RE::BSGraphics::RenderTargetID::kMain };
 	inline constexpr TargetSlot kMotionVectors{ 29, RE::BSGraphics::RenderTargetID::kGBufferMotionVectors };
 	inline constexpr auto kFinalColor = RE::BSGraphics::RenderTargetID::kMain;
 
