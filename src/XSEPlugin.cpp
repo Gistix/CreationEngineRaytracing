@@ -2,7 +2,6 @@
 #include "Renderer.h"
 #include "Util.h"
 #include "Plugin.h"
-#include "AgilitySDK.h"
 
 #if defined(SKYRIM)
 #include "Standalone/Skyrim/Host.h"
@@ -128,7 +127,6 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 #endif
 	InitializeLog();
 	logger::info("Loaded {} {}", Plugin::NAME, Plugin::VERSION.string());
-	AgilitySDK::Initialize();
 	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 128 });
 	return Load();
 }
@@ -158,7 +156,6 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 #endif
 	// Creates the log file; must come first, the save folder name in its path is unknown until then
 	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 128 });
-	AgilitySDK::Initialize();
 	return Load();
 }
 

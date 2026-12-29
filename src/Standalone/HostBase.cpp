@@ -1,5 +1,6 @@
 #include "HostBase.h"
 
+#include "AgilitySDK.h"
 #include "API.h"
 #include "Renderer.h"
 #include "Scene.h"
@@ -63,7 +64,7 @@ namespace Standalone
 		ThrowIfFailed(a_device->QueryInterface(IID_PPV_ARGS(dxgiDevice.put())), "Getting IDXGIDevice");
 		ThrowIfFailed(dxgiDevice->GetAdapter(adapter.put()), "Getting the adapter");
 
-		if (FAILED(D3D12CreateDevice(adapter.get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(m_Device12.put()))))
+		if (FAILED(AgilitySDK::CreateDevice(adapter.get(), D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(m_Device12.put()))))
 			throw std::runtime_error("this GPU does not support D3D12 feature level 12_1");
 
 		D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
