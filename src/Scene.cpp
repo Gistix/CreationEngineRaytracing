@@ -63,17 +63,18 @@ void Scene::Load()
 void Scene::PostPostLoad()
 {
 	Hooks::Install();
-
-#if defined(FALLOUT4)
-	// Merge instancing transforms instances in the vertex shader; the BLAS would see them untransformed.
-	if (auto* setting = RE::GetINISetting("bAllowMergeInstancing:Display"))
-		setting->SetBinary(false);
-#endif
 }
 
 void Scene::DataLoaded()
 {
 	m_INISettings.Initialize();
+
+#if defined(FALLOUT4)
+	// Merge instancing transforms instances in the vertex shader; the BLAS would see them untransformed.
+	// Not in PostPostLoad: on 1.10.163 F4SE sends it before the game creates its INI settings.
+	if (auto* setting = RE::GetINISetting("bAllowMergeInstancing:Display"))
+		setting->SetBinary(false);
+#endif
 }
 
 void Scene::SetLogLevel(spdlog::level::level_enum a_level)
