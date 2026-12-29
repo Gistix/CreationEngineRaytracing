@@ -86,6 +86,7 @@ namespace Pass::Raytracing::Common
 		void CheckBindings();
 
 		virtual void SettingsChanged(const Settings& settings) override;
+		void ResolutionChanged(uint2 resolution) override;
 
 		virtual void Execute(nvrhi::ICommandList* commandList) override;
 

@@ -100,6 +100,11 @@ namespace Pass::Raytracing::Common
 			m_ResetCache = true;
 	}
 
+	void SHaRCGI::ResolutionChanged([[maybe_unused]] uint2 resolution)
+	{
+		m_BindingSetDirty.fill(true);
+	}
+
 	void SHaRCGI::SetupUpdate()
 	{
 		auto device = GetRenderer()->GetDevice();
@@ -144,6 +149,11 @@ namespace Pass::Raytracing::Common
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(2)
 		};
+
+		if (Scene::GetSingleton()->m_Settings.RaytracingSettings.WaterIndirectLighting) {
+			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(21)); // Water normals (raster fill)
+			globalBindingLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(22)); // Water depth (raster fill)
+		}
 
 #if defined(NVAPI)
 		if (!GetRenderer()->IsVulkan() && !m_UseRayQuery)
@@ -387,6 +397,11 @@ namespace Pass::Raytracing::Common
 			nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_LockBuffer),
 			nvrhi::BindingSetItem::StructuredBuffer_UAV(2, m_AccumulationBuffer)
 		};
+
+		if (scene->m_Settings.RaytracingSettings.WaterIndirectLighting) {
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(21, textureManager.GetTexture(RenderTarget::WaterNormal)));
+			bindingSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(22, textureManager.GetTexture(RenderTarget::WaterDepth)));
+		}
 
 #if defined(NVAPI)
 		if (!renderer->IsVulkan() && !m_UseRayQuery)
