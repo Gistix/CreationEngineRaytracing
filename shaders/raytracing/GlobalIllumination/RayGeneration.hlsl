@@ -78,7 +78,12 @@ void Main()
 
     // If the game has dynamic resolution enabled the textures will not cover the entire extent
     // This has to map to the original engine resolution (which may have its own resolution scale applied)
+#if defined(SHARC) && SHARC_UPDATE
+    // Always runs on full resolution pixels
+    const float2 dynamicUV = float2(idx + 0.5f) / Camera.ScreenSize;
+#else
     const float2 dynamicUV = (float2(idx + 0.5f) / Camera.ScreenSize) / Raytracing.ResolutionScale;
+#endif
     
     const float2 dynamicUVUnjittered = dynamicUV - (Camera.Jitter / Camera.ScreenSize);
 
