@@ -74,18 +74,29 @@ void Main()
 
 #endif    
     
-    const float2 uv = float2(idx + 0.5f) / size;
+    float2 uv = float2(idx + 0.5f) / size;
 
     // If the game has dynamic resolution enabled the textures will not cover the entire extent
     // This has to map to the original engine resolution (which may have its own resolution scale applied)
 #if defined(SHARC) && SHARC_UPDATE
     // Always runs on full resolution pixels
-    const float2 dynamicUV = float2(idx + 0.5f) / Camera.ScreenSize;
+    float2 dynamicUV = float2(idx + 0.5f) / Camera.ScreenSize;
 #else
-    const float2 dynamicUV = (float2(idx + 0.5f) / Camera.ScreenSize) / Raytracing.ResolutionScale;
+    float2 dynamicUV = (float2(idx + 0.5f) / Camera.ScreenSize) / Raytracing.ResolutionScale;
 #endif
-    
-    const float2 dynamicUVUnjittered = dynamicUV - (Camera.Jitter / Camera.ScreenSize);
+
+    float2 dynamicUVUnjittered = dynamicUV - (Camera.Jitter / Camera.ScreenSize);
+
+#if defined(NRD)
+    // On a pixel center the linear sampler returns that pixel alone
+    if (Raytracing.ResolutionScale != 1.0f)
+    {
+        const float2 sourcePos = float2(GetScaledSourcePixel(idx, Raytracing.ResolutionScale, Camera.RenderSize)) + 0.5f;
+        dynamicUV = sourcePos / Camera.ScreenSize;
+        dynamicUVUnjittered = dynamicUV;
+        uv = (sourcePos + Camera.Jitter) / Camera.RenderSize;
+    }
+#endif
 
     const float depth = GameDepthToClipDepth(Depth.SampleLevel(DefaultSampler, dynamicUVUnjittered, 0));
 

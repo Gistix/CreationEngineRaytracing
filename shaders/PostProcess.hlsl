@@ -55,8 +55,12 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     // only in the top-left RenderSize region. Map the scaled GI pixel back into
     // that region; normalizing by scaledSize would incorrectly stretch it across
     // the complete ScreenSize texture.
+#if defined(NRD)
+    const float2 sourceUV = (float2(GetScaledSourcePixel(pixelPos, Raytracing.ResolutionScale, Camera.RenderSize)) + 0.5f) / float2(Camera.ScreenSize);
+#else
     const float2 sourceUV = (float2(pixelPos) + 0.5f) /
         (float2(Camera.ScreenSize) * Raytracing.ResolutionScale);
+#endif
 
     const float4 normalRoughness = NormalRoughnessTexture.SampleLevel(PointClampSampler, sourceUV, 0);
     OutMotionVectors[pixelPos] = PrimaryMotionVectors.SampleLevel(PointClampSampler, sourceUV, 0);

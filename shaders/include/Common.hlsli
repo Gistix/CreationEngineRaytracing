@@ -85,6 +85,14 @@ float GameDepthToClipDepth(const float gameDepth)
 #endif
 }
 
+// The full resolution pixel that a pixel of the scaled GI stands for. Every pass has to use this one, blending the
+// G-buffer instead gives surfaces that don't exist.
+uint2 GetScaledSourcePixel(const uint2 scaledPixel, const float resolutionScale, const uint2 renderSize)
+{
+    // The bias keeps exact pixel borders from rounding differently between shaders
+    return min(uint2((float2(scaledPixel) + 0.5f) / resolutionScale + 1.0f / 256.0f), renderSize - 1u);
+}
+
 float ScreenToViewDepth(const float screenDepth, float4 cameraData)
 {
 	return (cameraData.w / (-screenDepth * cameraData.z + cameraData.x));

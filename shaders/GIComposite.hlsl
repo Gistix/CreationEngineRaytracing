@@ -132,7 +132,7 @@ void Main(uint2 idx : SV_DispatchThreadID)
                 float depth1 = LowResDepth[texel];
 
                 // 1. World position of low-res depth sample
-                float2 sampleUV = (float2(texel) + 0.5f) / (float2(Camera.ScreenSize) * Raytracing.ResolutionScale);
+                float2 sampleUV = (float2(GetScaledSourcePixel(texel, Raytracing.ResolutionScale, Camera.RenderSize)) + 0.5f) / float2(Camera.ScreenSize);
                 float3 samplePosVS = ScreenToViewPosition(sampleUV, depth1, Camera.NDCToView);
                 float3 samplePosWS = ViewToWorldPosition(samplePosVS, Camera.ViewInverse);
 
