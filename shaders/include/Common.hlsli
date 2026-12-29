@@ -6,6 +6,9 @@
 #define FP_VIEW_Z (16.5f)
 #define SKY_Z (0.9999f)
 
+// Must be above the denoising range set in NRDIntegration.cpp, so that NRD skips the sky
+#define NRD_SKY_VIEW_Z (1e7f)
+
 #define M_TO_GAME_UNIT (1.0f / (GAME_UNIT_TO_M))
 
 #define DIV_EPSILON (1e-4f)

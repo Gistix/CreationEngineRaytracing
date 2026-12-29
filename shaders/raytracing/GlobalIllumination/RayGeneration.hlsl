@@ -221,9 +221,6 @@ void Main()
 #   endif
     }
 
-#   if defined(NRD_REBLUR)
-    const float diffHitDistNormScale = 1.0f / max(_REBLUR_GetHitDistanceNormalization(depthVS, Raytracing.HitDistSettings.xyz, 1.0f), 1e-6f);
-#   endif
 #endif
 
     half3 direction;
@@ -262,6 +259,7 @@ void Main()
 #   if MAX_SAMPLES > 1
     uint diffPathNum = 0;
     uint specPathNum = 0;
+    uint diffHitDistNum = 0;
     specHitDist = NRD_FrontEnd_SpecHitDistAveraging_Begin();   
 #   endif
 #else
@@ -336,6 +334,10 @@ void Main()
             float4 scatterSamples;
             float2 scatterExtraSamples;
             GenerateScatterBSDFSamples(idx, sampleIndex, j + 1, diffuseBounceCount, scatterSamples, scatterExtraSamples);
+#if defined(NRD)
+            if (j == 0)
+                bsdf.PrepareFirstBounceForNRD(material.Feature, idx, sampleIndex, scatterSamples);
+#endif
             if (bsdf.SampleBSDF(brdfContext, material.Feature, surface, bsdfSample, scatterSamples, scatterExtraSamples))
                 direction = (half3)bsdfSample.wo;
             else
@@ -552,11 +554,11 @@ void Main()
             const float refDepthVS = depthVS;
             const float refRoughness = sourceSurface.Roughness;
 #endif
-            normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, refDepthVS, Raytracing.HitDistSettings.xyz, refRoughness);
+            normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, refDepthVS, Raytracing.HitDistSettings.xyz, refRoughness, false);
         }
         else
         {
-            normHitDist = max(saturate(accumulatedHitDist * diffHitDistNormScale), NRD_EPS);
+            normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, depthVS, Raytracing.HitDistSettings.xyz, 1.0f, false);
         }
 #   else
         float normHitDist = accumulatedHitDist;
@@ -565,9 +567,10 @@ void Main()
 #   if MAX_SAMPLES > 1
         if (isSpecularSample) {
             NRD_FrontEnd_SpecHitDistAveraging_Add(specHitDist, normHitDist);        
-        } else {
+        } else if (normHitDist > 0.0f) {
+            // 0 means that no ray was traced, it must not pull the average down
             diffHitDist += normHitDist;
-            diffPathNum++;
+            diffHitDistNum++;
         }
 #   else
         if (isSpecularSample) {
@@ -601,7 +604,7 @@ void Main()
 
 #if defined(NRD) && MAX_SAMPLES > 1
     NRD_FrontEnd_SpecHitDistAveraging_End(specHitDist);
-    diffHitDist *= diffPathNum > 0 ? 1.0f / float(diffPathNum) : 0.0f;
+    diffHitDist *= diffHitDistNum > 0 ? 1.0f / float(diffHitDistNum) : 0.0f;
 #endif
     
 #if defined(RAW_RADIANCE)

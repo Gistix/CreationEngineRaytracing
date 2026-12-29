@@ -62,6 +62,7 @@ struct NRDSettings
 	float minHitDistanceWeight = 0.1f;
 
 	// (normalized %) - base fraction of diffuse or specular lobe angle used to drive normal based rejection
+	// RELAX uses a proportionally larger value, see "kRelaxLobeAngleScale"
 	float lobeAngleFraction = 0.15f;
 
 	// (normalized %) - base fraction of center roughness used to drive roughness based rejection
@@ -74,7 +75,7 @@ struct NRDSettings
 struct NRDReblurSettings
 {
 	// [0; REBLUR_MAX_HISTORY_FRAME_NUM] - maximum number of linearly accumulated frames
-	// Always accumulate in "seconds" not in "frames", use "GetMaxAccumulatedFrameNum" for conversion
+	// Frame counts are meant for 60 FPS, above that they grow with the frame rate to keep the same time in seconds
 	uint32_t maxAccumulatedFrameNum = 30;
 
 	// [0; maxAccumulatedFrameNum] - maximum number of linearly accumulated frames for fast history
@@ -102,8 +103,8 @@ struct NRDReblurSettings
 	// This boolean allows the specular pre-pass to be used for motion estimation only.
 	bool usePrepassOnlyForSpecularMotionEstimation = false;
 
-	// Allows getting diffuse or specular history length in ".w" channel of the output instead of denoised occlusion
-	bool returnHistoryLengthInsteadOfOcclusion = false;
+	// NRD dropped this option. Kept only because hosts mirror this layout.
+	bool unused = false;
 };
 
 struct NRDRelaxSettings

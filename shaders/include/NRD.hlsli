@@ -8,7 +8,7 @@ distribution of this software and related documentation without an express
 license agreement from NVIDIA CORPORATION is strictly prohibited.
 */
 
-// NRD v4.17
+// NRD v4.18
 
 // IMPORTANT: DO NOT MODIFY THIS FILE WITHOUT FULL RECOMPILATION OF NRD LIBRARY!
 
@@ -17,15 +17,8 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
 //=================================================================================================================================
 /*
 NON-NOISY INPUTS:
-    float viewZ:
-        - linear view space Z for primary rays ( linearized camera depth )
-
-    float normal:
-        - world-space normal
-
-    float roughness:
-        - "linear roughness" = sqrt( "m" ), where "m" = "alpha" - GGX roughness
-        - usage: "isDiffuse ? 1.0 : roughness"
+    ViewZ, normal and roughness:
+        - https://github.com/NVIDIA-RTX/NRD#non-noisy-inputs
 
     float tanOfLightAngularRadius:
         - tan( lightAngularSize * 0.5 )
@@ -33,33 +26,17 @@ NON-NOISY INPUTS:
         - in other words, tanOfLightAngularRadius = lightRadius / distanceToLight
 
 NOISY INPUTS:
-    float3 radiance:
-        - radiance should not include material information ( use material de-modulation to decouple materials )
-        - radiance should not be premultiplied by "exposure"
-        - for Primary Surface Replacements ( PSR ) throughput should be de-modulated as much as possible ( see test 184 from the sample and TraceOpaque.hlsl )
-        - for diffuse rays
-            - use COS-distribution ( or custom importance sampling )
-            - if radiance is the result of path tracing, pass normalized hit distance as the sum of 1-all hits (always ignore primary hit!)
-        - for specular
-            - use VNDF sampling ( or custom importance sampling )
-                - most advanced v3 version: https://gpuopen.com/download/publications/Bounded_VNDF_Sampling_for_Smith-GGX_Reflections.pdf
-            - if radiance is the result of path tracing, pass hit distance for the 1st bounce for the first time (always ignore primary hit!)
-
-    float hitDist:
-        - can't be negative
-        - must not include primary hit distance
-        - for the first bounce after the primary hit or PSR must be provided "as is"
-        - for susequent bounces must be adjusted by curvature and lobe energy dissipation on the application side
-        - must be explicitly set to 0 for rays pointing inside the surface ( better to nopt cast such rays )
+    Radiance and hit distance:
+        - https://github.com/NVIDIA-RTX/NRD#noisy-inputs
 
     float normHitDist:
-        - logically same as "hitDist", but normalized to [0; 1] range using "REBLUR_FrontEnd_GetNormHitDist"
-        - REBLUR must be aware of the normalization function via "nrd::HitDistanceParameters"
-        - by definition, normalized hit distance is AO ( ambient occlusion ) for diffuse and SO ( specular occlusion ) for specular
+        - logically same as "hitDist", but normalized using "REBLUR_FrontEnd_GetNormHitDist"
+        - REBLUR must use matching normalization parameters from "nrd::ReblurHitDistanceParameters"
+        - OCCLUSION variants use linear normalization with clamping to [0; 1], representing AO / SO
+        - other variants use nonlinear normalization to [0; 2] for denoising guidance and output history length
         - AO can be used to emulate 2nd+ diffuse bounces
         - SO can be used to adjust IBL lighting
-        - ".w" channel of diffuse / specular output is AO / SO
-        - if you don't know which normalization function to choose use default values of "nrd::HitDistanceParameters"
+        - resolve directional occlusion before final saturation
 
     float distanceToOccluder:
         - distance to occluder, must follow the rules:
@@ -116,6 +93,7 @@ NOISY INPUTS:
 #define NRD_MERGE_TOKENS( _0, _1 )                                                      NRD_MERGE_TOKENS_( _0, _1 )
 
 // Custom engine that defined all the macros
+// IMPORTANT: NRD_INPUT and NRD_OUTPUT must accept "policy" as the last argument and invoke NRD_DECLARE_RESOURCE
 #if( defined( NRD_CONSTANTS_START ) && \
      defined( NRD_CONSTANT ) && \
      defined( NRD_CONSTANTS_END ) && \
@@ -132,7 +110,7 @@ NOISY INPUTS:
     #define NRD_EXPORT
 
 // DXC
-#elif( defined( NRD_COMPILER_DXC ) || defined( __hlsl_dx_compiler ) )
+#elif( defined( NRD_COMPILER_DXC ) || defined( __hlsl_dx_compiler ) || defined( __SLANG__ ) )
 
     #ifdef __spirv__
         // Make VK validation happy...
@@ -146,15 +124,15 @@ NOISY INPUTS:
     #define NRD_CONSTANTS_END                                                           };
 
     #define NRD_INPUTS_START
-    #define NRD_INPUT( resourceType, dataType, resourceName, regName, bindingIndex )    resourceType<dataType> resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ), NRD_MERGE_TOKENS( space, NRD_RESOURCES_SPACE_INDEX ) );
+    #define NRD_INPUT( type, dataType, name, reg, binding, policy )                     type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ), NRD_MERGE_TOKENS( space, NRD_RESOURCES_SPACE_INDEX ) ); NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_INPUTS_END
 
     #define NRD_OUTPUTS_START
-    #define NRD_OUTPUT( resourceType, dataType, resourceName, regName, bindingIndex )   NRD_FORMAT_UNKNOWN resourceType<dataType> resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ), NRD_MERGE_TOKENS( space, NRD_RESOURCES_SPACE_INDEX ) );
+    #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                    NRD_FORMAT_UNKNOWN type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ), NRD_MERGE_TOKENS( space, NRD_RESOURCES_SPACE_INDEX ) ); NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_OUTPUTS_END
 
     #define NRD_SAMPLERS_START
-    #define NRD_SAMPLER( resourceType, resourceName, regName, bindingIndex )            resourceType resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ), NRD_MERGE_TOKENS( space, NRD_CONSTANT_BUFFER_AND_SAMPLERS_SPACE_INDEX ) );
+    #define NRD_SAMPLER( type, name, reg, binding )                                     type name : register( NRD_MERGE_TOKENS( reg, binding ), NRD_MERGE_TOKENS( space, NRD_CONSTANT_BUFFER_AND_SAMPLERS_SPACE_INDEX ) );
     #define NRD_SAMPLERS_END
 
     #define NRD_EXPORT
@@ -181,23 +159,23 @@ NOISY INPUTS:
     #define NRD_CONSTANTS_END                                                           };
 
     #define NRD_INPUTS_START
-    #define NRD_INPUT( resourceType, dataType, resourceName, regName, bindingIndex )    resourceType<dataType> resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ) );
+    #define NRD_INPUT( type, dataType, name, reg, binding, policy )                     type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ) ); NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_INPUTS_END
 
     #define NRD_OUTPUTS_START
-    #define NRD_OUTPUT( resourceType, dataType, resourceName, regName, bindingIndex )   resourceType<dataType> resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ) );
+    #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                    type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ) ); NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_OUTPUTS_END
 
     #define NRD_SAMPLERS_START
-    #define NRD_SAMPLER( resourceType, resourceName, regName, bindingIndex )            resourceType resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ) );
+    #define NRD_SAMPLER( type, name, reg, binding )                                     type name : register( NRD_MERGE_TOKENS( reg, binding ) );
     #define NRD_SAMPLERS_END
 
     #define numthreads                                                                  NUM_THREADS
     #define groupshared                                                                 thread_group_memory
-    #define SV_GroupId                                                                  S_GROUP_ID
+    #define SV_GroupID                                                                  S_GROUP_ID
     #define SV_GroupIndex                                                               S_GROUP_INDEX
-    #define SV_GroupThreadId                                                            S_GROUP_THREAD_ID
-    #define SV_DispatchThreadId                                                         S_DISPATCH_THREAD_ID
+    #define SV_GroupThreadID                                                            S_GROUP_THREAD_ID
+    #define SV_DispatchThreadID                                                         S_DISPATCH_THREAD_ID
     #define GroupMemoryBarrierWithGroupSync                                             ThreadGroupMemoryBarrierSync
     #define GroupMemoryBarrier                                                          ThreadGroupMemoryBarrier
     #define RWTexture2D                                                                 RW_Texture2D
@@ -228,15 +206,15 @@ NOISY INPUTS:
     #define NRD_CONSTANTS_END
 
     #define NRD_INPUTS_START
-    #define NRD_INPUT( resourceType, dataType, resourceName, regName, bindingIndex )    resourceType<dataType> resourceName;
+    #define NRD_INPUT( type, dataType, name, reg, binding, policy )                     type<dataType> name; NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_INPUTS_END
 
     #define NRD_OUTPUTS_START
-    #define NRD_OUTPUT( resourceType, dataType, resourceName, regName, bindingIndex )   resourceType<dataType> resourceName;
+    #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                    type<dataType> name; NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_OUTPUTS_END
 
     #define NRD_SAMPLERS_START
-    #define NRD_SAMPLER( resourceType, resourceName, regName, bindingIndex )            resourceType resourceName;
+    #define NRD_SAMPLER( type, name, reg, binding )                                     type name;
     #define NRD_SAMPLERS_END
 
     #define NRD_EXPORT
@@ -249,18 +227,22 @@ NOISY INPUTS:
     #define NRD_CONSTANTS_END                                                           };
 
     #define NRD_INPUTS_START
-    #define NRD_INPUT( resourceType, dataType, resourceName, regName, bindingIndex )    resourceType<dataType> resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ) );
+    #define NRD_INPUT( type, dataType, name, reg, binding, policy )                     type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ) ); NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_INPUTS_END
 
     #define NRD_OUTPUTS_START
-    #define NRD_OUTPUT( resourceType, dataType, resourceName, regName, bindingIndex )   resourceType<dataType> resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ) );
+    #define NRD_OUTPUT( type, dataType, name, reg, binding, policy )                    type<dataType> name : register( NRD_MERGE_TOKENS( reg, binding ) ); NRD_DECLARE_RESOURCE( name, policy )
     #define NRD_OUTPUTS_END
 
     #define NRD_SAMPLERS_START
-    #define NRD_SAMPLER( resourceType, resourceName, regName, bindingIndex )            resourceType resourceName : register( NRD_MERGE_TOKENS( regName, bindingIndex ) );
+    #define NRD_SAMPLER( type, name, reg, binding )                                     type name : register( NRD_MERGE_TOKENS( reg, binding ) );
     #define NRD_SAMPLERS_END
 
     #define NRD_EXPORT
+
+    #ifndef NRD_COMPILER_FXC
+        #define NRD_COMPILER_FXC
+    #endif
 
     #pragma warning( disable: 3577 ) // value cannot be NaN, isnan() may not be necessary. /Gis may force isnan() to be performed
 
@@ -304,28 +286,63 @@ NOISY INPUTS:
     #ifndef rcp
         #define rcp( x )                                                                ( 1.0 / ( x ) )
     #endif
+    #ifndef any
+        bool any( bool value )                                                          { return value; }
+    #endif
 #endif
 
 //=================================================================================================================================
 // PRIVATE
 //=================================================================================================================================
 
+// Defined in CMake
 #ifdef NRD_INTERNAL
+    // Resource coordinate policy
+    #if( NRD_SUPPORTS_VIEWPORT_OFFSET == 1 )
+        #define NRD_RESOURCE_TRANSIENT                                                  int2( 0, 0 )
+        #define NRD_RESOURCE_IN_ZERO_OFFSET                                             int2( 0, 0 )
+        #define NRD_RESOURCE_IN                                                         gInputRectOrigin
+        #define NRD_RESOURCE_OUT                                                        gOutputRectOrigin
+        #define NRD_RESOURCE_PERMANENT                                                  gOutputRectOrigin
+        #define NRD_RESOURCE_IN_DISPATCH                                                gDispatchInputRectOrigin
+        #define NRD_RESOURCE_OUT_DISPATCH                                               gDispatchOutputRectOrigin
+
+        #define NRD_DECLARE_RESOURCE( resourceName, resourcePolicy )                    int2 NRD_MERGE_TOKENS( GetResourceOrigin_, resourceName )( ) { return resourcePolicy; }
+        #define NRD_PIXEL_POS( resourceName, pos )                                      ( ( pos ) + NRD_MERGE_TOKENS( GetResourceOrigin_, resourceName )() )
+    #else
+        #define NRD_RESOURCE_TRANSIENT                                                  0
+        #define NRD_RESOURCE_IN_ZERO_OFFSET                                             0
+        #define NRD_RESOURCE_IN                                                         0
+        #define NRD_RESOURCE_OUT                                                        0
+        #define NRD_RESOURCE_PERMANENT                                                  0
+        #define NRD_RESOURCE_IN_DISPATCH                                                0
+        #define NRD_RESOURCE_OUT_DISPATCH                                               0
+
+        #define NRD_DECLARE_RESOURCE( resourceName, resourcePolicy )
+        #define NRD_PIXEL_POS( resourceName, pos )                                      ( pos )
+    #endif
+
+    #define NRD_SURFACE( resourceName, pos )                                            resourceName[ NRD_PIXEL_POS( resourceName, pos ) ]
+
     // Explicitly set matrix layout for shader compilation outside of NRD environment
-    #pragma pack_matrix( column_major )
+    #ifndef __SLANG__
+        #pragma pack_matrix( column_major )
+    #endif
+#endif
 
-    // Permutations
-    #define RADIANCE                                                                    0 // normal mode
-    #define SH                                                                          1 // spherical harmonics ( gaussian )
-    #define OCCLUSION                                                                   2
-    #define DO                                                                          3 // directional occlusion
+// Permutations
+#ifndef __cplusplus
+    #define NRD_MODE_RADIANCE                                                           0 // normal mode
+    #define NRD_MODE_SH                                                                 1 // spherical harmonics ( gaussian )
+    #define NRD_MODE_OCCLUSION                                                          2
+    #define NRD_MODE_DO                                                                 3 // directional occlusion
 
-    #define DIFF                                                                        0x1 // diffuse
-    #define SPEC                                                                        0x2 // specular
-    #define BOTH                                                                        ( DIFF | SPEC )
+    #define NRD_SIGNAL_DIFF                                                             0x1 // diffuse
+    #define NRD_SIGNAL_SPEC                                                             0x2 // specular
+    #define NRD_SIGNAL_BOTH                                                             ( NRD_SIGNAL_DIFF | NRD_SIGNAL_SPEC )
 
-    #define NRD_DIFF                                                                    ( ( NRD_SIGNAL & DIFF ) != 0 )
-    #define NRD_SPEC                                                                    ( ( NRD_SIGNAL & SPEC ) != 0 )
+    #define NRD_HAS_DIFF                                                                ( ( NRD_SIGNAL & NRD_SIGNAL_DIFF ) != 0 )
+    #define NRD_HAS_SPEC                                                                ( ( NRD_SIGNAL & NRD_SIGNAL_SPEC ) != 0 )
 #endif
 
 // Normal encoding variants ( match NormalEncoding )
@@ -344,12 +361,12 @@ NOISY INPUTS:
 #define NRD_FP16_MAX                                                                    65504.0
 #define NRD_PI                                                                          3.14159265358979323846
 #define NRD_EPS                                                                         1e-6 // must fit into FP16
-#define NRD_INF                                                                         1e6
+#define NRD_INF                                                                         1e6  // why it's here? mostly for compatibility with existing code
 
 // Misc
 float3 _NRD_SafeNormalize( float3 v )
 {
-    return v * rsqrt( dot( v, v ) + 1e-9 );
+    return v * rsqrt( max( dot( v, v ), 1e-9 ) );
 }
 
 // Improved oct-packing
@@ -469,7 +486,7 @@ float _NRD_GeometryTerm( float roughness, float NoL, float NoV )
     float a = NoV * sqrt( ( NoL - m2 * NoL ) * NoL + m2 );
     float b = NoL * sqrt( ( NoV - m2 * NoV ) * NoV + m2 );
 
-    return 0.5 / ( a + b );
+    return 0.5 / max( a + b, NRD_EPS );
 }
 
 float _NRD_DiffuseTerm( float roughness, float NoL, float NoV, float VoH )
@@ -489,7 +506,7 @@ float2 _NRD_ComputeBrdfs( float3 Ld, float3 Ls, float3 N, float3 V, float roughn
     float NoV = abs( dot( N, V ) );
 
     { // Diffuse
-        float3 H = normalize( Ld + V );
+        float3 H = _NRD_SafeNormalize( Ld + V );
 
         float NoL = saturate( dot( N, Ld ) );
         float VoH = abs( dot( V, H ) );
@@ -500,7 +517,7 @@ float2 _NRD_ComputeBrdfs( float3 Ld, float3 Ls, float3 N, float3 V, float roughn
     }
 
     { // Specular
-        float3 H = normalize( Ls + V );
+        float3 H = _NRD_SafeNormalize( Ls + V );
 
         float NoL = saturate( dot( N, Ls ) );
         float NoH = saturate( dot( N, H ) );
@@ -573,13 +590,12 @@ struct NRD_SG
 {
     float c0;
     float2 chroma;
-    float normHitDist;
 
     float3 c1;
     float sharpness;
 };
 
-NRD_SG _NRD_SG_Create( float3 radiance, float3 direction, float normHitDist )
+NRD_SG _NRD_SG_Create( float3 radiance, float3 direction )
 {
     float3 YCoCg = _NRD_LinearToYCoCg( radiance );
 
@@ -587,15 +603,9 @@ NRD_SG _NRD_SG_Create( float3 radiance, float3 direction, float normHitDist )
     sg.c0 = YCoCg.x;
     sg.chroma = YCoCg.yz;
     sg.c1 = direction * YCoCg.x;
-    sg.normHitDist = normHitDist;
     sg.sharpness = 0.0; // computed in resolve
 
     return sg;
-}
-
-float3 _NRD_SG_ExtractDirection( NRD_SG sg )
-{
-    return sg.c1 / max( length( sg.c1 ), NRD_EPS );
 }
 
 float _NRD_SG_IntegralApprox( NRD_SG sg )
@@ -616,34 +626,21 @@ float _NRD_SG_InnerProduct( NRD_SG a, NRD_SG b )
     float3 dir = a.sharpness * a.c1 + b.sharpness * b.c1;
     float d = length( dir );
 
-    float c = exp( d - a.sharpness - b.sharpness );
-    c *= 1.0 - exp( -2.0 * d );
-    c /= max( d, NRD_EPS );
+    // "( 1 - exp(-2d ) ) / d" tends to "2", use its series to avoid cancellation near zero
+    float integralFactor;
+    if( d < 0.001 )
+        integralFactor = 2.0 - 2.0 * d + ( 4.0 / 3.0 ) * d * d;
+    else
+        integralFactor = ( 1.0 - exp( -2.0 * d ) ) / d;
+
+    float c = exp( d - a.sharpness - b.sharpness ) * integralFactor;
 
     return 2.0 * NRD_PI * c * a.c0 * b.c0;
 }
 
 //=================================================================================================================================
-// FRONT-END - GENERAL
+// FRONT-END - NORMAL AND ROUGHNESS
 //=================================================================================================================================
-
-// Used to decode linear roughness accessed via "Gather" instructions
-float4 NRD_FrontEnd_UnpackRoughness( float4 r )
-{
-    // This is a part of improved oct-packing
-    #if( NRD_NORMAL_ENCODING == NRD_NORMAL_ENCODING_R10G10B10A2_UNORM )
-        r = abs( r * 2.0 - 1.0 );
-    #endif
-
-    // Decode to linear roughness
-    #if( NRD_ROUGHNESS_ENCODING == NRD_ROUGHNESS_ENCODING_SQRT_LINEAR )
-        r.w = saturate( r.w * r.w );
-    #elif( NRD_ROUGHNESS_ENCODING == NRD_ROUGHNESS_ENCODING_SQ_LINEAR )
-        r.w = sqrt( saturate( r.w ) );
-    #endif
-
-    return r;
-}
 
 // This function is used in all denoisers to decode normal, linear roughness and optional materialID
 // IN_NORMAL_ROUGHNESS => X
@@ -715,12 +712,14 @@ float4 NRD_FrontEnd_PackNormalAndRoughness( float3 N, float roughness, float mat
     return p;
 }
 
-// MATERIAL DEMODULATION
+//=================================================================================================================================
+// FRONT-END - MATERIAL DEMODULATION
+//=================================================================================================================================
 
-//   Front-end usage ( before NRD, convert irradiance into radiance ):
-//      diffIrradiance /= diffFactor
-//      specIrradiance /= specFactor
-//   Back-end usage ( after NRD, convert radiance back into irradiance ):
+//   Front-end usage ( before NRD, remove material factors ):
+//      diffRadiance /= diffFactor
+//      specRadiance /= specFactor
+//   Back-end usage ( after NRD, restore material factors ):
 //      diffRadiance *= diffFactor
 //      specRadiance *= specFactor
 // IMPORTANT: use same "roughness" for both "de-modulation" and "modulation", i.e. not "roughnessAA" extracted from NRD data
@@ -737,30 +736,50 @@ void NRD_MaterialFactors( float3 N, float3 V, float3 albedo, float3 Rf0, float r
     specFactor = lerp( NRD_MATERIAL_FACTOR_MIN_SCALE.xxx, float3( 1.0, 1.0, 1.0 ), specFactor );
 }
 
-// SPECULAR HIT DISTANCE AVERAGING ( in case of rpp > 1 )
+//=================================================================================================================================
+// FRONT-END - SPECULAR HIT DISTANCE AVERAGING ( paths / pixel > 1 )
+//=================================================================================================================================
+
+// NRD uses hit distances for 2 purposes:
+// - to guide denoising
+//   - REBLUR: throughout the entire pipeline
+//   - RELAX: in the "Pre Pass" only
+// - to compute specular motion
+// To compute specular motion "Pre Pass" outputs "min hit distance in some area" to the "Temporal Accumulation" pass for further processing.
+// This information doesn't affect the original hit distances, which are needed for denoising guidance.
+// PROBLEM:
+// But if multiple paths are computed on the application side, the only thing we can do without changing the API is to mix hit distances
+// in one way or another without separation into 2 guides.
+// SOLUTIONS:
+// - (NoGo) use hit distances only for denoising guidance and introduce "IN_SPEC_MV" inputs coming from the application side (DLSS-RR way)
+//   - PROS: easy for NRD
+//   - CONS: a major pain in the ass for the application ( even if some helpers are provided )
+// - (maybe) introduce a new input "IN_MIN_HIT_DISTANCE" ( use current hit distance input, encoded into the ".w" channel, for denoising guidance as usual )
+//   - PROS: flexible and easy to use ( assuming simple helpers are provided )
+//   - CONS: negligible overhead from the new input
+// - (simple and robust) take any non-zero hit distance across all samples
 
 float NRD_FrontEnd_SpecHitDistAveraging_Begin( )
 {
-    return NRD_INF;
+    return 0.0;
 }
 
-float NRD_FrontEnd_TrimHitDistance( float hitDist, float threshold ) // optional
+void NRD_FrontEnd_SpecHitDistAveraging_Add( inout float accumulatedSpecHitDist, float hitDist )
+{
+    accumulatedSpecHitDist = hitDist != 0.0 ? hitDist : accumulatedSpecHitDist;
+}
+
+void NRD_FrontEnd_SpecHitDistAveraging_End( inout float accumulatedSpecHitDist )
+{
+}
+
+// Optional
+float NRD_FrontEnd_TrimHitDistance( float hitDist, float threshold )
 {
     // Sampling can produce rays pointing inside the surface, leading to "hitDist = 0". But due to ray offsetting actual "hitDist" can be a very
     // small value in this case. Since NRD has been designed to handle "hitDist = 0" case, accidentally small "hitDist" values better trim to 0
 
     return hitDist < threshold ? 0.0 : hitDist;
-}
-
-void NRD_FrontEnd_SpecHitDistAveraging_Add( inout float accumulatedSpecHitDist, float hitDist )
-{
-    // TODO: for high roughness it can be blended to average
-    accumulatedSpecHitDist = min( accumulatedSpecHitDist, hitDist == 0.0 ? NRD_INF : hitDist );
-}
-
-void NRD_FrontEnd_SpecHitDistAveraging_End( inout float accumulatedSpecHitDist )
-{
-    accumulatedSpecHitDist = accumulatedSpecHitDist == NRD_INF ? 0.0 : accumulatedSpecHitDist;
 }
 
 //=================================================================================================================================
@@ -769,27 +788,41 @@ void NRD_FrontEnd_SpecHitDistAveraging_End( inout float accumulatedSpecHitDist )
 
 // FRONT-END
 
-// This function returns AO / SO which REBLUR can decode back to "hit distance" internally.
-// Use this function only if a diffuse or specular lobe was not skipped due to probabilistic selection
-float REBLUR_FrontEnd_GetNormHitDist( float hitDist, float viewZ, float3 hitDistParams, float roughness )
+// Normalize hit distance to [0; 1] for occlusion or [0; 2] for other REBLUR modes.
+// https://www.desmos.com/calculator/7d8qjggcl1
+float REBLUR_FrontEnd_GetNormHitDist( float hitDist, float viewZ, float3 hitDistParams, float roughness, bool occlusion )
 {
     float f = _REBLUR_GetHitDistanceNormalization( viewZ, hitDistParams, roughness );
-    hitDist = saturate( hitDist / f );
 
-    // "hitDist = 0" means "no data", i.e. the lobe is skipped due to probabilistic selection of diffuse or specular.
-    // But if this function is called, we assume that the lobe was not skipped, thus we need to avoid 0
-    return max( hitDist, NRD_EPS );
+    return occlusion ? saturate( hitDist / f ) : 2.0 * ( hitDist / ( hitDist + f ) );
+}
+
+// Scale normalized hit distance back to units. Occlusion normalization loses distances above the normalization scale
+float REBLUR_GetHitDist( float normHitDist, float viewZ, float3 hitDistParams, float roughness, bool occlusion )
+{
+    float scale = _REBLUR_GetHitDistanceNormalization( viewZ, hitDistParams, roughness );
+
+    // Keep sky decoding finite when storage rounds normalized distance to 2
+    float h = occlusion ? normHitDist : normHitDist / max( 2.0 - normHitDist, 1.0 / 32768.0 );
+
+    return h * scale;
+}
+
+// Clamp normalized hit distance to the extended [0; 2] range
+float REBLUR_ClampNormHitDist( float normHitDist )
+{
+    return 2.0 * saturate( normHitDist * 0.5 );
 }
 
 // X => IN_DIFF_RADIANCE_HITDIST
 // X => IN_SPEC_RADIANCE_HITDIST
-// normHitDist must be packed by "REBLUR_FrontEnd_GetNormHitDist"
+// "normHitDist" must be computed by "REBLUR_FrontEnd_GetNormHitDist"
 float4 REBLUR_FrontEnd_PackRadianceAndNormHitDist( float3 radiance, float normHitDist, bool sanitize )
 {
     if( sanitize )
     {
         radiance = _NRD_IsInvalid( radiance ) ? float3( 0, 0, 0 ) : clamp( radiance, 0, NRD_FP16_MAX );
-        normHitDist = _NRD_IsInvalid( normHitDist ) ? 0 : saturate( normHitDist );
+        normHitDist = _NRD_IsInvalid( normHitDist ) ? 0 : REBLUR_ClampNormHitDist( normHitDist );
     }
 
     radiance = _NRD_LinearToYCoCg( radiance );
@@ -799,20 +832,20 @@ float4 REBLUR_FrontEnd_PackRadianceAndNormHitDist( float3 radiance, float normHi
 
 // X => IN_DIFF_SH0 and IN_DIFF_SH1
 // X => IN_SPEC_SH0 and IN_SPEC_SH1
-// normHitDist must be packed by "REBLUR_FrontEnd_GetNormHitDist"
+// "normHitDist" must be computed by "REBLUR_FrontEnd_GetNormHitDist"
 float4 REBLUR_FrontEnd_PackSh( float3 radiance, float normHitDist, float3 direction, out float4 out1, bool sanitize )
 {
     if( sanitize )
     {
         radiance = _NRD_IsInvalid( radiance ) ? float3( 0, 0, 0 ) : clamp( radiance, 0, NRD_FP16_MAX );
-        normHitDist = _NRD_IsInvalid( normHitDist ) ? 0 : saturate( normHitDist );
+        normHitDist = _NRD_IsInvalid( normHitDist ) ? 0 : REBLUR_ClampNormHitDist( normHitDist );
         direction = _NRD_IsInvalid( direction ) ? float3( 0, 0, 0 ) : clamp( direction, -1.0, 1.0 );
     }
 
-    NRD_SG sg = _NRD_SG_Create( radiance, direction, normHitDist );
+    NRD_SG sg = _NRD_SG_Create( radiance, direction );
 
     // IN_DIFF_SH0 / IN_SPEC_SH0
-    float4 out0 = float4( sg.c0, sg.chroma, sg.normHitDist );
+    float4 out0 = float4( sg.c0, sg.chroma, normHitDist );
 
     // IN_DIFF_SH1 / IN_SPEC_SH1
     out1 = float4( sg.c1, sg.sharpness );
@@ -821,27 +854,28 @@ float4 REBLUR_FrontEnd_PackSh( float3 radiance, float normHitDist, float3 direct
 }
 
 // X => IN_DIFF_DIRECTION_HITDIST
-// normHitDist must be packed by "REBLUR_FrontEnd_GetNormHitDist"
+// "normHitDist" must be computed by "REBLUR_FrontEnd_GetNormHitDist"
 float4 REBLUR_FrontEnd_PackDirectionalOcclusion( float3 direction, float normHitDist, bool sanitize )
 {
     if( sanitize )
     {
         direction = _NRD_IsInvalid( direction ) ? float3( 0, 0, 0 ) : clamp( direction, -1.0, 1.0 );
-        normHitDist = _NRD_IsInvalid( normHitDist ) ? 0 : saturate( normHitDist );
+        normHitDist = _NRD_IsInvalid( normHitDist ) ? 0 : REBLUR_ClampNormHitDist( normHitDist );
     }
 
-    NRD_SG sg = _NRD_SG_Create( normHitDist.xxx, direction, normHitDist );
+    NRD_SG sg = _NRD_SG_Create( normHitDist.xxx, direction );
 
     return float4( sg.c1, sg.c0 );
 }
 
 // BACK-END
 
-// OUT_DIFF_RADIANCE_HITDIST => X
-// OUT_SPEC_RADIANCE_HITDIST => X
-float4 REBLUR_BackEnd_UnpackRadianceAndNormHitDist( float4 data )
+// OUT_DIFF_RADIANCE => X
+// OUT_SPEC_RADIANCE => X
+float4 REBLUR_BackEnd_UnpackRadiance( float4 data )
 {
     data.xyz = _NRD_YCoCgToLinear( data.xyz );
+    // data.w contains history length
 
     return data;
 }
@@ -853,11 +887,17 @@ NRD_SG REBLUR_BackEnd_UnpackSh( float4 sh0, float3 sh1 )
     NRD_SG sg;
     sg.c0 = sh0.x;
     sg.chroma = sh0.yz;
-    sg.normHitDist = sh0.w;
     sg.c1 = sh1;
     sg.sharpness = 0.0; // computed in resolve
 
     return sg;
+}
+
+NRD_SG REBLUR_BackEnd_UnpackSh( float4 sh0, float3 sh1, out float historyLength )
+{
+    historyLength = sh0.w;
+
+    return REBLUR_BackEnd_UnpackSh( sh0, sh1 );
 }
 
 // OUT_DIFF_DIRECTION_HITDIST => X
@@ -866,7 +906,6 @@ NRD_SG REBLUR_BackEnd_UnpackDirectionalOcclusion( float4 data )
     NRD_SG sg;
     sg.c0 = data.w;
     sg.chroma = float2( 0, 0 );
-    sg.normHitDist = data.w;
     sg.c1 = data.xyz;
     sg.sharpness = 0.0; // computed in resolve
 
@@ -914,11 +953,13 @@ float4 RELAX_FrontEnd_PackSh( float3 radiance, float hitDist, float3 direction, 
 
 // BACK-END
 
-// OUT_DIFF_RADIANCE_HITDIST => X
-// OUT_SPEC_RADIANCE_HITDIST => X
-float4 RELAX_BackEnd_UnpackRadiance( float4 color )
+// OUT_DIFF_RADIANCE => X
+// OUT_SPEC_RADIANCE => X
+float4 RELAX_BackEnd_UnpackRadiance( float4 data )
 {
-    return color;
+    // data.w contains history length
+
+    return data;
 }
 
 // OUT_DIFF_SH0 and OUT_DIFF_SH1 => X
@@ -928,11 +969,17 @@ NRD_SG RELAX_BackEnd_UnpackSh( float4 sh0, float3 sh1 )
     NRD_SG sg;
     sg.c0 = sh0.x;
     sg.chroma = sh0.yz;
-    sg.normHitDist = sh0.w;
     sg.c1 = sh1;
     sg.sharpness = 0.0;
 
     return sg;
+}
+
+NRD_SG RELAX_BackEnd_UnpackSh( float4 sh0, float3 sh1, out float historyLength )
+{
+    historyLength = sh0.w;
+
+    return RELAX_BackEnd_UnpackSh( sh0, sh1 );
 }
 
 //=================================================================================================================================
@@ -992,7 +1039,7 @@ float3 NRD_SG_ExtractColor( NRD_SG sg )
 
 float3 NRD_SG_ExtractDirection( NRD_SG sg )
 {
-    return _NRD_SG_ExtractDirection( sg );
+    return _NRD_SafeNormalize( sg.c1 );
 }
 
 void NRD_SG_Rotate( inout NRD_SG sg, float3x3 rotation )
@@ -1003,25 +1050,27 @@ void NRD_SG_Rotate( inout NRD_SG sg, float3x3 rotation )
 // https://therealmjp.github.io/posts/sg-series-part-3-diffuse-lighting-from-an-sg-light-source/
 float3 NRD_SG_ResolveDiffuse( NRD_SG sg, float3 N, float3 V, float roughness )
 {
-    float3 L = _NRD_SG_ExtractDirection( sg );
+    float3 L = NRD_SG_ExtractDirection( sg );
     float NoL = saturate( dot( N, L ) );
+
+    // Approximate cosine lobe
+    NRD_SG ndf;
+    ndf.c0 = 1.0;
+    ndf.c1 = N;
+    ndf.sharpness = 1.0; // broader light SG to reduce additional angular weighting of the diffuse contribution
 
     // SG light
     NRD_SG light;
     light.sharpness = 2.0;
-    light.c0 = sg.c0 * light.sharpness; // with normalization
     light.c1 = L;
 
-    // Approximate NDF
-    NRD_SG ndf;
-    ndf.c0 = 1.0;
-    ndf.c1 = N;
-    ndf.sharpness = 2.0;
+    float sharpnessSum = light.sharpness + ndf.sharpness;
+    light.c0 = sg.c0 * sharpnessSum / ( 2.0 * ( 1.0 - exp( -2.0 * sharpnessSum ) ) ); // with normalization
 
     // Multiply two SGs and integrate the result
     float Y = _NRD_SG_InnerProduct( ndf, light );
 
-#if 1
+#if 0
     // Fancier, a bit biased
     float3 H = normalize( L + V );
     float NoV = abs( dot( N, V ) );
@@ -1030,8 +1079,8 @@ float3 NRD_SG_ResolveDiffuse( NRD_SG sg, float3 N, float3 V, float roughness )
 
     Y *= Kdiff;
 
-    // Fitting the unfittable
-    Y *= lerp( 1.0, lerp( 1.5, 0.6, roughness ), _NRD_Pow5( NoV ) );
+    // Normalize against the same Burley model evaluated with L = N
+    Y /= 1.0 + ( roughness * ( 1.0 + NoV ) - 0.5 ) * _NRD_Pow5( NoV );
 #else
     Y /= NRD_PI;
 #endif
@@ -1045,47 +1094,19 @@ float3 NRD_SG_ResolveDiffuse( NRD_SG sg, float3 N, float3 V, float roughness )
 // https://therealmjp.github.io/posts/sg-series-part-4-specular-lighting-from-an-sg-light-source/
 float3 NRD_SG_ResolveSpecular( NRD_SG sg, float3 N, float3 V, float roughness )
 {
-    // Clamp roughness to avoid numerical imprecisions
-    roughness = max( roughness, 0.05 );
-
     float m = roughness * roughness;
     float m2 = m * m;
 
-    float3 L = _NRD_SG_ExtractDirection( sg );
+    float3 L = NRD_SG_ExtractDirection( sg );
     float NoL = saturate( dot( N, L ) );
-
-    float3 H = normalize( L + V );
-    //H = normalize( lerp( N, H, roughness ) ); // this helps in re-jittering but not here
 
     // Use "abs" because normal mapping is a lie
     float NoV = abs( dot( N, V ) );
-    float VoH = abs( dot( V, H ) );
 
-    NoV = lerp( 0.02, 1.0, NoV ); // fix energy increase on the horizon / silhouette
-
-    // SG light
-    NRD_SG light;
-    light.sharpness = 2.0 / m2; // extract directionality? but no IQ gains, only instabilities for low roughness
-    light.c0 = sg.c0 * light.sharpness; // with normalization
-    light.c1 = L;
-
-    // Warped NDF
-    float ndfSharpness = 0.5 / max( m2 * VoH, 1e-8 ); // "1e-8" needed to not add energy for very low roughness ( "1e-6" is not enough )
-
-    NRD_SG warpedNdf;
-    warpedNdf.c0 = 1.0;
-    warpedNdf.c1 = L; // same as "reflect( -V, H )"
-    warpedNdf.sharpness = ndfSharpness; // = ( 2 / m2 ) / ( 4 * VoH )
-
-    // Multiply two SGs and integrate the result
-    float Y = _NRD_SG_InnerProduct( warpedNdf, light );
-
-    // Apply BRDF terms
+    // "c0" is already BRDF/PDF-weighted, approximate directional resolve using the GGX VNDF residual weight G2 / G1(V)
+    float projectedNoV = sqrt( lerp( NoV * NoV, 1.0, m2 ) );
     float Gmod = _NRD_GeometryTerm( roughness, NoL, NoV );
-    Y *= Gmod * NoL; // F applied in demodulation
-
-    // Fitting the unfittable
-    Y *= lerp( lerp( 0.1, 0.4, m2 ), 0.8, NoV );
+    float Y = sg.c0 * 2.0 * ( NoV + projectedNoV ) * Gmod * NoL;
 
     // Fix the bare minimum
     Y = max( Y, sg.c0 / NRD_PI );
@@ -1107,34 +1128,48 @@ float2 NRD_SG_ReJitter(
     float3 N, float3 Ne, float3 Nw, float3 Nn, float3 Ns
 )
 {
+    // Clamp roughness to avoid numerical imprecisions
+    roughness = max( roughness, 0.05 );
+
     // Extract dominant light directions
-    float3 Ld = _NRD_SG_ExtractDirection( diffSg );
-    float3 Ls = _NRD_SG_ExtractDirection( specSg );
+    float3 Ld = NRD_SG_ExtractDirection( diffSg );
+    float3 Ls = NRD_SG_ExtractDirection( specSg );
 
     // Fix instabilities
-    Ls = normalize( lerp( V, Ls, roughness ) );
+    // TODO: compared with linear roughness, "smc" keeps near-mirror directions closer to "V" but moves toward "Ls" faster otherwise,
+    // reducing bias at the cost of greater sensitivity to potentially unstable "Ls"
+    float smc = _NRD_GetSpecMagicCurve( roughness, 0.5 );
+    Ls = _NRD_SafeNormalize( lerp( V, Ls, smc ) );
 
-    // BRDF at center
+    // BRDFs
     float2 brdfCenter = _NRD_ComputeBrdfs( Ld, Ls, N, V, roughness );
 
-    // BRDFs at neighbors
-    float2 brdfAverage = _NRD_ComputeBrdfs( Ld, Ls, Ne, V, roughness );
-    brdfAverage += _NRD_ComputeBrdfs( Ld, Ls, Nn, V, roughness );
-    brdfAverage += _NRD_ComputeBrdfs( Ld, Ls, Nw, V, roughness );
-    brdfAverage += _NRD_ComputeBrdfs( Ld, Ls, Ns, V, roughness );
-    brdfAverage *= 0.25;
+    float3 Navg = _NRD_SafeNormalize( Ne + Nw + Nn + Ns ); // average normals before evaluating the nonlinear BRDF to avoid sharpening smooth curvature
+    float2 brdfAverage = _NRD_ComputeBrdfs( Ld, Ls, Navg, V, roughness );
 
     // Jacobian
+    // TODO: BRDF ratios can scale white up or down, so re-jittering does not preserve the white furnace response
     float2 j = ( brdfCenter + NRD_EPS ) / ( brdfAverage + NRD_EPS );
     j = clamp( j, 1.0 / NRD_REJITTER_AMPLITUDE, NRD_REJITTER_AMPLITUDE );
 
-    // Z weights
+    // Z weights to avoid ringing on geometry edges
     float NoV = abs( dot( N, V ) );
     float zThreshold = NRD_REJITTER_VIEWZ_THRESHOLD * abs( Z ) / ( NoV * 0.95 + 0.05 );
-    float4 w = step( abs( float4( Ze, Zw, Zn, Zs ) - Z ), zThreshold );
-    bool isSymmetrical = dot( w, 1.0 ) > 3.5;
+    float4 w = step( abs( float4( Ze, Zw, Zn, Zs ) - Z ), zThreshold.xxxx );
 
-    return isSymmetrical ? j : 1.0;
+    // Normal weights to avoid ringing on hard normal edges
+    float4 NoN;
+    NoN.x = dot( Ne, N );
+    NoN.y = dot( Nw, N );
+    NoN.z = dot( Nn, N );
+    NoN.w = dot( Ns, N );
+
+    w *= step( 0.01, NoN );
+
+    // Result
+    bool isSymmetrical = dot( w, float4( 1.0, 1.0, 1.0, 1.0 ) ) > 3.5;
+
+    return isSymmetrical ? j : float2( 1.0, 1.0 );
 }
 
 //=================================================================================================================================
@@ -1143,26 +1178,96 @@ float2 NRD_SG_ReJitter(
 
 float3 NRD_SH_ResolveDiffuse( NRD_SG sh, float3 N )
 {
-    const float k0 = 1.0 / NRD_PI;
-    const float k1 = 3.0 / NRD_PI;
+    const float k0 = 1.0 / 3.0;
+    const float k1 = 1.0;
 
     float Y = sh.c0 * k0 + dot( sh.c1, N ) * k1;
 
     return _NRD_YCoCgToLinear_Corrected( Y, sh.c0, sh.chroma );
 }
 
-float3 NRD_SH_ResolveSpecular( NRD_SG sh, float3 N, float3 V, float roughness )
+//=================================================================================================================================
+// CAVITY SHADOW RESOLVE
+//=================================================================================================================================
+
+float _NRD_SolidAngle( float coneCosAngle )
 {
-    const float k0 = 1.0 / NRD_PI;
-    const float k1 = 3.0 / NRD_PI;
+    return 2.0 * NRD_PI * ( 1.0 - coneCosAngle );
+}
 
-    float NoV = abs( dot( N, V ) );
-    float f = _NRD_GetSpecularDominantFactor( NoV, roughness );
-    float3 D = _NRD_GetSpecularDominantDirection( N, V, f );
+float _NRD_AcosApproxSphere( float x )
+{
+    float a = saturate( abs( x ) );
+    float b = ( 0.5 * NRD_PI - 0.156583 * a ) * sqrt( 1.0 - a );
 
-    float Y = sh.c0 * k0 + dot( sh.c1, D ) * k1; // suboptimal, use SG resolve instead
+    return x >= 0 ? b : ( NRD_PI - b );
+}
 
-    return _NRD_YCoCgToLinear_Corrected( Y, sh.c0, sh.chroma );
+float _NRD_CosDifference( float cosA, float cosB )
+{
+    float sqSinA = saturate( 1.0 - cosA * cosA );
+    float sqSinB = saturate( 1.0 - cosB * cosB );
+
+    return cosA * cosB + sqrt( sqSinA * sqSinB ); // cos( A - B )
+}
+
+float3 _NRD_RotateTowards( float3 a, float3 b, float cosAngle )
+{
+    float cosTheta = dot( a, b );
+    float sinAngle = sqrt( saturate( 1.0 - cosAngle * cosAngle ) );
+    float sinTheta = sqrt( saturate( 1.0 - cosTheta * cosTheta ) );
+    float sinDiff = sinTheta * cosAngle - sinAngle * cosTheta; // sin( theta - angle )
+    float3 rotated = ( sinDiff * a + sinAngle * b ) * rcp( sinTheta );
+
+    return sinTheta < NRD_EPS ? a : rotated;
+}
+
+float4 _NRD_GetSphericalCapIntersection( float3 axisA, float cosA, float3 axisB, float cosB )
+{
+    float radiusA = _NRD_AcosApproxSphere( cosA );
+    float radiusB = _NRD_AcosApproxSphere( cosB );
+
+    float cosDist = dot( axisA, axisB );
+    float dist = _NRD_AcosApproxSphere( cosDist );
+
+    // Early out if angle between the cones is larger than the sum of their angles, which indicates no intersection
+    if( dist > radiusA + radiusB )
+        return float4( axisA, 1.0 ); // using "axisA" is safe, because the cos is 1 ( i.e. 0 angle )
+
+    // Cone A fully inside cone B, return cone A
+    if( radiusB > radiusA + dist )
+        return float4( axisA, cosA );
+
+    // Cone B fully inside cone A, return cone B
+    if( radiusA > radiusB + dist )
+        return float4( axisB, cosB );
+
+    // Intersection angle
+    float diff = abs( radiusA - radiusB );
+    float x = 1.0 - saturate( ( dist - diff ) * rcp( radiusA + radiusB - diff ) );
+    float area = x * x * ( 3.0 - 2.0 * x );
+    float intersectionAngle = 1.0 - area * ( 1.0 - max( cosA, cosB ) );
+
+    // Axis that is the center of the overlapping area
+    float cosDelta = _NRD_CosDifference( cosA, cosB );
+    float cosAngle = sqrt( 0.5 * _NRD_CosDifference( cosDist, cosDelta ) + 0.5 );
+    float3 L = _NRD_RotateTowards( axisB, axisA, cosAngle );
+
+    return float4( L, intersectionAngle );
+}
+
+// Source: "Dark Souls 2: Scholar of The First Sin ( DSLE mod with path tracing )"
+// Defaults: cosLightAngle = 0.707106, shadowStrength = 0.85
+float NRD_ComputeCavityShadow( NRD_SG sg, float3 N, float cavity, float cosLightAngle, float shadowStrength )
+{
+    float coneCosAngle = sqrt( saturate( 1.0 - cavity ) );
+    float3 lightDir = NRD_SG_ExtractDirection( sg );
+    float4 coneIntersection = _NRD_GetSphericalCapIntersection( N, coneCosAngle, lightDir, cosLightAngle );
+
+    float lightSolidAngle = _NRD_SolidAngle( cosLightAngle );
+    float shadow = saturate( _NRD_SolidAngle( coneIntersection.w ) / max( lightSolidAngle, NRD_EPS ) );
+
+    return lerp( 1.0, shadow, shadowStrength );
 }
 
 //=================================================================================================================================
@@ -1173,14 +1278,6 @@ float3 NRD_SH_ResolveSpecular( NRD_SG sh, float3 N, float3 V, float roughness )
 bool NRD_IsValidRadiance( float3 radiance )
 {
     return !_NRD_IsInvalid( radiance );
-}
-
-// Scales normalized hit distance back to real length
-float REBLUR_GetHitDist( float normHitDist, float viewZ, float3 hitDistParams, float roughness )
-{
-    float scale = _REBLUR_GetHitDistanceNormalization( viewZ, hitDistParams, roughness );
-
-    return normHitDist * scale;
 }
 
 // Normalized strand thickness factor in range [0; 1]

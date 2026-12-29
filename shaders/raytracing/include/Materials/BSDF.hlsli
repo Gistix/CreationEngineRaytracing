@@ -802,6 +802,29 @@ struct DefaultBSDF
         return bsdf;
     }
 
+#if defined(NRD)
+    // NRD rebuilds the hit distance of the lobe that was not picked from a 3x3 area, which needs both classes to be
+    // picked often enough. A class that is absent stays absent.
+    void ClampLobeClassProbabilities()
+    {
+        const float pDiffuse = pDiffuseReflection + pDiffuseTransmission + pFuzzReflection;
+        const float pSpecular = pSpecularReflection + pSpecularReflectionTransmission + pCoatReflection;
+        if (pDiffuse <= 0.f || pSpecular <= 0.f)
+            return;
+
+        const float pDiffuseClamped = clamp(pDiffuse / (pDiffuse + pSpecular), 0.25f, 0.75f);
+        const float diffuseScale = pDiffuseClamped / pDiffuse;
+        const float specularScale = (1.f - pDiffuseClamped) / pSpecular;
+
+        pDiffuseReflection *= diffuseScale;
+        pDiffuseTransmission *= diffuseScale;
+        pFuzzReflection *= diffuseScale;
+        pSpecularReflection *= specularScale;
+        pSpecularReflectionTransmission *= specularScale;
+        pCoatReflection *= specularScale;
+    }
+#endif
+
     static uint getLobes(Surface surface)
     {
         float surfaceRoughness = saturate(surface.Roughness);
@@ -1161,6 +1184,20 @@ struct StandardBSDF
             defaultBSDF.EvalDiffuseAndSpecular(wiLocal, woLocal, outDiffuse, outSpecular);
         }
     }
+
+#if defined(NRD)
+    // Call right before sampling the first bounce. Only for NRD: DLSS RR expects the lobe choice to be white noise.
+    void PrepareFirstBounceForNRD(const uint16_t feature, const uint2 pixelCoord, const uint sampleIndex, inout float4 preGeneratedSamples)
+    {
+#if HAIR_MODE == HAIR_MODE_CHIANG_BSDF || HAIR_MODE == HAIR_MODE_FARFIELD_BCSDF
+        // These don't choose between diffuse and specular
+        if (feature == Feature::kHairTint)
+            return;
+#endif
+        defaultBSDF.ClampLobeClassProbabilities();
+        preGeneratedSamples.z = SampleLobeBayer4x4(pixelCoord, sampleIndex);
+    }
+#endif
 
     bool SampleBSDF(const BRDFContext brdfContext, const uint16_t feature, const Surface surface, out BSDFSample result, const float4 preGeneratedSamples, const float2 extraSamples)
     {

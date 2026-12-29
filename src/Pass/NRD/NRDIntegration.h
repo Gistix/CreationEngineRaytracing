@@ -70,6 +70,8 @@ namespace Pass::NRD
 
 		void UpdateCommonSettings();
 		void UpdateSettings(const Settings& settings);
+		bool UpdateReblurHistoryLength(const Settings& settings);
+		float GetDenoisingRange() const;
 
 		nvrhi::ITexture* GetDispatchResource(const nrd::ResourceDesc& resource) const;
 		nvrhi::Format GetFormat(nrd::Format format) const;

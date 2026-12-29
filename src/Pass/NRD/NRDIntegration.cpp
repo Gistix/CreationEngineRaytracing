@@ -462,8 +462,47 @@ namespace Pass::NRD
 		relaxSettings.historyFixFrameNum = eastl::min(eastl::min(historyFixFrames, 3u), eastl::min(diffuseFastFrames, specularFastFrames) - 1);
 	}
 
+	bool NRDIntegration::UpdateReblurHistoryLength(const Settings& settings)
+	{
+		const auto& reblurSettings = settings.NRDReblurSettings;
+
+		const uint32_t maxFrames = eastl::min(reblurSettings.maxAccumulatedFrameNum, nrd::REBLUR_MAX_HISTORY_FRAME_NUM);
+		const uint32_t maxFastFrames = eastl::min(reblurSettings.maxFastAccumulatedFrameNum, maxFrames);
+		const uint32_t maxStabilizedFrames = eastl::min(reblurSettings.maxStabilizedFrameNum, maxFrames);
+
+		// Keeps the accumulation time constant above 60 FPS. Below that the frame counts are kept, fewer frames boil.
+		constexpr float kReferenceFPS = 60.0f;
+		const float maxScale = static_cast<float>(nrd::REBLUR_MAX_HISTORY_FRAME_NUM) / static_cast<float>(eastl::max(maxFrames, 1u));
+		const float smoothedFPS = 1000.0f / eastl::max(m_SmoothedFrameTime, 1.0f);
+		const float scale = eastl::clamp(smoothedFPS / kReferenceFPS, 1.0f, maxScale);
+
+		const auto scaleFrames = [scale](uint32_t frames) {
+			return eastl::min(static_cast<uint32_t>(static_cast<float>(frames) * scale + 0.5f), nrd::REBLUR_MAX_HISTORY_FRAME_NUM);
+		};
+
+		const uint32_t scaledMaxFrames = scaleFrames(maxFrames);
+		const uint32_t scaledFastFrames = scaleFrames(maxFastFrames);
+		const uint32_t scaledStabilizedFrames = scaleFrames(maxStabilizedFrames);
+		const uint32_t historyFixFrames = scaledFastFrames > 0 ? eastl::min(settings.NRDSettings.historyFixFrameNum, scaledFastFrames - 1) : 0;
+
+		const bool changed = m_ReblurSettings.maxAccumulatedFrameNum != scaledMaxFrames ||
+			m_ReblurSettings.maxFastAccumulatedFrameNum != scaledFastFrames ||
+			m_ReblurSettings.maxStabilizedFrameNum != scaledStabilizedFrames ||
+			m_ReblurSettings.historyFixFrameNum != historyFixFrames;
+
+		m_ReblurSettings.maxAccumulatedFrameNum = scaledMaxFrames;
+		m_ReblurSettings.maxFastAccumulatedFrameNum = scaledFastFrames;
+		m_ReblurSettings.maxStabilizedFrameNum = scaledStabilizedFrames;
+		m_ReblurSettings.historyFixFrameNum = historyFixFrames;
+
+		return changed;
+	}
+
 	void NRDIntegration::UpdateSettings(const Settings& settings)
 	{
+		// NRD's defaults are 0.15 for REBLUR and 0.5 for RELAX, the shared setting is in REBLUR's scale
+		constexpr float kRelaxLobeAngleScale = 0.5f / 0.15f;
+
 		auto& commonSettings = settings.NRDSettings;
 
 		if (IsRelax()) {
@@ -499,7 +538,7 @@ namespace Pass::NRD
 			m_RelaxSettings.minHitDistanceWeight = eastl::clamp(commonSettings.minHitDistanceWeight, 0.0001f, 0.2f);
 			m_RelaxSettings.diffusePhiLuminance = eastl::max(relaxSettings.diffusePhiLuminance, 0.0f);
 			m_RelaxSettings.specularPhiLuminance = eastl::max(relaxSettings.specularPhiLuminance, 0.0f);
-			m_RelaxSettings.lobeAngleFraction = eastl::clamp(commonSettings.lobeAngleFraction, 0.0f, 1.0f);
+			m_RelaxSettings.lobeAngleFraction = eastl::clamp(commonSettings.lobeAngleFraction * kRelaxLobeAngleScale, 0.0f, 1.0f);
 			m_RelaxSettings.roughnessFraction = eastl::clamp(commonSettings.roughnessFraction, 0.0f, 1.0f);
 			m_RelaxSettings.specularVarianceBoost = eastl::max(relaxSettings.specularVarianceBoost, 0.0f);
 			m_RelaxSettings.specularLobeAngleSlack = eastl::max(relaxSettings.specularLobeAngleSlack, 0.0f);
@@ -511,12 +550,7 @@ namespace Pass::NRD
 		else {
 			auto& reblurSettings = settings.NRDReblurSettings;
 
-			m_ReblurSettings.maxAccumulatedFrameNum = eastl::min(reblurSettings.maxAccumulatedFrameNum, nrd::REBLUR_MAX_HISTORY_FRAME_NUM);
-			m_ReblurSettings.maxFastAccumulatedFrameNum = eastl::min(reblurSettings.maxFastAccumulatedFrameNum, m_ReblurSettings.maxAccumulatedFrameNum);
-			m_ReblurSettings.maxStabilizedFrameNum = eastl::min(reblurSettings.maxStabilizedFrameNum, m_ReblurSettings.maxAccumulatedFrameNum);
-			m_ReblurSettings.historyFixFrameNum = m_ReblurSettings.maxFastAccumulatedFrameNum > 0
-				? eastl::min(commonSettings.historyFixFrameNum, m_ReblurSettings.maxFastAccumulatedFrameNum - 1)
-				: 0;
+			UpdateReblurHistoryLength(settings);
 
 			m_ReblurSettings.historyFixBasePixelStride = eastl::max(commonSettings.historyFixBasePixelStride, 1u);
 			m_ReblurSettings.historyFixAlternatePixelStride = eastl::max(commonSettings.historyFixAlternatePixelStride, 1u);
@@ -533,7 +567,6 @@ namespace Pass::NRD
 			m_ReblurSettings.fireflySuppressorMinRelativeScale = eastl::clamp(reblurSettings.fireflySuppressorMinRelativeScale, 1.0f, 3.0f);
 			m_ReblurSettings.enableAntiFirefly = commonSettings.enableAntiFirefly;
 			m_ReblurSettings.usePrepassOnlyForSpecularMotionEstimation = reblurSettings.usePrepassOnlyForSpecularMotionEstimation;
-			m_ReblurSettings.returnHistoryLengthInsteadOfOcclusion = reblurSettings.returnHistoryLengthInsteadOfOcclusion;
 		}
 
 		m_SettingsDirty = true;
@@ -572,6 +605,9 @@ namespace Pass::NRD
 				SetRelaxHistoryLength(m_RelaxSettings, diffuseMaxFrames, specularMaxFrames, Scene::GetSingleton()->m_Settings.NRDSettings.historyFixFrameNum);
 				m_SettingsDirty = true;
 			}
+		}
+		else if (UpdateReblurHistoryLength(Scene::GetSingleton()->m_Settings)) {
+			m_SettingsDirty = true;
 		}
 
 		std::memcpy(m_CommonSettings.worldToViewMatrixPrev, m_CommonSettings.worldToViewMatrix, sizeof(float4x4));
@@ -627,7 +663,24 @@ namespace Pass::NRD
 		m_CommonSettings.rectSize[0] = static_cast<uint16_t>(dynamicResolution.x);
 		m_CommonSettings.rectSize[1] = static_cast<uint16_t>(dynamicResolution.y);
 
-		m_CommonSettings.denoisingRange = 1e6f;
+		m_CommonSettings.denoisingRange = GetDenoisingRange();
+	}
+
+	float NRDIntegration::GetDenoisingRange() const
+	{
+		// Path tracing writes NRD_SKY_VIEW_Z for the sky, which is above this
+		constexpr float kMaxRange = 1e6f;
+
+		if (m_Mode != Mode::GlobalIllumination)
+			return kMaxRange;
+
+		// GI doesn't trace pixels at or past SKY_Z (Common.hlsli), so NRD must not blur into them.
+		// Same as ScreenToViewDepth(SKY_Z, Camera.CameraData).
+		constexpr float kSkyZ = 0.9999f;
+		const float4& cameraData = Scene::GetSingleton()->GetCameraData()->CameraData;
+		const float skyViewZ = cameraData.w / (cameraData.x - kSkyZ * cameraData.z);
+
+		return skyViewZ > 0.0f ? eastl::min(skyViewZ, kMaxRange) : kMaxRange;
 	}
 
 	bool NRDIntegration::IsDownscaled() const
@@ -659,9 +712,9 @@ namespace Pass::NRD
 			return diffuseTexture;
 		case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST:
 			return specularTexture;
-		case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST:
+		case nrd::ResourceType::OUT_DIFF_RADIANCE:
 			return diffuseTexture;
-		case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST:
+		case nrd::ResourceType::OUT_SPEC_RADIANCE:
 			return specularTexture;
 		case nrd::ResourceType::TRANSIENT_POOL:
 			return resource.indexInPool < m_TransientPool.size() ? m_TransientPool[resource.indexInPool] : nullptr;

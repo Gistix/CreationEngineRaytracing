@@ -197,8 +197,8 @@ void Main(uint2 idx : SV_DispatchThreadID)
     }
 
 #if defined(NRD_REBLUR)
-    diffuseIndirect = REBLUR_BackEnd_UnpackRadianceAndNormHitDist(diffuseIndirect);
-    specularIndirect = REBLUR_BackEnd_UnpackRadianceAndNormHitDist(specularIndirect);
+    diffuseIndirect = REBLUR_BackEnd_UnpackRadiance(diffuseIndirect);
+    specularIndirect = REBLUR_BackEnd_UnpackRadiance(specularIndirect);
 #endif
 
     diffuseIndirect.rgb *= diffFactor;

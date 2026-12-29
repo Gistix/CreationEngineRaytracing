@@ -401,4 +401,16 @@ void GenerateScatterBSDFSamples(
     extraSamples = float2(Hash32ToFloat(e1), Hash32ToFloat(e2));
 }
 
+// Ordered 4x4 dithering in [0, 1), so any 3x3 area gets both outcomes when their probabilities are in [1/4, 3/4].
+// The screen-uniform Weyl offset keeps every pixel unbiased over time.
+float SampleLobeBayer4x4(uint2 pixelCoord, uint sampleIndex)
+{
+    const uint2 p = pixelCoord & 3u;
+    const uint bayer = ((p.y & 1u) << 2) | ((p.x & 1u) << 3) | ((p.y & 2u) >> 1) | (p.x & 2u);
+
+    // 1623345051 = 2^32 / sqrt(7)
+    const uint value = (((bayer + sampleIndex) & 15u) << 28) + (1u << 27) + sampleIndex * 1623345051u;
+    return float(value >> 8) * (1.0f / 16777216.0f);
+}
+
 #endif // SAMPLE_GENERATORS_HLSLI

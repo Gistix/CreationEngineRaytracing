@@ -38,8 +38,8 @@ void Main(uint2 idx : SV_DispatchThreadID)
 #if defined(NRD)
     
 #   if defined(NRD_REBLUR)
-    diffuseRadiance = REBLUR_BackEnd_UnpackRadianceAndNormHitDist(diffuseRadiance);
-    specularRadiance = REBLUR_BackEnd_UnpackRadianceAndNormHitDist(specularRadiance); 
+    diffuseRadiance = REBLUR_BackEnd_UnpackRadiance(diffuseRadiance);
+    specularRadiance = REBLUR_BackEnd_UnpackRadiance(specularRadiance); 
 #   endif
     
      diffuseRadiance *= float4(DiffuseFactor[idx], 1.0f);

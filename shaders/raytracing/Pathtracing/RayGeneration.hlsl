@@ -262,7 +262,7 @@ void Main()
             skyVirtualPos + (Camera.Position - Camera.PositionPrev));
         Depth[idx] = 1;  // sky → far plane (standard Z: 0=near, 1=far)    
 #   if defined(NRD) 
-        ViewDepth[idx] = ScreenToViewDepth(1.0f, Camera.CameraData);
+        ViewDepth[idx] = NRD_SKY_VIEW_Z;
 #   endif        
 #endif
         return;
@@ -322,7 +322,7 @@ void Main()
 #       if defined(NRD) | defined(DLSS_RR)   
         DiffuseAlbedo[idx] = float3(0.0f, 0.0f, 0.0f);
 #           if defined(NRD) 
-        ViewDepth[idx] = ScreenToViewDepth(1.0f, Camera.CameraData);
+        ViewDepth[idx] = NRD_SKY_VIEW_Z;
 #           else
         WriteSkyGuides(idx);
 #           endif  
@@ -635,6 +635,9 @@ void Main()
             float4 scatterSamples;
             float2 scatterExtraSamples;
             GenerateScatterBSDFSamples(idx, sampleIndex, 1, 0, scatterSamples, scatterExtraSamples);
+#   if defined(NRD)
+            bsdf.PrepareFirstBounceForNRD(material.Feature, idx, sampleIndex, scatterSamples);
+#   endif
             nextBsdfValid = bsdf.SampleBSDF(brdfContext, material.Feature, surface, nextBsdfSample, scatterSamples, scatterExtraSamples);
         }
 #endif
@@ -1217,7 +1220,7 @@ void Main()
 
 #if defined(NRD)
 #   if defined(NRD_REBLUR)
-        float normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, depthVS, Raytracing.HitDistSettings.xyz, isSpecularSample ? (sourceSurface.CoatStrength > 0 ? sourceSurface.CoatRoughness : sourceSurface.Roughness) : 1.0);
+        float normHitDist = REBLUR_FrontEnd_GetNormHitDist(accumulatedHitDist, depthVS, Raytracing.HitDistSettings.xyz, isSpecularSample ? (sourceSurface.CoatStrength > 0 ? sourceSurface.CoatRoughness : sourceSurface.Roughness) : 1.0, false);
 #   else
         float normHitDist = NRD_FrontEnd_TrimHitDistance(accumulatedHitDist, 0.05f);
 #   endif
@@ -1229,7 +1232,8 @@ void Main()
 #   endif
         if (isSpecularSample) {
             NRD_FrontEnd_SpecHitDistAveraging_Add(specHitDist, normHitDist);        
-        } else {
+        } else if (normHitDist > 0.0f) {
+            // 0 means that no ray was traced, it must not pull the average down
             diffHitDist += normHitDist;
             diffPathNum++;
         }
