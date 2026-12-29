@@ -102,7 +102,6 @@ namespace Standalone
 				const auto text = REL::Module::get().segment(REL::Segment::textx);
 				if (target >= text.address() && target < text.address() + text.size())
 					throw std::runtime_error(std::format("something else is called in place of {} in this game version", a_name));
-				logger::info("[Standalone] {} is already hooked by another plugin, chaining", a_name);
 			}
 			return a_site;
 		}
@@ -175,7 +174,6 @@ namespace Standalone
 		Config::Get().Load();
 
 		m_Installed = true;
-		logger::info("[Standalone] Installed");
 	}
 
 	void Host::OnDataLoaded()
@@ -244,9 +242,7 @@ namespace Standalone
 
 		ConnectOutputs();
 
-		const auto status = std::format("Path tracing at {}x{}", sceneDesc.Width, sceneDesc.Height);
-		logger::info("[Standalone] {}", status);
-		SetStatus(status);
+		SetStatus(std::format("Path tracing at {}x{}", sceneDesc.Width, sceneDesc.Height));
 		return true;
 	}
 

@@ -249,8 +249,6 @@ namespace Standalone
 			Disable(std::format("{} it failed (0x{:08X})", create ? "creating" : "running", static_cast<uint32_t>(result)));
 			return false;
 		}
-		if (create)
-			logger::info("[Standalone] DLSS Ray Reconstruction runs at {}x{}, output {}x{}, model {}", a_inputs.renderSize.x, a_inputs.renderSize.y, a_inputs.outputSize.x, a_inputs.outputSize.y, magic_enum::enum_name(a_inputs.model));
 		return true;
 	}
 #else

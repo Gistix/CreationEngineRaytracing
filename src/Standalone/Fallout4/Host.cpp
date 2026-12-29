@@ -28,7 +28,6 @@ namespace Standalone
 				const auto text = REX::FModule::GetExecutingModule().GetSection(".text");
 				if (target >= text.GetAddress() && target < text.GetAddress() + text.GetSize())
 					throw std::runtime_error(std::format("{} calls something else in this game version", a_name));
-				logger::info("[Standalone] {} is already hooked by another plugin, chaining", a_name);
 			}
 			return site;
 		}
@@ -203,8 +202,6 @@ namespace Standalone
 
 		Config::Get().Load();
 		Menu::Register();
-
-		logger::info("[Standalone] Installed");
 	}
 
 	void Host::OnFailed()
@@ -257,7 +254,6 @@ namespace Standalone
 
 		ConnectOutputs();
 
-		logger::info("[Standalone] Path tracing at {}x{}", sceneDesc.Width, sceneDesc.Height);
 		UpdateStatus();
 		return true;
 	}

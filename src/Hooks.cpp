@@ -1244,8 +1244,6 @@ namespace Hooks
 		BSBatchRenderer_RenderPassImmediately_Draw<2>::Install(RE::ID::BSBatchRenderer::RenderPassImmediately_Custom);
 
 #endif
-
-		logger::info("[Raytracing] Installed hooks");
 	}
 
 	void InstallD3D11(ID3D11Device* a_device)

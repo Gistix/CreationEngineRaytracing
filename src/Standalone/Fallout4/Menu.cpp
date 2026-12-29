@@ -120,6 +120,7 @@ namespace Standalone::Menu
 			else
 				logger::error("[Standalone] DearModdingUI rejected the {} page: {}", info.label, DMUI_ResultToString(client.LastResult()));
 		}
-		logger::info("[Standalone] {} settings pages added to DearModdingUI", added);
+		if (added > 0)
+			logger::info("[Standalone] Registered settings to DearModdingUI");
 	}
 }
