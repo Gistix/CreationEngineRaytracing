@@ -503,6 +503,9 @@ void SceneGraph::OnDestroy(RE::BSTriShape* bsTriShape)
 	{
 		std::scoped_lock lock(m_GrassMutex);
 		m_GrassShapes.erase(bsTriShape);
+#if defined(FALLOUT4)
+		m_FarGrassShapes.erase(bsTriShape);
+#endif
 	}
 	std::scoped_lock lock(m_MeshDestroyMutex);
 	m_DestroyedMeshes.push_back(bsTriShape);
@@ -1374,6 +1377,11 @@ void SceneGraph::AddGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE
 
 	std::scoped_lock lock(m_GrassMutex);
 
+#if defined(FALLOUT4)
+	if (m_FarGrassShapes.contains(a_geometry))
+		return;
+#endif
+
 	auto& state = m_GrassShapes[a_geometry];
 	auto& group = state.groups[state.nextGroupKey++];
 
@@ -1386,6 +1394,27 @@ void SceneGraph::AddGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE
 
 	++state.version;
 }
+
+#if defined(FALLOUT4)
+void SceneGraph::OnGrassTypeLoaded(RE::BSMultiStreamInstanceTriShape* a_geometry, uint32_t a_grassID)
+{
+	if (!a_geometry)
+		return;
+
+	// The ID is the grass form's ID. Runtime-created forms (index FF) are never grass: Community Shaders' Better Grass
+	// uses that index for the grass it places past the loaded cells, millions of instances that also overlap the
+	// engine's own grass (hidden) in loaded cells.
+	const bool isFarGrass = (a_grassID >> 24) == 0xFF;
+
+	std::scoped_lock lock(m_GrassMutex);
+
+	// The address may have belonged to another shape
+	if (isFarGrass)
+		m_FarGrassShapes.insert(a_geometry);
+	else
+		m_FarGrassShapes.erase(a_geometry);
+}
+#endif
 
 void SceneGraph::RemoveGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE::BSMultiStreamInstanceTriShape::InstanceGroup* a_instanceGroup)
 {
@@ -1434,6 +1463,8 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 
 	eastl::vector<PendingBuild> toBuild;
 	eastl::unordered_set<uint64_t> live;
+	uint32_t skippedGroups = 0;
+	uint32_t skippedInstances = 0;
 
 	const bool renderGrass = Scene::GetSingleton()->m_Settings.ExperimentalSettings.RenderGrass;
 
@@ -1452,7 +1483,15 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 
 				live.insert(group.serial);
 
-				if (!m_GrassGroupMeshes.contains(group.serial))
+				if (m_GrassGroupMeshes.contains(group.serial))
+					continue;
+
+				// Retried every frame, so don't copy the records or create buffers until the group fits
+				if (!m_MeshManager->CanAllocateInstanceTransforms(group.count)) {
+					++skippedGroups;
+					skippedInstances += group.count;
+				}
+				else
 					toBuild.push_back({ group.serial, shape, group });
 			}
 		}
@@ -1474,6 +1513,10 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 		}
 	}
 
+	if (skippedGroups > 0 && !m_InstanceTransformPoolFull)
+		logger::warn("[Grass] Instance transform pool is full, {} groups ({} instances) are not traced", skippedGroups, skippedInstances);
+	m_InstanceTransformPoolFull = skippedGroups > 0;
+
 	// Bake newly captured groups into world-space meshes.
 	for (auto& build : toBuild)
 	{
@@ -1484,6 +1527,10 @@ void SceneGraph::UpdateGrassMeshes(nvrhi::ICommandList* commandList)
 		if (build.group.recordSize != sizeof(RE::GrassInstanceData)) {
 			continue;
 		}
+
+		// Earlier builds in this loop may have filled the pool
+		if (!m_MeshManager->CanAllocateInstanceTransforms(build.group.count))
+			continue;
 
 		const auto* records = reinterpret_cast<const RE::GrassInstanceData*>(build.group.records.data());
 		eastl::vector<RE::GrassInstanceData> instances(records, records + build.group.count);

@@ -134,6 +134,16 @@ uint32_t MeshManager::AllocateInstanceTransforms(uint32_t count)
 	return base;
 }
 
+bool MeshManager::CanAllocateInstanceTransforms(uint32_t count)
+{
+	std::scoped_lock lock(m_InstanceTransformMutex);
+
+	if (m_InstanceTransformNext + count <= Constants::NUM_INSTANCE_TRANSFORMS_MAX)
+		return true;
+
+	return std::any_of(m_FreeInstanceRanges.begin(), m_FreeInstanceRanges.end(), [count](const InstanceRange& range) { return range.count >= count; });
+}
+
 void MeshManager::ReleaseInstanceTransforms(uint32_t base, uint32_t count)
 {
 	if (count == 0 || base == UINT32_MAX)

@@ -217,6 +217,14 @@ class SceneGraph
 	eastl::unordered_map<RE::BSTriShape*, GrassShapeState> m_GrassShapes;
 	mutable std::mutex m_GrassMutex;
 
+#if defined(FALLOUT4)
+	// Far grass shapes from Community Shaders' Better Grass, never captured. Guarded by m_GrassMutex.
+	eastl::unordered_set<RE::BSTriShape*> m_FarGrassShapes;
+#endif
+
+	// Set while groups are left out because the instance transform pool is full, so it's only logged once
+	bool m_InstanceTransformPoolFull = false;
+
 	// One baked mesh + orphan BLAS cluster per captured group. Render-thread only.
 	eastl::unordered_map<uint64_t, eastl::unique_ptr<BaseMesh>> m_GrassGroupMeshes;
 	eastl::unordered_map<uint64_t, eastl::unique_ptr<BLASCluster>> m_GrassGroupClusters;
@@ -335,6 +343,9 @@ public:
 #endif
 
 	void AddGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE::BSMultiStreamInstanceTriShape::InstanceGroup* a_instanceGroup);
+#if defined(FALLOUT4)
+	void OnGrassTypeLoaded(RE::BSMultiStreamInstanceTriShape* a_geometry, uint32_t a_grassID);
+#endif
 	void RemoveGrassGroup(RE::BSMultiStreamInstanceTriShape* a_geometry, RE::BSMultiStreamInstanceTriShape::InstanceGroup* a_instanceGroup);
 	void UpdateGrassMeshes(nvrhi::ICommandList* commandList);
 private:

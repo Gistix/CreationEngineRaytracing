@@ -24,6 +24,7 @@ public:
 	// Generalized instance transforms (used by MergedInstanceMesh, grass, etc.).
 	// The pool is pre-sized (Constants::NUM_INSTANCE_TRANSFORMS_MAX) so groups never invalidate existing BLAS geometry transforms.
 	uint32_t AllocateInstanceTransforms(uint32_t count);
+	bool CanAllocateInstanceTransforms(uint32_t count);
 	void ReleaseInstanceTransforms(uint32_t base, uint32_t count);
 	void WriteInstanceTransform(uint32_t index, const float3x4& transform, const float3x4& prevTransform);
 

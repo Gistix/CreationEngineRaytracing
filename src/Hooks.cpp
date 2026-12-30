@@ -620,6 +620,20 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
+	// Finds or makes the shape shared by a grass type in a block of cells, before any of its groups are queued
+	struct BGSGrassManager_LoadGrassType
+	{
+		static constexpr REL::ID ID{ 273529, 2193866 };
+
+		static RE::BSMultiStreamInstanceTriShape* thunk(void* a_manager, const RE::GrassParam& a_param, int32_t a_blockX, int32_t a_blockY, uint64_t& a_key, RE::BSFixedString& a_model)
+		{
+			auto* shape = func(a_manager, a_param, a_blockX, a_blockY, a_key, a_model);
+			Scene::GetSingleton()->GetSceneGraph()->OnGrassTypeLoaded(shape, a_param.grassID);
+			return shape;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	// Drains the queue of grass groups made by loading threads, on the main thread (BGSGrassManager::ProcessAttachQueue)
 	struct BSMultiStreamInstanceTriShape_AttachQueuedGroups
 	{
@@ -1194,6 +1208,7 @@ namespace Hooks
 		// Grass
 		stl::detour_thunk<BSMultiStreamInstanceTriShape_RemoveGroup>(BSMultiStreamInstanceTriShape_RemoveGroup::ID);
 		stl::detour_thunk<BSMultiStreamInstanceTriShape_AttachQueuedGroups>(BSMultiStreamInstanceTriShape_AttachQueuedGroups::ID);
+		stl::detour_thunk<BGSGrassManager_LoadGrassType>(BGSGrassManager_LoadGrassType::ID);
 
 		{
 			REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE::NiTexture[0] };
