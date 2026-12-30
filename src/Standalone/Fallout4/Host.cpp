@@ -201,7 +201,6 @@ namespace Standalone
 		ImageSpaceEffectTemporalAA_IsActive::func = temporalAA.write_vfunc(0x8, ImageSpaceEffectTemporalAA_IsActive::thunk);
 
 		Config::Get().Load();
-		Menu::Register();
 	}
 
 	void Host::OnFailed()
@@ -221,9 +220,11 @@ namespace Standalone
 		// Community Shaders initializes the renderer in its own hook on this call, it is installed before ours and ran already
 		if (Renderer::GetSingleton()->IsInitialized()) {
 			logger::info("[Standalone] Another plugin hosts the renderer, standalone mode is off");
-			SetStatus("Off, another plugin runs the renderer. Path tracing uses that plugin's settings, not these.");
 			return;
 		}
+
+		// Only now it is known that these settings are used. Pages can't be removed, and none can be added once the game's data is loaded.
+		Menu::Register();
 
 		Guard("Setup", [&] {
 			CreateDevice(a_device);
