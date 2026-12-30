@@ -884,12 +884,9 @@ void Main()
             if (j == 0)
                 accumulatedHitDist = payload.Hit() ? payload.hitDistance : NRD_FP16_MAX;
 #elif defined(DLSS_RR)
-            // Distance from the primary surface, later bounces don't count
-#   if defined(DELTA_SPLIT)
-            if (j == 0 && isSpecularSample && !splitIsTransmission)
-#   else
-            if (j == 0 && isSpecularSample)
-#   endif
+            // Distance from the primary surface to what it reflects, refraction and later bounces don't count.
+            // Pixels that end up without one are filled in by SpecularHitDistanceFill.
+            if (j == 0 && isSpecularSample && !hasTransmission)
                 specHitDist = payload.Hit() ? payload.hitDistance : NRD_FP16_MAX;
 #endif
 

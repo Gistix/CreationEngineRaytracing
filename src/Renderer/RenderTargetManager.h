@@ -21,6 +21,7 @@ struct RenderTargetManager
 		SpecularFactor,
 		RRSpecularAlbedo = SpecularFactor,
 		RRSpecularHitDist,
+		RRSpecularHitDistScratch,
 		DownscaledMotionVectors,
 		DownscaledNormalRoughness,
 		WaterNormal,

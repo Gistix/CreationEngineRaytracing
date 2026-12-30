@@ -49,6 +49,7 @@ nvrhi::ITexture* RenderTargetManager::GetTexture(Texture texture) {
 			desc.format = nvrhi::Format::R11G11B10_FLOAT;
 			break;
 		case RenderTarget::RRSpecularHitDist:
+		case RenderTarget::RRSpecularHitDistScratch:
 			desc.format = nvrhi::Format::R32_FLOAT;
 			break;
 		case RenderTarget::DownscaledMotionVectors:

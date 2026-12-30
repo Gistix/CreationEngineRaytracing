@@ -24,6 +24,7 @@
 
 #include "Pass/Utility/FaceNormals.h"
 #include "Pass/Utility/PostProcess.h"
+#include "Pass/Utility/SpecularHitDistanceFill.h"
 #include "Pass/Raytracing/GlobalIllumination.h"
 #include "Pass/Raytracing/GBuffer.h"
 #include "Pass/Raytracing/PathTracing.h"
@@ -167,6 +168,7 @@ void Scene::UpdateMode(Mode mode)
 		auto restirDI = eastl::make_unique<Pass::Raytracing::ReSTIRDIPass>(renderer, tlasPtr);
 		auto restirGI = eastl::make_unique<Pass::Raytracing::ReSTIRGIPass>(renderer, tlasPtr);
 		auto ptPass = eastl::make_unique<Pass::PathTracing>(renderer, tlasPtr, sharcPtr, restirDI.get(), restirGI.get());
+		auto specularHitDistanceFill = eastl::make_unique<Pass::Utility::SpecularHitDistanceFill>(renderer);
 		auto postProcess = eastl::make_unique<Pass::Utility::PostProcess>(renderer, Mode::PathTracing, tlasPtr);
 		auto nrdReblurPass = eastl::make_unique<Pass::NRD::NRDIntegration>(renderer, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR, Mode::PathTracing);
 		auto nrdRelaxPass = eastl::make_unique<Pass::NRD::NRDIntegration>(renderer, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR, Mode::PathTracing);
@@ -185,6 +187,7 @@ void Scene::UpdateMode(Mode mode)
 		renderGraph->AddNode({ m_Settings.VolumetricSettings.Enabled, "Volumetric Visibility", eastl::move(volumetricVisibility) });
 		renderGraph->AddNode({ true, "ReSTIRDI", eastl::move(restirDI) });
 		renderGraph->AddNode({ true, "ReSTIRGI", eastl::move(restirGI) });
+		renderGraph->AddNode({ true, "Specular Hit Distance Fill", eastl::move(specularHitDistanceFill) });
 		renderGraph->AddNode({ true, "Post Process", eastl::move(postProcess) });
 		renderGraph->AddNode({ true, "NRD Reblur Radiance", eastl::move(nrdReblurPass) });
 		renderGraph->AddNode({ true, "NRD Relax Radiance", eastl::move(nrdRelaxPass) });
