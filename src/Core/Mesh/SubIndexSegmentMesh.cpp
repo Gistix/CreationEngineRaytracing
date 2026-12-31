@@ -73,6 +73,7 @@ void SubIndexSegmentMesh::SyncFrom(const SubIndexMesh* manager)
 {
 	m_Properties = manager->GetProperties();
 	m_WorldBound = manager->GetWorldBound();
+	m_World = manager->GetWorld();
 
 	m_Transform = manager->GetTransform();
 	m_PrevTransform = manager->GetPrevTransform();

@@ -298,7 +298,11 @@ uint32_t BLASCluster::Update()
 			RE::NiTransform rootWorldInv;
 			bool hasRootWorldInv = false;
 			if (m_Owner) {
-				auto* object = m_Owner->Get3D(false);
+				// Same root as UpdateTransform
+				RE::NiAVObject* object = m_Owner->Get3D(false);
+				if (IsPlayer() && sceneGraph->GetDrawFirstPerson())
+					object = Util::Adapter::GetFirstPerson3D(RE::PlayerCharacter::GetSingleton());
+
 				if (object) {
 					rootWorldInv = object->world.Invert();
 					hasRootWorldInv = true;

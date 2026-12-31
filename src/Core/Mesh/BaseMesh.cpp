@@ -354,7 +354,7 @@ void BaseMesh::Update([[ maybe_unused ]] nvrhi::ICommandList* commandList)
 	{
 		m_World = m_BSTriShape->world;
 
-		const bool isPlayer = m_Cluster ? m_Cluster->IsPlayer() : false;
+		const bool isPlayer = m_Owner && m_Owner == RE::PlayerCharacter::GetSingleton();
 		const auto* sceneGraph = Scene::GetSingleton()->GetSceneGraph();
 		const bool drawFirstPerson = isPlayer && sceneGraph->GetDrawFirstPerson();
 
