@@ -281,6 +281,15 @@ namespace Util
 #endif
 		}
 
+#if defined(FALLOUT4)
+		// Set by DrawWorld::Set1stPersonEnable, off while scoped
+		static bool IsFirstPersonEnabled()
+		{
+			static REL::Relocation<bool*> enabled{ REL::ID{ 922366, 2677958, 4784626 } };
+			return *enabled;
+		}
+#endif
+
 		bool IsInFirstPerson(RE::PlayerCharacter* a_player, RE::PlayerCamera* a_camera)
 		{
 #if defined(SKYRIM)
@@ -290,7 +299,7 @@ namespace Util
 				return false;
 
 			auto currentState = a_camera->GetCameraCurrentState();
-			return currentState && currentState->id == RE::CameraStates::kFirstPerson;
+			return currentState && currentState->id == RE::CameraStates::kFirstPerson && IsFirstPersonEnabled();
 #endif
 		}
 
