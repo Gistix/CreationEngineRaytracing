@@ -2,6 +2,7 @@
 #include "Renderer.h"
 #include "Scene.h"
 #include "Utils/DXVKInterop.h"
+#include "Utils/SharedVRAM.h"
 
 nvrhi::ITexture* RenderTargetManager::GetTexture(Texture texture) {
 	auto& renderTarget = m_Textures[static_cast<size_t>(texture)];
@@ -190,6 +191,8 @@ SharedTexture RenderTargetManager::GetSharedTexture(Texture texture) {
 				logger::error("RenderTargetManager::GetSharedTexture - OpenSharedHandle failed for {} with hr 0x{:08X}", magic_enum::enum_name(texture), static_cast<uint32_t>(hr));
 				return sharedTexture;
 			}
+
+			SharedVRAM::Track(renderTarget.d3d12Resource.get());
 
 			std::string sharedDebugName = std::format("{}_D3D11Shared", magic_enum::enum_name(texture));
 			renderTarget.sharedD3D12Handle = Renderer::WrapNativeTexture(renderTarget.d3d12Resource.get(), sharedDebugName.c_str());

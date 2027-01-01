@@ -3,6 +3,7 @@
 #include "Util.h"
 #include "Constants.h"
 #include "Renderer.h"
+#include "Utils/SharedVRAM.h"
 
 namespace Util
 {
@@ -140,6 +141,8 @@ namespace Util
 			LogBufferDesc(d3d11Buffer);
 			return;
 		}
+
+		SharedVRAM::Track(*d3d12Buffer);
 	};
 
 #if defined(SKYRIM)

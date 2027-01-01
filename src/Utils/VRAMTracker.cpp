@@ -1,5 +1,6 @@
 #include "VRAMTracker.h"
 #include "Renderer.h"
+#include "Hooks.h"
 #include "Scene.h"
 #include "SceneGraph.h"
 #include "Core/Mesh/BaseMesh.h"
@@ -53,7 +54,7 @@ namespace VRAMTracker
 
 		if (pAdapter3) {
 			DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
-			if (SUCCEEDED(pAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
+			if (SUCCEEDED(Hooks::QueryVideoMemoryInfo(pAdapter3, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo))) {
 				entries.emplace_back("Local Video Memory Budget", localInfo.Budget);
 				entries.emplace_back("Local Video Memory Current Usage", localInfo.CurrentUsage);
 				entries.emplace_back("Local Video Memory Available For Reservation", localInfo.AvailableForReservation);
@@ -61,7 +62,7 @@ namespace VRAMTracker
 			}
 
 			DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo{};
-			if (SUCCEEDED(pAdapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
+			if (SUCCEEDED(Hooks::QueryVideoMemoryInfo(pAdapter3, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo))) {
 				entries.emplace_back("Non-Local Memory Budget", nonLocalInfo.Budget);
 				entries.emplace_back("Non-Local Memory Current Usage", nonLocalInfo.CurrentUsage);
 				entries.emplace_back("Non-Local Memory Available For Reservation", nonLocalInfo.AvailableForReservation);
@@ -398,11 +399,15 @@ namespace VRAMTracker
 			return 0;
 
 		uint32_t count = 0;
+		uint64_t totalBytes = 0;
 		{
 			std::scoped_lock lock(textureManager->m_TexturesMutex);
 			count = static_cast<uint32_t>(textureManager->m_Textures.size());
+			for (const auto& [resource, texture] : textureManager->m_Textures) {
+				if (texture)
+					totalBytes += texture->size;
+			}
 		}
-		uint64_t totalBytes = textureManager->GetFakeDoubledVRAMUsage();
 
 		std::string label = std::format("Shared Game Textures ({} textures, non-additive)", count);
 		entries.emplace_back(label.c_str(), totalBytes);

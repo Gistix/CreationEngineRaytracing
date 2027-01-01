@@ -1,6 +1,7 @@
 #include "TextureManager.h"
 #include "Renderer.h"
 #include "Utils/DXVKInterop.h"
+#include "Utils/SharedVRAM.h"
 
 TextureReference::TextureReference(nvrhi::TextureHandle texture, DescriptorTableManager* descriptorTableManager) :
 	texture(texture)
@@ -38,28 +39,6 @@ TextureManager::TextureManager()
 
 		m_CubemapDescriptors = eastl::make_unique<BindlessTableManager>(device, bindlessLayoutDesc, true);
 	}
-}
-
-uint64_t TextureManager::GetFakeDoubledVRAMUsage()
-{
-	std::scoped_lock lock(m_TexturesMutex);
-	uint64_t vramUsage = 0;
-
-	for (const auto& [key, texture]: m_Textures)
-	{
-		if (texture)
-			vramUsage += texture->size;
-	}
-
-	{
-		std::scoped_lock queueLock(m_ReleaseQueue->mutex);
-		for (const auto& pending : m_ReleaseQueue->textures) {
-			if (pending.texture)
-				vramUsage += pending.texture->size;
-		}
-	}
-
-	return vramUsage;
 }
 
 void TextureManager::ReleaseTexture(RE::BSGraphics::Texture* texture)
@@ -237,6 +216,8 @@ eastl::shared_ptr<DescriptorHandle> TextureManager::GetDescriptor(ID3D11Resource
 			logger::error("TextureManager::GetDescriptor - Failed to acquire DX12 texture.");
 			return nullptr;
 		}
+
+		SharedVRAM::Track(d3d12Resource);
 
 		openedSharedResource->SetName(std::format(L"Shared Texture 0x{:08X}", reinterpret_cast<uintptr_t>(d3d11Resource)).c_str());
 

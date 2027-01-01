@@ -1,6 +1,7 @@
 #include "Hooks.h"
 #include "Renderer.h"
 #include "Util.h"
+#include "Utils/SharedVRAM.h"
 
 namespace Hooks
 {
@@ -1259,6 +1260,56 @@ namespace Hooks
 		BSBatchRenderer_RenderPassImmediately_Draw<2>::Install(RE::ID::BSBatchRenderer::RenderPassImmediately_Custom);
 
 #endif
+	}
+
+	struct IDXGIAdapter3_QueryVideoMemoryInfo
+	{
+		static HRESULT WINAPI thunk(IDXGIAdapter3* a_adapter, UINT a_node, DXGI_MEMORY_SEGMENT_GROUP a_segment, DXGI_QUERY_VIDEO_MEMORY_INFO* a_info)
+		{
+			const HRESULT hr = func(a_adapter, a_node, a_segment, a_info);
+			if (SUCCEEDED(hr) && a_info && a_segment == DXGI_MEMORY_SEGMENT_GROUP_LOCAL && IsRenderingAdapter(a_adapter))
+				SharedVRAM::CorrectUsage(*a_info);
+			return hr;
+		}
+
+		static bool IsRenderingAdapter(IDXGIAdapter3* a_adapter)
+		{
+			DXGI_ADAPTER_DESC desc;
+			return SUCCEEDED(a_adapter->GetDesc(&desc)) &&
+			       desc.AdapterLuid.LowPart == luid.LowPart && desc.AdapterLuid.HighPart == luid.HighPart;
+		}
+
+		static inline LUID luid{};
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	void InstallDXGI(ID3D12Device* a_device)
+	{
+		static bool installed = false;
+		if (installed)
+			return;
+
+		const LUID luid = a_device->GetAdapterLuid();
+
+		winrt::com_ptr<IDXGIFactory4> factory;
+		winrt::com_ptr<IDXGIAdapter3> adapter;
+		if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(factory.put()))) ||
+			FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(adapter.put())))) {
+			logger::warn("InstallDXGI - No adapter to hook, shared resources stay counted twice in the video memory usage");
+			return;
+		}
+
+		installed = true;
+		IDXGIAdapter3_QueryVideoMemoryInfo::luid = luid;
+		stl::detour_vfunc<14, IDXGIAdapter3_QueryVideoMemoryInfo>(adapter.get());
+	}
+
+	HRESULT QueryVideoMemoryInfo(IDXGIAdapter3* a_adapter, DXGI_MEMORY_SEGMENT_GROUP a_segment, DXGI_QUERY_VIDEO_MEMORY_INFO* a_info)
+	{
+		if (IDXGIAdapter3_QueryVideoMemoryInfo::func.address())
+			return IDXGIAdapter3_QueryVideoMemoryInfo::func(a_adapter, 0, a_segment, a_info);
+
+		return a_adapter->QueryVideoMemoryInfo(0, a_segment, a_info);
 	}
 
 	void InstallD3D11(ID3D11Device* a_device)

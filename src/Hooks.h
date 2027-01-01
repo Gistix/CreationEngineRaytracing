@@ -75,4 +75,8 @@ namespace Hooks
 	void InstallEarly();
 	void Install();
 	void InstallD3D11(ID3D11Device* a_device);
+	void InstallDXGI(ID3D12Device* a_device);
+
+	// What Windows reports, without the correction for shared resources
+	HRESULT QueryVideoMemoryInfo(IDXGIAdapter3* a_adapter, DXGI_MEMORY_SEGMENT_GROUP a_segment, DXGI_QUERY_VIDEO_MEMORY_INFO* a_info);
 }

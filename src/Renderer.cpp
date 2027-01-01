@@ -6,6 +6,7 @@
 
 #include "Utils/DXVKInterop.h"
 #include "Renderer/RenderNode.h"
+#include "Utils/SharedVRAM.h"
 
 namespace
 {
@@ -167,6 +168,7 @@ bool Renderer::Initialize(RendererSettings* rendererSettings, ID3D11Device5* d3d
 	m_Settings = *rendererSettings;
 
 	Hooks::InstallD3D11(d3d11Device);
+	Hooks::InstallDXGI(d3d12Device);
 
 	// NVRHI Device
 	nvrhi::d3d12::DeviceDesc deviceDesc;
@@ -768,6 +770,8 @@ nvrhi::TextureHandle Renderer::ShareTexture(ID3D11Texture2D* d3d11Texture, const
 			logger::error("Renderer::ShareTexture - Failed to open shared handle for D3D12 resource: {}. HR: 0x{:08X}", debugName, static_cast<uint32_t>(hr));
 			return nullptr;
 		}
+
+		SharedVRAM::Track(d3d12Resource.get());
 
 		return WrapNativeTexture(d3d12Resource.get(), std::format("{} [Shared Texture]", debugName).c_str());
 	}

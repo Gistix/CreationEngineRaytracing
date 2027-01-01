@@ -4,6 +4,7 @@
 #include "API.h"
 #include "Renderer.h"
 #include "Scene.h"
+#include "Utils/SharedVRAM.h"
 
 namespace Standalone
 {
@@ -141,6 +142,7 @@ namespace Standalone
 		winrt::handle handle;
 		ThrowIfFailed(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, handle.put()), "Sharing a texture");
 		ThrowIfFailed(m_Device12->OpenSharedHandle(handle.get(), IID_PPV_ARGS(target.native.put())), "Opening a shared texture");
+		::SharedVRAM::Track(target.native.get());
 		return target;
 	}
 

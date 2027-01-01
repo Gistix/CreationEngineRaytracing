@@ -27,7 +27,6 @@ extern "C" {
 	CERT_API void GetSharedTextures(SharedTexture& depth, SharedTexture& motionVector, SharedTexture& main);
 	CERT_API void UpdateJitter(float2 jitter);
 	CERT_API uint32_t GetAccumulatedFrameCount();
-	CERT_API uint64_t GetFakeDoubledVRAMUsage();
 	CERT_API void GetVRAMUsage(eastl::vector<eastl::pair<eastl::string, eastl::vector<eastl::pair<eastl::string, uint64_t>>>>&);
 	CERT_API void ReloadShaders();
 	CERT_API bool GetVolumetricVisibility(VolumetricVisibility& output);
