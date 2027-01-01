@@ -91,6 +91,10 @@ namespace Pass
 
 	void Debug::CreatePipeline()
 	{
+		m_RayPipeline = nullptr;
+		m_ShaderTable = nullptr;
+		m_ComputePipeline = nullptr;
+
 		if (m_UseRayQuery) {
 			CreateComputePipeline();
 		} else {

@@ -117,6 +117,10 @@ namespace Pass::Raytracing
 
 	void GlobalIllumination::CreatePipeline()
 	{
+		m_RayPipeline = nullptr;
+		m_ShaderTable = nullptr;
+		m_ComputePipeline = nullptr;
+
 		CreateBindingLayout();
 
 		if (m_UseRayQuery)
