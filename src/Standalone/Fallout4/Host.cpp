@@ -166,6 +166,10 @@ namespace Standalone
 
 	void Host::Install()
 	{
+		// Its integration can be turned off at boot, and then it never initializes the renderer
+		if (GetModuleHandleW(L"FO4CommunityShaders.dll"))
+			return;
+
 		// The renderer has to track the game's resources from the first one
 		if (const auto* data = RE::BSGraphics::GetRendererData(); data && data->device) {
 			logger::error("[Standalone] The game's renderer already exists, standalone mode is off");
