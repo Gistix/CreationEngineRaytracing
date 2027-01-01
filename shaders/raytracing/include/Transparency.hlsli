@@ -37,6 +37,16 @@ bool UsesDefaultSampler(uint16_t materialType)
 #endif
 }
 
+// Whether the material scales its base color alpha and tints transmission as a lighting material does
+bool IsLightingMaterial(uint16_t materialType)
+{
+#if defined(FALLOUT4)
+    return materialType == Type::Lighting || materialType == Type::TruePBR;
+#else
+    return materialType == Type::Lighting;
+#endif
+}
+
 // Whether the vertex color alpha scales the surface alpha. Skyrim gates it on the vertex alpha flag; Fallout 4
 // applies the vertex color whenever the shape has one (the vanilla VC permutation), which hairline and beard
 // shapes use to fade out.
@@ -139,7 +149,7 @@ bool ConsiderTransparentMaterial(uint instanceIndex, uint geometryIndex, uint pr
             
                 alpha *= diffuse.a;
 
-                if (baseMaterial.Type == Type::Lighting)
+                if (IsLightingMaterial(baseMaterial.Type))
                     alpha *= material.MaterialAlpha;
             }
         }
@@ -299,7 +309,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
     const bool needsAlphaTest = (props.AlphaFlags & AlphaFlags::Test) != 0;
     const bool needsAlphaBlend = (props.AlphaFlags & AlphaFlags::Blend) != 0;
     const bool isAdditive = (props.AlphaFlags & AlphaFlags::Additive) != 0;
-    const bool needsLightingTransmissionAlpha = isTransmissive && baseMaterial.Type == Type::Lighting && !isAdditive;
+    const bool needsLightingTransmissionAlpha = isTransmissive && IsLightingMaterial(baseMaterial.Type) && !isAdditive;
     const bool needsAlphaSample = needsAlphaTest || needsAlphaBlend || needsLightingTransmissionAlpha;
 
     // Candidates with no alpha-dependent or transmission path can be accepted
@@ -353,7 +363,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
             
             alpha = diffuse.a;
 
-            if (baseMaterial.Type == Type::Lighting)
+            if (IsLightingMaterial(baseMaterial.Type))
                 alpha *= material.MaterialAlpha;
         }
 
@@ -408,7 +418,7 @@ bool ConsiderTransparentMaterialShadow(uint instanceIndex, uint geometryIndex, u
             normalTextureIndex = effectMat.NormalTexture;
         }
 #endif
-        else if (baseMaterial.Type == Type::Lighting)
+        else if (IsLightingMaterial(baseMaterial.Type))
         {
             LightingMaterialData lightingMat = Materials[0].Load<LightingMaterialData>(mesh.GetMaterialOffset());
             float3 baseColor = Textures[NonUniformResourceIndex(lightingMat.DiffuseTexture)].SampleLevel(DefaultSampler, texCoord, 0).rgb;

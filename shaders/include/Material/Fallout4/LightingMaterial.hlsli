@@ -12,6 +12,7 @@
 #include "interop/Material/Fallout4/EyeMaterialData.hlsli"
 #include "interop/Material/Fallout4/GlowmapMaterialData.hlsli"
 #include "interop/Material/Fallout4/FacegenTintMaterialData.hlsli"
+#include "interop/Material/Fallout4/PBRMaterialData.hlsli"
 
 #include "include/Material/Fallout4/Common.hlsli"
 
@@ -28,7 +29,13 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
     Texture2D specMaskTexture = Textures[NonUniformResourceIndex(material.SmoothnessSpecMaskTexture)];
     float4 specMask = specMaskTexture.SampleLevel(DefaultSampler, texCoord0, surface.MipLevel);
 
-    surface.Albedo = diffuse.xyz * pow(saturate(vertexColor.xyz), 2.2f);
+    const bool isTruePBR = material.Type == Type::TruePBR;
+
+    const float3 linearVertexColor = isTruePBR ?
+        TransferFunctions::SRGBToLinear(saturate(vertexColor.xyz)) :
+        pow(saturate(vertexColor.xyz), 2.2f);
+
+    surface.Albedo = diffuse.xyz * linearVertexColor;
 
     // Grayscale to palette (gradient remap, hair among others): the albedo's green channel is the palette
     // column and LookupScale picks the row, as in the vanilla GRADIENT_REMAP permutation.
@@ -88,11 +95,27 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
         );
     }
     
-    // Matches 1:1 with PBR
-    surface.Roughness = 1.0f - saturate(material.Smoothness * specMask.y);
-    
-    // SpecMask B channel is unused by the game, so we can safely use it to store our metallic map
-    surface.Metallic = specMask.z;
+    PBRMaterialDataExtra pbr = (PBRMaterialDataExtra)0;
+
+    [branch]
+    if (isTruePBR)
+    {
+        pbr = Materials[0].Load<PBRMaterialDataExtra>(mesh.GetMaterialOffset() + kLightingSize);
+
+        // The host binds the RMAOS map in place of the spec mask
+        surface.Roughness = saturate(specMask.x * pbr.RoughnessScale);
+        surface.Metallic = saturate(specMask.y);
+        surface.AO = specMask.z;
+        surface.F0 = pbr.SpecularLevel * specMask.w;
+    }
+    else
+    {
+        // Matches 1:1 with PBR
+        surface.Roughness = 1.0f - saturate(material.Smoothness * specMask.y);
+
+        // SpecMask B channel is unused by the game, so we can safely use it to store our metallic map
+        surface.Metallic = specMask.z;
+    }
 
     // Skin and eyes, as in the Skyrim material
     [branch]
@@ -178,7 +201,17 @@ void LightingMaterial(inout Surface surface, in float2 texCoord0, in float4 vert
 #endif
     
     [branch]
-    if (props.ShaderFlags & ShaderFlags::kOwnEmit)
+    if (isTruePBR)
+    {
+        // The scale applies to the linear color, unlike vanilla; emission needs a texture (black without one)
+        const float3 emissive = Textures[NonUniformResourceIndex(pbr.EmissiveTexture)].SampleLevel(DefaultSampler, texCoord0, surface.MipLevel).rgb;
+        surface.Emissive = emissive * TransferFunctions::SRGBToLinear(max(props.EmissiveColor.rgb, 0.0f)) * props.EmissiveColor.a * (surface.Primary ? 1.0f : LIGHTINGSETTINGS.Emissive);
+
+        // A palette takes the vertex color as its row offset
+        if (!(props.ShaderFlags & ShaderFlags::kGrayscaleToPaletteColor))
+            surface.Emissive *= linearVertexColor;
+    }
+    else if (props.ShaderFlags & ShaderFlags::kOwnEmit)
     {
         // The game linearizes the scaled emit color (BSLightingShader::SetupGeometry)
         surface.Emissive = pow(max(props.EmissiveColor.rgb * props.EmissiveColor.a, 0.0f), 2.2f) * (surface.Primary ? 1.0f : LIGHTINGSETTINGS.Emissive);

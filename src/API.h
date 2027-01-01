@@ -2,6 +2,7 @@
 
 #include "Types/Settings.h"
 #include "Types/PassTiming.h"
+#include "Types/PBRMaterialInfo.h"
 #include "Types/SharedTexture.h"
 #include "Types/VRAMStats.h"
 #include "Types/VolumetricVisibility.h"
@@ -30,4 +31,8 @@ extern "C" {
 	CERT_API void GetVRAMUsage(eastl::vector<eastl::pair<eastl::string, eastl::vector<eastl::pair<eastl::string, uint64_t>>>>&);
 	CERT_API void ReloadShaders();
 	CERT_API bool GetVolumetricVisibility(VolumetricVisibility& output);
+#if defined(FALLOUT4)
+	// True PBR materials keep the game's material class, so the host says which ones are PBR
+	CERT_API void SetPBRMaterialProvider(PBRMaterialProvider provider);
+#endif
 }

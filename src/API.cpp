@@ -161,3 +161,10 @@ bool GetVolumetricVisibility(VolumetricVisibility& output)
 {
 	return Pass::Raytracing::VolumetricVisibility::GetOutput(output);
 }
+
+#if defined(FALLOUT4)
+void SetPBRMaterialProvider(PBRMaterialProvider provider)
+{
+	MaterialManager::SetPBRProvider(provider);
+}
+#endif

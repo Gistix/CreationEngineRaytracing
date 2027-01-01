@@ -111,9 +111,7 @@ class Renderer
 	eastl::unique_ptr<TextureReference> m_NormalTexture;
 	eastl::unique_ptr<TextureReference> m_BlackTexture;
 	eastl::unique_ptr<TextureReference> m_BlackCubemap;
-#if defined(SKYRIM)
 	eastl::unique_ptr<TextureReference> m_RMAOSTexture;
-#endif
 	eastl::unique_ptr<TextureReference> m_DetailTexture;
 #if defined(FALLOUT4)
 	// Stands in for the engine's white "no spec map" texture: spec and smoothness 1, metallic (blue) 0.
@@ -273,9 +271,7 @@ public:
 	inline nvrhi::ITexture* GetNormalTexture() const { return m_NormalTexture->texture; }
 	inline auto& GetBlackTextureDescriptor() const { return m_BlackTexture->descriptorHandle; }
 	inline auto& GetBlackCubemapDescriptor() const { return m_BlackCubemap->descriptorHandle; }
-#if defined(SKYRIM)
 	inline auto& GetRMAOSTextureDescriptor() const { return m_RMAOSTexture->descriptorHandle; }
-#endif
 	inline auto& GetDetailTextureDescriptor() const { return m_DetailTexture->descriptorHandle; }
 #if defined(FALLOUT4)
 	inline auto& GetSpecMaskTextureDescriptor() const { return m_SpecMaskTexture->descriptorHandle; }

@@ -322,10 +322,8 @@ void Renderer::InitDefaultTextures()
 	desc.debugName = "Default Black Texture";
 	m_BlackTexture = eastl::make_unique<TextureReference>(m_NVRHIDevice->createTexture(desc), textureDescriptorTable);
 
-#if defined(SKYRIM)
 	desc.debugName = "Default RMAOS Texture";
 	m_RMAOSTexture = eastl::make_unique<TextureReference>(m_NVRHIDevice->createTexture(desc), textureDescriptorTable);
-#endif
 
 	desc.debugName = "Default Detail Texture";
 	m_DetailTexture = eastl::make_unique<TextureReference>(m_NVRHIDevice->createTexture(desc), textureDescriptorTable);
@@ -347,9 +345,7 @@ void Renderer::InitDefaultTextures()
 	commandList->writeTexture(m_GrayTexture->texture, 0, 0, gray, 4);
 	commandList->writeTexture(m_NormalTexture->texture, 0, 0, normal, 4);
 	commandList->writeTexture(m_BlackTexture->texture, 0, 0, black, 4);
-#if defined(SKYRIM)
 	commandList->writeTexture(m_RMAOSTexture->texture, 0, 0, rmaos, 4);
-#endif
 	commandList->writeTexture(m_DetailTexture->texture, 0, 0, detail, 4);
 #if defined(FALLOUT4)
 	commandList->writeTexture(m_SpecMaskTexture->texture, 0, 0, specMask, 4);

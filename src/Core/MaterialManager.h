@@ -21,6 +21,7 @@
 #include "Interop/Material/Skyrim/EffectMaterialData.hlsli"
 #include "Interop/Material/Skyrim/WaterMaterialData.hlsli"
 #include "Types/BindlessTable.h"
+#include "Types/PBRMaterialInfo.h"
 
 class MaterialManager : public eastl::enable_shared_from_this<MaterialManager>
 {
@@ -47,6 +48,13 @@ class MaterialManager : public eastl::enable_shared_from_this<MaterialManager>
 	eastl::unordered_map<RE::BSShaderMaterial*, eastl::weak_ptr<MaterialBase>> m_Material;
 	mutable std::mutex m_MaterialMutex;
 
+#if defined(FALLOUT4)
+	// Static: the host sets it before the scene graph exists
+	static inline std::atomic<PBRMaterialProvider> s_PBRProvider = nullptr;
+
+	static bool GetPBRInfo(RE::BSShaderMaterial* shaderMaterial, PBRMaterialInfo& info);
+#endif
+
 	MaterialAllocator m_Slots;
 
 	nvrhi::BufferHandle m_Buffer;
@@ -68,6 +76,10 @@ public:
 
 	// The game loaded new textures into the material (hooks, any thread)
 	void OnTexturesLoaded(RE::BSShaderMaterial* shaderMaterial);
+
+#if defined(FALLOUT4)
+	static void SetPBRProvider(PBRMaterialProvider provider) { s_PBRProvider.store(provider, std::memory_order_release); }
+#endif
 
 #if defined(SKYRIM)
 	static Texture GetTexture(const RE::NiPointer<RE::NiSourceTexture>& niPointer, eastl::shared_ptr<DescriptorHandle> defaultDescHandle, TextureType textureType = TextureType::Standard);

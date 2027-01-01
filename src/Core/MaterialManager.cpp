@@ -35,6 +35,7 @@
 #include "Core/Material/Fallout4/EffectMaterial.h"
 #include "Core/Material/Fallout4/WaterMaterial.h"
 #include "Core/Material/Fallout4/GrassMaterial.h"
+#include "Core/Material/Fallout4/PBRMaterial.h"
 #endif
 #include "Renderer.h"
 #include "Scene.h"
@@ -130,6 +131,10 @@ eastl::shared_ptr<MaterialBase> MaterialManager::Get(RE::BSShaderProperty* shade
 			material = eastl::make_shared<PBRLandscapeMaterial>(shaderMaterial, offset);
 		else if (typeid(*shaderMaterial) == typeid(BSLightingShaderMaterialPBR))
 			material = eastl::make_shared<PBRMaterial>(shaderMaterial, offset);
+		else
+#elif defined(FALLOUT4)
+		if (PBRMaterialInfo pbrInfo; GetPBRInfo(shaderMaterial, pbrInfo))
+			material = eastl::make_shared<PBRMaterial>(shaderMaterial, offset, pbrInfo);
 		else
 #endif
 		switch (shaderMaterial->GetFeature())
@@ -271,6 +276,28 @@ void MaterialManager::OnTexturesLoaded(RE::BSShaderMaterial* shaderMaterial)
 			material->MarkTexturesDirty();
 	}
 }
+
+#if defined(FALLOUT4)
+bool MaterialManager::GetPBRInfo(RE::BSShaderMaterial* shaderMaterial, PBRMaterialInfo& info)
+{
+	using Feature = RE::BSShaderMaterial::Feature;
+
+	const auto provider = s_PBRProvider.load(std::memory_order_acquire);
+	if (!provider)
+		return false;
+
+	// Landscape is tagged per layer and keeps its own class
+	switch (shaderMaterial->GetFeature()) {
+	case Feature::kLandscape:
+	case Feature::kLODLandscapeBlend:
+	case Feature::kLODLandscape:
+	case Feature::kLODLandscapeNoise:
+		return false;
+	default:
+		return provider(shaderMaterial, 0, &info);
+	}
+}
+#endif
 
 void MaterialManager::Update(MaterialBase* material)
 {
