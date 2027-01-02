@@ -407,8 +407,12 @@ nvrhi::ITexture* Renderer::GetShadowMaskTexture() {
 
 		m_ShadowMaskTexture = ShareTexture(texture, "Shadow Mask");
 	}
-#endif
+
 	return m_ShadowMaskTexture;
+#elif defined(FALLOUT4)
+	// The game has no shadow mask, its sun pass samples the cascades. The host reads ours there instead.
+	return RenderTargetManager().GetTexture(RenderTarget::ShadowMask);
+#endif
 }
 
 nvrhi::ITexture* Renderer::GetWaterDisplacementTexture() {

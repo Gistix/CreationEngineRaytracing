@@ -507,6 +507,9 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 		if (maskIndex < ShadowMaskChannel::Count)
 			m_ShadowMaskChannels[maskIndex] = ShadowMaskChannel::Directional;
 	}
+#elif defined(FALLOUT4)
+	// Only the sun: local lights keep their shadow maps, which the game applies light by light
+	m_ShadowMaskChannels[0] = ShadowMaskChannel::Directional;
 #endif
 
 	commandList->writeBuffer(GetLightBuffer(), m_LightData.data(), numLights * sizeof(LightData));

@@ -1,6 +1,7 @@
 #include "Culling.h"
 #include "Adapter.h"
 #include "Scene.h"
+#include "Pass/Raytracing/Shadows/ShadowMask.h"
 #include "Types/RE/RE.h"
 
 namespace Util
@@ -99,11 +100,19 @@ namespace Util
 
 		bool ShouldSkipShadowCasters(const RE::BSShadowLight* light)
 		{
-			if (!Scene::GetSingleton()->ApplyPathTracingCull())
-				return false;
+			auto* scene = Scene::GetSingleton();
 
 			auto* shadowSceneNode = Util::Adapter::GetShadowSceneNode(0);
 			const bool isSun = shadowSceneNode && light == static_cast<const RE::BSShadowLight*>(shadowSceneNode->directionalShadowLight);
+
+			// The traced mask replaces the sun's cascades, which still get cleared to fully lit for their other readers.
+			// Local lights keep their shadow maps.
+			if (isSun && scene->IsRaytracedShadowsActive() && Pass::Raytracing::ShadowMask::IsRunning())
+				return true;
+
+			if (!scene->ApplyPathTracingCull())
+				return false;
+
 			return !(isSun && KeepsGodrayCasters());
 		}
 

@@ -27,6 +27,7 @@ struct RenderTargetManager
 		WaterNormal,
 		WaterDepth,
 		Accumulation,
+		ShadowMask,
 		Total
 	};
 
@@ -37,6 +38,9 @@ struct RenderTargetManager
 	SharedTexture GetSharedTexture(Texture texture);
 
 	void CopySharedTextures(nvrhi::ICommandList* commandList);
+
+	// Copies one target to its D3D11 shared twin; does nothing until GetSharedTexture created it
+	void CopySharedTexture(nvrhi::ICommandList* commandList, Texture texture);
 };
 
 using RenderTarget = RenderTargetManager::Texture;

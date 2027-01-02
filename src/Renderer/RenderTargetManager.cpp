@@ -59,6 +59,9 @@ nvrhi::ITexture* RenderTargetManager::GetTexture(Texture texture) {
 		case RenderTarget::DownscaledNormalRoughness:
 			desc.format = nvrhi::Format::RGBA16_SNORM;
 			break;
+		case RenderTarget::ShadowMask:
+			desc.format = nvrhi::Format::RGBA8_UNORM;
+			break;
 		case RenderTarget::WaterNormal:
 			desc.format = nvrhi::Format::RG16_FLOAT;
 			desc.isUAV = false;
@@ -207,6 +210,13 @@ SharedTexture RenderTargetManager::GetSharedTexture(Texture texture) {
 	return sharedTexture;
 }
 
+void RenderTargetManager::CopySharedTexture(nvrhi::ICommandList* commandList, Texture texture) {
+	auto& rt = m_Textures[static_cast<size_t>(texture)];
+
+	if (rt.sharedD3D12Handle && rt.handle)
+		commandList->copyTexture(rt.sharedD3D12Handle, nvrhi::TextureSlice(), rt.handle, nvrhi::TextureSlice());
+}
+
 void RenderTargetManager::CopySharedTextures(nvrhi::ICommandList* commandList) {
 	if (Renderer::GetSingleton()->IsVulkan())
 		return;
@@ -220,10 +230,7 @@ void RenderTargetManager::CopySharedTextures(nvrhi::ICommandList* commandList) {
 		return;
 
 	auto copyTexture = [&](Texture texture){
-		auto& rt = m_Textures[static_cast<size_t>(texture)];
-
-		if (rt.sharedD3D12Handle && rt.handle)
-			commandList->copyTexture(rt.sharedD3D12Handle, nvrhi::TextureSlice(), rt.handle, nvrhi::TextureSlice());
+		CopySharedTexture(commandList, texture);
 	};
 
 	if (gi || pt)

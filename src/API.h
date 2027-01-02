@@ -27,6 +27,7 @@ extern "C" {
 	CERT_API void GetRRInput(void*& diffuseAlbedo, void*& specularAlbedo, void*& specularHitDistance);
 	CERT_API void SetSharedTextures(void* albedo, void* normalRoughness, void* gnmao);
 	CERT_API void GetSharedTextures(SharedTexture& depth, SharedTexture& motionVector, SharedTexture& main);
+	CERT_API void GetShadowMask(SharedTexture& shadowMask);
 	CERT_API void UpdateJitter(float2 jitter);
 	CERT_API uint32_t GetAccumulatedFrameCount();
 	CERT_API void GetVRAMUsage(eastl::vector<eastl::pair<eastl::string, eastl::vector<eastl::pair<eastl::string, uint64_t>>>>&);

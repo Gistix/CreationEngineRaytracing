@@ -41,7 +41,8 @@ bool ExecuteEarly()
 	return Scene::GetSingleton()->ExecuteEarly();
 }
 
-// Call after the game's z-prepass, in place of the engine shadow mask render. Returns false when the
+// Call after the game's z-prepass, in place of the engine shadow mask render. On Fallout 4 call it before the
+// deferred lights and read the result through GetShadowMask. Returns false when the
 // ray-traced shadow mask is inactive or failed, in which case the engine shadow mask should be rendered.
 bool ExecuteShadowMask()
 {
@@ -145,6 +146,16 @@ void GetSharedTextures(SharedTexture& depth, SharedTexture& motionVector, Shared
 	depth = textureManager.GetSharedTexture(RenderTarget::ClipDepth);
 	motionVector = textureManager.GetSharedTexture(RenderTarget::MotionVectors3D);
 	main = textureManager.GetSharedTexture(RenderTarget::Main);
+}
+
+// Fallout 4: the ray-traced shadow mask, sun visibility in red. Empty on Skyrim, which writes the game's own mask.
+void GetShadowMask(SharedTexture& shadowMask)
+{
+#if defined(FALLOUT4)
+	shadowMask = Renderer::GetSingleton()->RenderTargetManager().GetSharedTexture(RenderTarget::ShadowMask);
+#else
+	shadowMask = {};
+#endif
 }
 
 void UpdateJitter(float2 jitter)

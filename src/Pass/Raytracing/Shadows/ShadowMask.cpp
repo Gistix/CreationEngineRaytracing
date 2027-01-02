@@ -258,6 +258,10 @@ namespace Pass::Raytracing
 
 		commandList->dispatch(Util::Math::DivideRoundUp(outputSize.x, 8u), Util::Math::DivideRoundUp(outputSize.y, 8u), 1);
 
+#if defined(FALLOUT4)
+		renderer->RenderTargetManager().CopySharedTexture(commandList, RenderTarget::ShadowMask);
+#endif
+
 		m_LastFrameIndex = renderer->GetFrameIndex();
 	}
 }

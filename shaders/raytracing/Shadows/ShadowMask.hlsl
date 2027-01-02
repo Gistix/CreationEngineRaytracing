@@ -1,4 +1,5 @@
 // Ray-traced replacement for the engine's screen-space shadow mask (kSHADOW_MASK).
+// Fallout 4 has no such mask: the output is our own texture with the sun in .x, which the host's sun pass reads.
 //
 // Each RGBA channel belongs to one engine shadow light (BSShadowLight::maskIndex): the sun or a
 // local shadow-casting light. Community Shaders reads the channels unchanged (the sun from .x,
@@ -21,6 +22,11 @@
 
 #include "raytracing/include/Transparency.hlsli"
 #include "raytracing/include/Rays.hlsli"
+
+#if defined(FALLOUT4)
+#   define FP_RAY_LENGTH (256.0f) // Game units, past any first person model
+#   define FP_RAY_BIAS (0.1f)
+#endif
 
 float TraceSun(float3 origin, uint rayFlags, inout uint randomSeed)
 {
@@ -75,7 +81,28 @@ void Main(uint3 DTid : SV_DispatchThreadID)
     // The engine mask can be smaller than the depth buffer (iShadowMaskQuarter)
     const uint2 pixel = min(uint2((float2(outputPixel) + 0.5f) * float2(Camera.RenderSize) / float2(ShadowMask.OutputSize)), Camera.RenderSize - 1);
 
-    const float depth = Depth[pixel];
+    const float depth = GameDepthToClipDepth(Depth[pixel]);
+
+#if defined(FALLOUT4)
+    // First person has its own depth range and projection, but its model in the scene lines up with the screen:
+    // find the surface with a camera ray instead
+    if (ScreenToViewDepth(depth, Camera.CameraData) < FP_VIEW_Z)
+    {
+        uint seed = InitRandomSeed(pixel, Camera.RenderSize, Camera.FrameIndex);
+
+        RayDesc ray = SetupPrimaryRay(pixel, Camera.RenderSize, Camera);
+        ray.TMax = FP_RAY_LENGTH;
+
+        const Payload payload = TraceRayStandard(Scene, ray, seed, true);
+
+        float sun = 1.0f;
+        if (payload.hitDistance > 0.0f)
+            sun = TraceSun(ray.Origin + ray.Direction * (payload.hitDistance - FP_RAY_BIAS), RAY_FLAG_NONE, seed);
+
+        ShadowMaskOutput[outputPixel] = float4(sun, 1.0f, 1.0f, 1.0f);
+        return;
+    }
+#endif
 
     if (depth >= SKY_Z)
     {
