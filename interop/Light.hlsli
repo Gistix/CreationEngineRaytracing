@@ -31,7 +31,7 @@ INTEROP_DATA_STRUCT(Light, 16)
 	float Fade;
 	uint16_t Type;
 	uint16_t Flags;
-    float Pad;
+    float ConeExponent; // Fallout 4 spot falloff
 };
 VALIDATE_CBUFFER(LightData, 16);
 

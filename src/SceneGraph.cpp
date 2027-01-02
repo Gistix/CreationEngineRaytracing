@@ -452,6 +452,7 @@ void SceneGraph::UpdateLights(nvrhi::ICommandList* commandList)
 				lightData.Direction = Util::Math::Normalize(Util::Math::GetMatrixColumn(niLight->world.rotate, 0));
 #if defined(FALLOUT4)
 				lightData.CosOuterAngle = bsLight->cone.cosineCutoff;
+				lightData.ConeExponent = bsLight->cone.exponent;
 #else
 				lightData.CosOuterAngle = std::cosf(ligh->data.fov * std::numbers::pi_v<float> / 180.0f);
 #endif

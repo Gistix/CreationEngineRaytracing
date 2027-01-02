@@ -189,12 +189,18 @@ float GetPointAttenuation(Light light, float dist, inout float lightSourceAngle)
 float GetSpotAttenuation(Light light, float3 surfaceToLight)
 {
     float cosOuter = light.CosOuterAngle;
-    float cosInner = light.CosInnerAngle;
 
     // light.Direction points from light toward where it aims
     // surfaceToLight points from surface toward light, so negate it
     float cosTheta = dot(normalize(-surfaceToLight), light.Direction);
-    return smoothstep(cosOuter, cosInner, cosTheta);
+
+#if defined(FALLOUT4)
+    // Same cone falloff as the game's deferred light shader
+    float cone = saturate(1.0f - (1.0f - saturate(cosTheta)) / (1.0f - cosOuter));
+    return min(pow(cone, light.ConeExponent), 1.0f);
+#else
+    return smoothstep(cosOuter, light.CosInnerAngle, cosTheta);
+#endif
 }
 
 float GetAttenuation(Light light, float3 lr, float dist, inout float lightSourceAngle)
