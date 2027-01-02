@@ -17,7 +17,12 @@ PSOutput main(float4 position : SV_Position)
     const uint2 pixel = ToTracedPixel(position.xy);
 
     PSOutput output;
+#if defined(FALLOUT4)
+    // SV_Depth bypasses the viewport, the world is rendered in [0.01, 1]. Inverse of GameDepthToClipDepth.
+    output.Depth = saturate(TracedDepth[pixel]) * 0.99 + 0.01;
+#else
     output.Depth = TracedDepth[pixel];
+#endif
     // Misses keep the game's motion vectors, the sky is still rasterized
     output.MotionVectors = float4(TracedMotionVectors[pixel].xy, 0.0, Traced[pixel].a);
     return output;
